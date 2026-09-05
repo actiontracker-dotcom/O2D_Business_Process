@@ -1,84 +1,69 @@
-'use client';
-
-import { useEffect, useState, useCallback } from 'react';
-import {
-  Package, Layers, IndianRupee, CheckCircle2, AlertTriangle, XCircle, ShoppingCart, Clock,
-} from 'lucide-react';
+import Link from 'next/link';
+import { Boxes, Users, ShoppingBag, ShoppingCart, Truck, PackageCheck, ArrowRight } from 'lucide-react';
 import AppShell from '@/components/layout/AppShell';
-import KpiCard from '@/components/dashboard/KpiCard';
-import AttentionPanel from '@/components/dashboard/AttentionPanel';
-import CriticalStockTable from '@/components/dashboard/CriticalStockTable';
-import LocationStockChart from '@/components/charts/LocationStockChart';
-import StockStatusDonut from '@/components/charts/StockStatusDonut';
-import ValueByLocationChart from '@/components/charts/ValueByLocationChart';
-import TopGroupsChart from '@/components/charts/TopGroupsChart';
-import { ErrorState } from '@/components/ui/States';
-import { formatCurrency, formatNumber } from '@/lib/utils/format';
 
-export default function DashboardPage() {
-  const [stats, setStats] = useState(null);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
+const MODULES = [
+  { name: 'Inventory', description: 'Stock dashboard, parts, and inventory reports', href: '/inventory/dashboard', icon: Boxes, active: true },
+  { name: 'Account', description: 'Customers and receivable management', icon: Users, active: false },
+  { name: 'Orders', description: 'Sales and customer order workflow', icon: ShoppingBag, active: false },
+  { name: 'Purchase', description: 'Purchase orders and procurement', icon: ShoppingCart, active: false },
+  { name: 'Dispatch', description: 'Dispatch and shipment planning', icon: Truck, active: false },
+  { name: 'Delivery', description: 'Delivery tracking and status', icon: PackageCheck, active: false },
+];
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    fetch('/api/inventory/stats')
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Failed to load dashboard');
-        return json;
-      })
-      .then(setStats)
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
+export default function MainDashboardPage() {
   return (
     <AppShell title="Dashboard">
-      {error ? (
-        <ErrorState message={error} onRetry={load} />
-      ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
-            <KpiCard label="Total Parts" value={formatNumber(stats?.kpis.totalParts)} icon={Package} color="slate" loading={loading} href="/inventory" />
-            <KpiCard label="Total Quantity" value={formatNumber(stats?.kpis.totalQuantity)} icon={Layers} color="blue" loading={loading} href="/inventory" />
-            <KpiCard label="Stock Value" value={formatCurrency(stats?.kpis.totalStockValue)} icon={IndianRupee} color="emerald" loading={loading} href="/reports/value" />
-            <KpiCard label="In Stock" value={formatNumber(stats?.kpis.inStock)} icon={CheckCircle2} color="emerald" loading={loading} href="/inventory/in-stock" />
-            <KpiCard label="Low Stock" value={formatNumber(stats?.kpis.lowStock)} icon={AlertTriangle} color="amber" loading={loading} href="/inventory/low-stock" />
-            <KpiCard label="Out of Stock" value={formatNumber(stats?.kpis.outOfStock)} icon={XCircle} color="rose" loading={loading} href="/inventory/out-of-stock" />
-            <KpiCard label="Need to Order" value={formatNumber(stats?.kpis.needToOrder)} icon={ShoppingCart} color="blue" loading={loading} href="/inventory/need-to-order" />
-            <KpiCard label="Pending in HO" value={formatNumber(stats?.kpis.pendingInHO)} icon={Clock} color="violet" loading={loading} href="/purchase/pending-orders" />
-          </div>
+      <div className="mb-6">
+        <h2 className="text-xl font-semibold text-slate-800">OTD</h2>
+        <p className="text-sm font-medium text-slate-600">Order to Deliver</p>
+        <p className="text-xs text-slate-500">Business Management System</p>
+      </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="card p-4 lg:col-span-2">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Location Wise Stock</h3>
-              {stats && <LocationStockChart data={stats.locationStats.map((l) => ({ name: l.name, totalQuantity: l.totalQuantity, lowStock: l.lowStock, outOfStock: l.outOfStock }))} />}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {MODULES.map((module) => {
+          const Icon = module.icon;
+          if (module.active) {
+            return (
+              <Link
+                key={module.name}
+                href={module.href}
+                className="card group flex flex-col gap-4 p-5 transition-shadow hover:shadow-md"
+              >
+                <div className="flex items-start justify-between">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-blue-600/10 text-blue-600">
+                    <Icon size={22} />
+                  </div>
+                  <ArrowRight size={18} className="text-slate-300 transition-colors group-hover:text-blue-600" />
+                </div>
+                <div>
+                  <div className="font-semibold text-slate-800">{module.name}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">{module.description}</div>
+                </div>
+              </Link>
+            );
+          }
+          return (
+            <div
+              key={module.name}
+              className="card flex cursor-not-allowed flex-col gap-4 p-5 opacity-60"
+            >
+              <div className="flex items-start justify-between">
+                <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                  <Icon size={22} />
+                </div>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                  Coming Soon
+                </span>
+              </div>
+              <div>
+                <div className="font-semibold text-slate-800">{module.name}</div>
+                <div className="mt-0.5 text-xs text-slate-500">{module.description}</div>
+              </div>
             </div>
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Stock Status Distribution</h3>
-              {stats && <StockStatusDonut data={stats.statusDistribution} />}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <AttentionPanel kpis={stats?.kpis || { outOfStock: 0, lowStock: 0, needToOrder: 0, pendingInHO: 0 }} />
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Inventory Value by Location</h3>
-              {stats && <ValueByLocationChart data={stats.locationStats.map((l) => ({ name: l.name, stockValue: l.stockValue }))} />}
-            </div>
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Top Groups by Stock Value</h3>
-              {stats && <TopGroupsChart data={stats.groupStats} />}
-            </div>
-          </div>
-
-          <CriticalStockTable />
-        </div>
-      )}
+          );
+        })}
+      </div>
     </AppShell>
   );
 }

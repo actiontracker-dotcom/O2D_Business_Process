@@ -3,21 +3,33 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  LayoutDashboard, Boxes, CheckCircle2, AlertTriangle, XCircle, ShoppingCart,
-  MapPin, Clock, History, FileBarChart, FileText, MapPinned, Tags, Hash,
-  Database, Upload, Download, Settings, ScrollText, ChevronDown,
+  LayoutDashboard, Boxes, Users, ShoppingBag, ShoppingCart, Truck, PackageCheck,
+  CheckCircle2, AlertTriangle, XCircle, MapPin, Clock, History,
+  FileBarChart, FileText, MapPinned, Tags, Hash,
+  Upload, Download, Settings, ScrollText, ArrowLeft,
 } from 'lucide-react';
-import { useState } from 'react';
 import { cn } from '@/lib/utils/cn';
 
-const NAV_SECTIONS = [
+const MODULE_SECTIONS = [
   {
-    items: [{ label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard }],
+    title: 'MODULES',
+    items: [
+      { label: 'Inventory', href: '/inventory/dashboard', icon: Boxes },
+      { label: 'Account', icon: Users, disabled: true },
+      { label: 'Orders', icon: ShoppingBag, disabled: true },
+      { label: 'Purchase', icon: ShoppingCart, disabled: true },
+      { label: 'Dispatch', icon: Truck, disabled: true },
+      { label: 'Delivery', icon: PackageCheck, disabled: true },
+    ],
   },
+];
+
+const INVENTORY_SECTIONS = [
   {
     title: 'INVENTORY',
     items: [
-      { label: 'All Stock', href: '/inventory', icon: Boxes },
+      { label: 'Dashboard', href: '/inventory/dashboard', icon: LayoutDashboard },
+      { label: 'All Stock', href: '/inventory', icon: Boxes, excludes: ['/inventory/dashboard'] },
       { label: 'In Stock', href: '/inventory/in-stock', icon: CheckCircle2 },
       { label: 'Low Stock', href: '/inventory/low-stock', icon: AlertTriangle },
       { label: 'Out of Stock', href: '/inventory/out-of-stock', icon: XCircle },
@@ -72,8 +84,21 @@ const NAV_SECTIONS = [
   },
 ];
 
+const INVENTORY_PREFIXES = ['/inventory', '/locations', '/purchase', '/reports', '/masters', '/admin'];
+
 export default function Sidebar({ mobileOpen, onClose }) {
   const pathname = usePathname();
+
+  const inventoryContext = INVENTORY_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname?.startsWith(`${prefix}/`)
+  );
+  const sections = inventoryContext ? INVENTORY_SECTIONS : MODULE_SECTIONS;
+
+  const isActive = (item) => {
+    if (!pathname) return false;
+    if (item.excludes?.includes(pathname)) return false;
+    return pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
+  };
 
   return (
     <>
@@ -87,15 +112,32 @@ export default function Sidebar({ mobileOpen, onClose }) {
         )}
       >
         <div className="flex h-16 items-center gap-2 border-b border-white/10 px-5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 font-bold text-white">IN</div>
-          <div>
-            <div className="text-sm font-semibold text-white">Inventory Manager</div>
-            <div className="text-[11px] text-slate-400">Stock Management System</div>
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 font-bold text-white">OT</div>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-white">OTD</div>
+            <div className="truncate text-[11px] leading-tight text-slate-400">
+              Order to Deliver
+              <br />
+              Business Management System
+            </div>
           </div>
         </div>
 
+        {inventoryContext && (
+          <div className="border-b border-white/10 px-3 pt-3">
+            <Link
+              href="/dashboard"
+              onClick={onClose}
+              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
+            >
+              <ArrowLeft size={16} className="text-slate-400" />
+              Back to Dashboard
+            </Link>
+          </div>
+        )}
+
         <nav className="px-3 py-4">
-          {NAV_SECTIONS.map((section, i) => (
+          {sections.map((section, i) => (
             <div key={i} className="mb-4">
               {section.title && (
                 <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold tracking-wider text-slate-500">
@@ -105,7 +147,21 @@ export default function Sidebar({ mobileOpen, onClose }) {
               <div className="space-y-0.5">
                 {section.items.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href || (item.href !== '/dashboard' && pathname?.startsWith(item.href));
+                  if (item.disabled) {
+                    return (
+                      <div
+                        key={item.label}
+                        className="flex cursor-not-allowed items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-500"
+                      >
+                        <Icon size={16} className="text-slate-600" />
+                        <span className="flex-1 truncate">{item.label}</span>
+                        <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                          Soon
+                        </span>
+                      </div>
+                    );
+                  }
+                  const active = isActive(item);
                   return (
                     <Link
                       key={item.href}
