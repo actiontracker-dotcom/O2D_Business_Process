@@ -1,0 +1,7 @@
+node_modules
+.next
+.env.local
+data/backups/*.xlsx
+data/logs/*.json
+!data/backups/.gitkeep
+!data/logs/.gitkeep

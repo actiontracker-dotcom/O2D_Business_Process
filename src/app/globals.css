@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --sidebar-width: 264px;
+}
+
+html, body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgb(203 213 225);
+  border-radius: 9999px;
+}
+
+.status-badge {
+  @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium;
+}
+
+.status-in-stock { @apply bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200; }
+.status-low-stock { @apply bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200; }
+.status-out-of-stock { @apply bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200; }
+.status-need-to-order { @apply bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200; }
+.status-pending-ho { @apply bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200; }
+.status-unknown { @apply bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200; }
+
+.card {
+  @apply rounded-xl border border-slate-200 bg-white shadow-card;
+}
+
+.table-shell {
+  @apply overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-card;
+}
+
+.skeleton {
+  @apply animate-pulse rounded bg-slate-200;
+}

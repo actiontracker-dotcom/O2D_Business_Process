@@ -1,0 +1,288 @@
+import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient';
+import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers';
+
+const CACHE_TTL_MS = 30 * 1000; // avoid hammering the Sheets API on every request
+const gridCache = new Map(); // sheetName -> { rows, loadedAt }
+
+// Small in-process mutex so concurrent writes to the same spreadsheet are
+// serialized instead of racing (matches the previous Excel write behavior).
+// In-process only: multi-instance deployments need real locking / transactional
+// storage, which is a deliberate, documented limitation.
+let writeQueue = Promise.resolve();
+function withWriteLock(fn) {
+  const run = writeQueue.then(fn, fn);
+  writeQueue = run.catch(() => {});
+  return run;
+}
+
+function isCacheFresh(entry) {
+  return entry && Date.now() - entry.loadedAt < CACHE_TTL_MS;
+}
+
+function a1(sheetName, range) {
+  return `'${sheetName}'!${range}`;
+}
+
+async function getGridRows(sheetName, { forceRefresh = false } = {}) {
+  const cached = gridCache.get(sheetName);
+  if (!forceRefresh && isCacheFresh(cached)) return cached.rows;
+
+  const client = await getSheetsClient();
+  const spreadsheetId = getConfiguredSheetId();
+
+  let res;
+  try {
+    res = await client.spreadsheets.values.get({
+      spreadsheetId,
+      range: sheetName,
+      majorDimension: 'ROWS',
+    });
+  } catch (err) {
+    if (err && err.code === 404) {
+      throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
+    }
+    throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${err.message}`, 'READ_FAILED');
+  }
+
+  const rows = res.data.values || [];
+  gridCache.set(sheetName, { rows, loadedAt: Date.now() });
+  return rows;
+}
+
+export function invalidateSheetCache(sheetName) {
+  if (sheetName) {
+    gridCache.delete(sheetName);
+  } else {
+    gridCache.clear();
+  }
+}
+
+export function invalidateAllSheetsCache() {
+  gridCache.clear();
+}
+
+function hasAnyCellValue(row) {
+  return Array.isArray(row) && row.some((c) => c !== undefined && c !== null && String(c).trim() !== '');
+}
+
+/**
+ * Reads a worksheet as a raw grid (header row included). Never returns
+ * fabricated/generated data: if the sheet is missing or the API fails, this
+ * throws a controlled GoogleSheetsError instead.
+ * Returns { sheetName, headerRow, headerIndex, dataRows }.
+ */
+export async function readSheet(sheetName, { forceRefresh = false } = {}) {
+  const rows = await getGridRows(sheetName, { forceRefresh });
+
+  if (rows.length === 0) {
+    throw new GoogleSheetsError(`Worksheet "${sheetName}" is empty.`, 'EMPTY_SHEET');
+  }
+
+  const [headerRow, ...dataRowsUnfiltered] = rows;
+  const headerIndex = buildHeaderIndex(headerRow);
+
+  // Preserve genuine empty trailing rows is unnecessary; skip only rows that
+  // are entirely blank so they never surface as broken "records".
+  const dataRows = dataRowsUnfiltered.filter(hasAnyCellValue);
+
+  return { sheetName, headerRow, headerIndex, dataRows };
+}
+
+/**
+ * getSheetData — returns the raw grid (array-of-arrays, header row included).
+ * @example getSheetData('Inventory') // => [['Part No.', ...], [row2...], ...]
+ */
+export async function getSheetData(sheetName) {
+  return getGridRows(sheetName);
+}
+
+/**
+ * getRows — reads a worksheet and returns data rows as objects keyed by the
+ * original header text ("Part No", "Description", ...). Each row also carries
+ * `__rowIndex` (0-based within the data rows) so callers can target updates
+ * back to the exact same row. Duplicate headers keep the first non-empty value.
+ */
+export async function getRows(sheetName) {
+  const { headerRow, headerIndex, dataRows } = await readSheet(sheetName);
+  return dataRows.map((rowArray, idx) => {
+    const obj = { __rowIndex: idx };
+    headerIndex.forEach(({ colIndex, original }) => {
+      const cell = rowArray[colIndex];
+      if (cell === undefined || cell === null || cell === '') return;
+      if (obj[original] === undefined || String(obj[original]).trim() === '') {
+        obj[original] = cell;
+      }
+    });
+    return obj;
+  });
+}
+
+/**
+ * findRows — returns all data-row objects for which `predicate(row)` is true
+ * (mirrors Array.filter semantics over the row objects).
+ */
+export async function findRows(sheetName, predicate) {
+  const rows = await getRows(sheetName);
+  return rows.filter(predicate);
+}
+
+/**
+ * findById — returns the first row whose `idColumn` header value === id.
+ * Example: findById('Orders', 'Order ID', 'ORD-20260905-0001')
+ */
+export async function findById(sheetName, idColumn, id) {
+  const rows = await getRows(sheetName);
+  const needle = String(id);
+  return rows.find((r) => String(r[idColumn] ?? r[normalizeHeader(idColumn)] ?? '') === needle && needle !== '') || null;
+}
+
+/** Resolves original header text to a 0-based column index, or -1 when absent. */
+export function findColumn(headerIndex, originalHeader) {
+  const target = normalizeHeader(originalHeader);
+  return headerIndex.find((h) => h.baseNormalized === target)?.colIndex ?? -1;
+}
+
+async function getLastDataRowNumber(sheetName, gridRows) {
+  const usedRows = gridRows.filter(hasAnyCellValue).length;
+  return Math.max(usedRows, 0);
+}
+
+/**
+ * appendRow — appends one row to the worksheet. `row` is an object keyed by
+ * the original header text; unknown keys are ignored, missing values are ''.
+ */
+export async function appendRow(sheetName, row) {
+  return appendRows(sheetName, [row]);
+}
+
+/**
+ * appendRows — appends several rows in a single batch. Never rewrites existing
+ * rows; purely additive. Returns { appended, sheetName }.
+ */
+export async function appendRows(sheetName, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return { appended: 0, sheetName };
+
+  return withWriteLock(async () => {
+    const client = await getSheetsClient();
+    const spreadsheetId = getConfiguredSheetId();
+    const fullGrid = await getGridRows(sheetName, { forceRefresh: true });
+
+    const headerRow = fullGrid.length > 0 ? fullGrid[0] : [];
+    const headerIndex = buildHeaderIndex(headerRow);
+
+    const values = rows.map((row) =>
+      headerRow.map((_, colIndex) => {
+        const desc = headerIndex[colIndex];
+        const v = desc ? row[desc.original] : undefined;
+        return v === undefined || v === null ? '' : String(v);
+      })
+    );
+
+    if (headerRow.length === 0) {
+      throw new GoogleSheetsError(`Worksheet "${sheetName}" has no header row to align the appended data to.`, 'EMPTY_SHEET');
+    }
+
+    const appendRowNumber = (await getLastDataRowNumber(sheetName, fullGrid)) + 1;
+
+    try {
+      await client.spreadsheets.values.append({
+        spreadsheetId,
+        range: a1(sheetName, `A${appendRowNumber}`),
+        valueInputOption: 'USER_ENTERED',
+        insertDataOption: 'INSERT_ROWS',
+        requestBody: { values },
+      });
+    } catch (err) {
+      throw new GoogleSheetsError(`Failed to append rows to "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+    }
+
+    invalidateSheetCache(sheetName);
+    return { appended: values.length, sheetName };
+  });
+}
+
+/**
+ * updateRow — updates specific cells in one data row without touching any other
+ * row/column. `rowIndex` is the 0-based index within the data rows (header is 0).
+ * `values` is keyed by original header text. When `expectedIdColumn`/
+ * `expectedId` are provided, the row is re-verified against the sheet before
+ * writing so a stale index can never silently clobber a different record.
+ */
+export async function updateRow(sheetName, rowIndex, values, { expectedIdColumn, expectedId } = {}) {
+  return withWriteLock(async () => {
+    const client = await getSheetsClient();
+    const spreadsheetId = getConfiguredSheetId();
+    const { headerRow, headerIndex, dataRows } = await readSheet(sheetName, { forceRefresh: true });
+
+    if (!dataRows[rowIndex]) {
+      throw new GoogleSheetsError(`Row ${rowIndex + 2} does not exist in "${sheetName}".`, 'ROW_NOT_FOUND');
+    }
+
+    if (expectedIdColumn && expectedId !== undefined) {
+      const idCol = findColumn(headerIndex, expectedIdColumn);
+      const current = idCol >= 0 ? String(dataRows[rowIndex][idCol] ?? '').trim() : '';
+      if (current !== String(expectedId).trim()) {
+        throw new GoogleSheetsError(
+          `Record ${expectedId} moved or no longer exists. Refusing to overwrite a different row.`,
+          'ROW_MISMATCH'
+        );
+      }
+    }
+
+    const updates = [];
+    headerIndex.forEach(({ colIndex, original }) => {
+      const v = values[original];
+      if (v === undefined) return; // only update provided columns
+      updates.push({
+        range: a1(sheetName, `${columnIndexToLetter(colIndex)}${rowIndex + 2}`),
+        values: [[typeof v === 'string' ? v : String(v)]],
+      });
+    });
+
+    if (updates.length === 0) return { updated: 0, sheetName };
+
+    try {
+      await client.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: { valueInputOption: 'USER_ENTERED', data: updates },
+      });
+    } catch (err) {
+      throw new GoogleSheetsError(`Failed to update row in "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+    }
+
+    invalidateSheetCache(sheetName);
+    return { updated: updates.length, sheetName };
+  });
+}
+
+/**
+ * replaceSheetGrid — clears a worksheet and writes a fresh grid
+ * (array-of-arrays, header row included). Intended ONLY for the admin
+ * "Import Data" bulk flow and never for routine per-row edits.
+ */
+export async function replaceSheetGrid(sheetName, gridRows) {
+  return withWriteLock(async () => {
+    const client = await getSheetsClient();
+    const spreadsheetId = getConfiguredSheetId();
+
+    try {
+      await client.spreadsheets.values.clear({ spreadsheetId, range: sheetName });
+      if (Array.isArray(gridRows) && gridRows.length > 0) {
+        await client.spreadsheets.values.update({
+          spreadsheetId,
+          range: a1(sheetName, 'A1'),
+          valueInputOption: 'USER_ENTERED',
+          requestBody: { values: gridRows },
+        });
+      }
+    } catch (err) {
+      throw new GoogleSheetsError(`Failed to replace the contents of "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+    }
+
+    invalidateSheetCache(sheetName);
+    return { sheetName, rowsWritten: Array.isArray(gridRows) ? gridRows.length : 0 };
+  });
+}
+
+export { GoogleSheetsError };
+export { rowsToObjects };
