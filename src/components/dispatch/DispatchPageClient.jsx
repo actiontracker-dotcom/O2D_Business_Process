@@ -1,0 +1,432 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { RefreshCw, Eye, Package, Loader2 } from 'lucide-react';
+import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
+import { formatNumber } from '@/lib/utils/format';
+import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
+import { cn } from '@/lib/utils/cn';
+
+const STATUS_TABS = ['All', 'Pending', 'In Transit', 'Completed', 'Cancelled'];
+
+const STATUS_BADGE = {
+  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'In Transit': 'bg-blue-50 text-blue-700 ring-blue-200',
+  Completed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
+};
+
+function statusBadgeClass(status) {
+  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
+export default function DispatchPageClient() {
+  const [dispatches, setDispatches] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [activeTab, setActiveTab] = useState('All');
+  const [selectedDispatch, setSelectedDispatch] = useState(null);
+  const [dispatchDetail, setDispatchDetail] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState('');
+  const [creatingDelivery, setCreatingDelivery] = useState(false);
+  const [deliveryMessage, setDeliveryMessage] = useState('');
+
+  const loadDispatches = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/dispatch');
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to load dispatches');
+      setDispatches(json.data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadDispatchDetail = useCallback(async (dispatchId) => {
+    setDetailLoading(true);
+    setUpdateMessage('');
+    try {
+      const res = await fetch(`/api/dispatch/${dispatchId}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to load dispatch');
+      setDispatchDetail(json.data);
+      setSelectedDispatch(dispatchId);
+    } catch (err) {
+      setError(err.message);
+      setSelectedDispatch(null);
+      setDispatchDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  const handleUpdateDispatch = useCallback(async (dispatchId, updates) => {
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const res = await fetch(`/api/dispatch/${dispatchId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      await loadDispatchDetail(dispatchId);
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  }, [loadDispatchDetail]);
+
+  const handleCreateDelivery = useCallback(async (dispatchId) => {
+    setCreatingDelivery(true);
+    setDeliveryMessage('');
+    try {
+      const res = await fetch('/api/delivery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dispatchId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to create delivery');
+      setDeliveryMessage(`Delivery created: ${json.deliveryId}`);
+      await loadDispatchDetail(dispatchId);
+    } catch (err) {
+      setDeliveryMessage(`Error: ${err.message}`);
+    } finally {
+      setCreatingDelivery(false);
+    }
+  }, [loadDispatchDetail]);
+
+  const closeDetail = useCallback(() => {
+    setSelectedDispatch(null);
+    setDispatchDetail(null);
+    setUpdateMessage('');
+    setDeliveryMessage('');
+  }, []);
+
+  useEffect(() => {
+    loadDispatches();
+  }, [loadDispatches]);
+
+  const visibleDispatches = dispatches?.filter((d) => {
+    if (activeTab === 'All') return true;
+    return d.dispatchStatus === activeTab;
+  }) || [];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={cn(
+                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                activeTab === tab
+                  ? 'bg-navy-900 text-white'
+                  : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
+              )}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={loadDispatches}
+          className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
+        >
+          <RefreshCw size={14} />
+          Refresh
+        </button>
+      </div>
+
+      {error ? (
+        <ErrorState message={error} onRetry={loadDispatches} />
+      ) : loading ? (
+        <div className="table-shell">
+          <TableSkeleton rows={8} cols={7} />
+        </div>
+      ) : visibleDispatches.length === 0 ? (
+        <div className="table-shell">
+          <EmptyState
+            title={activeTab === 'All' ? 'No dispatches yet' : `No ${activeTab} dispatches`}
+            description="Dispatches are created from eligible Orders via the Orders or Invoices page."
+          />
+        </div>
+      ) : (
+        <div className="table-shell">
+          <table className="min-w-full divide-y divide-slate-200 text-sm">
+            <thead>
+              <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                <th className="px-4 py-3">Dispatch ID</th>
+                <th className="px-4 py-3">Dispatch Number</th>
+                <th className="px-4 py-3">Order ID</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Transporter</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 bg-white">
+              {visibleDispatches.map((d) => (
+                <tr key={d.dispatchId} className="hover:bg-slate-50">
+                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{d.dispatchId}</td>
+                  <td className="px-4 py-3 text-slate-600">{d.dispatchNumber || '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{d.orderId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{d.customerId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
+                  <td className="px-4 py-3">
+                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.dispatchStatus))}>
+                      {d.dispatchStatus}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => loadDispatchDetail(d.dispatchId)}
+                      className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
+                      title="View details"
+                    >
+                      <Eye size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
+            {formatNumber(visibleDispatches.length)} dispatch(es)
+          </p>
+        </div>
+      )}
+
+      {selectedDispatch && dispatchDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={closeDetail}>
+          <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900">Dispatch: {dispatchDetail.dispatchId}</h3>
+                <p className="text-sm text-slate-500">Order: {dispatchDetail.orderId || '—'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeDetail}
+                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto px-6 py-4">
+              {detailLoading ? (
+                <TableSkeleton rows={5} cols={4} />
+              ) : (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Dispatch Status</label>
+                      <select
+                        value={dispatchDetail.dispatchStatus}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Status': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="In Transit">In Transit</option>
+                        <option value="Completed">Completed</option>
+                        <option value="Cancelled">Cancelled</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Dispatch Number</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.dispatchNumber || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Number': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Dispatch Date</label>
+                      <input
+                        type="date"
+                        value={dispatchDetail.dispatchDate || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Date': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Transporter</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.transporter || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Transporter': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Vehicle Number</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.vehicleNumber || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Vehicle Number': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">LR Number</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.lrNumber || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'LR Number': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Dispatch Qty</label>
+                      <input
+                        type="number"
+                        value={dispatchDetail.dispatchQty || 0}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Qty': parseFloat(e.target.value) || 0 })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Invoice ID</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.invoiceId || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Invoice ID': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Customer ID</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.customerId || ''}
+                        disabled
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-slate-50 text-slate-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-200 pt-4">
+                    <label className="block text-xs text-slate-500 mb-1">Dispatch Address</label>
+                    <textarea
+                      value={dispatchDetail.dispatchAddress || ''}
+                      onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Address': e.target.value })}
+                      disabled={updating}
+                      rows={2}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Prepared By</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.preparedBy || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Prepared By': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-500 mb-1">Approved By</label>
+                      <input
+                        type="text"
+                        value={dispatchDetail.approvedBy || ''}
+                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Approved By': e.target.value })}
+                        disabled={updating}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-200 pt-4">
+                    <label className="block text-xs text-slate-500 mb-1">Remark</label>
+                    <textarea
+                      value={dispatchDetail.remark || ''}
+                      onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Remark': e.target.value })}
+                      disabled={updating}
+                      rows={3}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                    />
+                  </div>
+
+                  {dispatchDetail.dispatchStatus !== 'Cancelled' && dispatchDetail.dispatchStatus !== 'Completed' && (
+                    <div className="border-t border-slate-200 pt-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-medium text-slate-700">Create Delivery</p>
+                          <p className="text-xs text-slate-500">Dispatch: {dispatchDetail.dispatchId}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCreateDelivery(selectedDispatch)}
+                          disabled={creatingDelivery}
+                          className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
+                        >
+                          {creatingDelivery ? (
+                            <>
+                              <Loader2 size={16} className="animate-spin" />
+                              Creating...
+                            </>
+                          ) : (
+                            <>
+                              <Package size={16} />
+                              Create Delivery
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      {deliveryMessage && (
+                        <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${deliveryMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {deliveryMessage}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {updateMessage && (
+                    <p className={`rounded-lg px-3 py-2 text-xs font-medium ${updateMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
+                      {updateMessage}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

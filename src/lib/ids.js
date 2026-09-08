@@ -1,4 +1,4 @@
-import { ID_PREFIXES, SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
+import { ID_COLUMNS, ID_PREFIXES, SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { getRows } from '@/lib/googleSheets/googleSheetsService';
 
 /**
@@ -26,8 +26,13 @@ export async function generateId(sheetName, existingIds) {
   let ids = existingIds;
   if (!ids) {
     const rows = await getRows(sheetName);
-    const headerName = Object.keys(rows[0] || {}).find((k) => k.toLowerCase().includes('id')) || '';
-    ids = rows.map((r) => (r[headerName] !== undefined ? String(r[headerName]) : '')).filter(Boolean);
+    const idColumn = ID_COLUMNS[sheetName];
+    if (idColumn) {
+      ids = rows.map((r) => (r[idColumn] !== undefined ? String(r[idColumn]) : '')).filter(Boolean);
+    } else {
+      const headerName = Object.keys(rows[0] || {}).find((k) => k.toLowerCase().includes('id')) || '';
+      ids = rows.map((r) => (r[headerName] !== undefined ? String(r[headerName]) : '')).filter(Boolean);
+    }
   }
 
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');

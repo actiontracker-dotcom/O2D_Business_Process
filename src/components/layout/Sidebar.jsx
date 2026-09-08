@@ -16,10 +16,10 @@ const MODULE_SECTIONS = [
     items: [
       { label: 'Inventory', href: '/inventory/dashboard', icon: Boxes },
       { label: 'Account', icon: Users, disabled: true },
-      { label: 'Orders', icon: ShoppingBag, disabled: true },
-      { label: 'Purchase', icon: ShoppingCart, disabled: true },
-      { label: 'Dispatch', icon: Truck, disabled: true },
-      { label: 'Delivery', icon: PackageCheck, disabled: true },
+      { label: 'Orders', href: '/orders', icon: ShoppingBag },
+      { label: 'Purchase', href: '/purchase-orders', icon: ShoppingCart },
+      { label: 'Dispatch', href: '/dispatch', icon: Truck },
+      { label: 'Delivery', href: '/delivery', icon: PackageCheck },
     ],
   },
 ];

@@ -1,0 +1,916 @@
+import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
+import { generateId } from '@/lib/ids';
+import {
+  parseNumber, parseNumberOrZero, parseText, normalizeExcelDate,
+} from '@/lib/googleSheets/sheetHelpers';
+import { logActivity } from '@/lib/activityLog';
+import { loadInventory } from '@/lib/inventory/inventoryService';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// In-process mutex so concurrent sync requests never double-create an order
+// (the Google Sheets duplicate check is read-then-write, so it needs to be
+// serialized at the application level too).
+let syncQueue = Promise.resolve();
+
+function todaySheetDate() {
+  const d = new Date();
+  return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
+}
+
+/** Converts an ISO date (YYYY-MM-DD) to the sheet's display format (d-MMM-yy). */
+function isoToSheetDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d || m < 1 || m > 12) return '';
+  return `${d}-${MONTH_NAMES[m - 1]}-${String(y).slice(2)}`;
+}
+
+/** Finds the column descriptor for a normalized header, or undefined. */
+function columnFor(headerIndex, baseNormalized) {
+  return headerIndex.find((h) => h.baseNormalized === baseNormalized);
+}
+
+function cell(rowArray, col) {
+  return col ? rowArray[col.colIndex] : undefined;
+}
+
+function numOrBlank(value) {
+  const n = parseNumber(value);
+  return n === null ? '' : n;
+}
+
+/** Stable order key used for duplicate detection: Quotation No + Order Number. */
+function orderKey(quotationNo, orderNumber) {
+  return `${String(quotationNo || '').trim()}::${String(orderNumber || '').trim()}`;
+}
+
+/**
+ * Reads all orders from the "Orders" tab, newest first by Order Date.
+ * Rows without an Order ID are ignored (they are not real records).
+ */
+export async function getOrders({ status } = {}) {
+  const rows = await getRows(SHEET_NAMES.ORDERS);
+  let list = rows.filter((r) => String(r['Order ID'] || '').trim() !== '');
+
+  if (status) {
+    const wanted = status.toLowerCase();
+    list = list.filter((r) => parseText(r['Order Status']).toLowerCase() === wanted);
+  }
+
+  list.sort((a, b) => {
+    const dateCmp = String(b['Order Date'] || '').localeCompare(String(a['Order Date'] || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b['Created Date'] || '').localeCompare(String(a['Created Date'] || ''));
+  });
+
+  return list.map(serializeOrder);
+}
+
+export function serializeOrder(row) {
+  return {
+    orderId: parseText(row['Order ID']),
+    quotationNo: parseText(row['Quotation No']),
+    orderNumber: parseText(row['Order Number']),
+    customerId: parseText(row['Customer ID']),
+    customerName: parseText(row['Customer Name']),
+    orderDate: normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '',
+    orderReceivedDate: normalizeExcelDate(row['Order Received Date']) || parseText(row['Order Received Date']) || '',
+    customerPoNo: parseText(row['Customer PO No']),
+    customerPoDate: normalizeExcelDate(row['Customer PO Date']) || parseText(row['Customer PO Date']) || '',
+    salesPerson: parseText(row['Sales Person']),
+    division: parseText(row['Division']),
+    sourceOfEnquiry: parseText(row['Source Of Enquiry']),
+    paymentTerms: parseText(row['Payment Terms']),
+    termsOfDelivery: parseText(row['Terms Of Delivery']),
+    orderValue: parseNumber(row['Order Value']),
+    gstAmount: parseNumber(row['GST Amount']),
+    totalOrderAmount: parseNumber(row['Total Order Amount']),
+    orderStatus: parseText(row['Order Status']) || 'New',
+    currentStage: parseText(row['Current Stage']) || 'Order Received',
+    priority: parseText(row['Priority']),
+    expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
+    orderRemark: parseText(row['Order Remark']),
+    createdBy: parseText(row['Created By']),
+    createdDate: parseText(row['Created Date']),
+  };
+}
+
+/**
+ * The Customers -> Orders pipeline:
+ *   1. Read all Customers rows whose Order Status = "Won".
+ *   2. Group those rows by (Quotation No + Order Number) — a won customer order
+ *      spans multiple line rows, so the group becomes one Order.
+ *   3. Skip groups that already exist in the "Orders" tab (idempotent, no
+ *      duplicate Orders/Order_Items are ever created).
+ *   4. Create one Orders record per new group and one Order_Items record per
+ *      line, mapping fields strictly by header name (never column index).
+ * Fields without a Customers source get safe defaults; no data is invented.
+ *
+ * Returns { ordersCreated, itemsCreated, skipped, orderIds, errors }.
+ */
+export async function syncWonCustomerOrders() {
+  const run = syncQueue.then(() => doSyncWonCustomerOrders());
+  syncQueue = run.catch(() => {});
+  return run;
+}
+
+async function doSyncWonCustomerOrders() {
+  const customers = await readSheet(SHEET_NAMES.CUSTOMERS, { forceRefresh: true });
+  const cIdx = customers.headerIndex;
+
+  const c = (rowArray, base) => cell(rowArray, columnFor(cIdx, base));
+
+  // 1. Collect won customer rows and group them by Quotation No + Order Number.
+  const groups = new Map();
+  for (const row of customers.dataRows) {
+    const statusValue = c(row, 'order status');
+    if (parseText(statusValue).toLowerCase() !== 'won') continue;
+
+    const quotationNo = parseText(c(row, 'quotation no'));
+    const orderNumber = parseText(c(row, 'order number'));
+    if (!quotationNo && !orderNumber) continue; // cannot identify the order
+
+    const key = orderKey(quotationNo, orderNumber);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        quotationNo,
+        orderNumber,
+        customerName: parseText(c(row, 'customer name')),
+        orderReceivedDate: normalizeExcelDate(c(row, 'order received date')),
+        salesPerson: parseText(c(row, 'quotation followup by')) || parseText(c(row, 'sales person')),
+        division: parseText(c(row, 'division')),
+        sourceOfEnquiry: parseText(c(row, 'source of enquiry')),
+        paymentTerms: parseText(c(row, 'payment terms')),
+        termsOfDelivery: parseText(c(row, 'terms of delivery')),
+        items: [],
+      });
+    }
+    groups.get(key).items.push(row);
+  }
+
+  if (groups.size === 0) {
+    return { ordersCreated: 0, itemsCreated: 0, skipped: 0, orderIds: [], errors: [] };
+  }
+
+  // 2. Load existing Orders (fresh read) so duplicates are never re-created.
+  let existingOrderIds = [];
+  const existingKeys = new Set();
+  try {
+    const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+    const quCol = columnFor(headerIndex, 'quotation no');
+    const onCol = columnFor(headerIndex, 'order number');
+    const idCol = columnFor(headerIndex, 'order id');
+    for (const row of dataRows) {
+      existingKeys.add(orderKey(cell(row, quCol), cell(row, onCol)));
+      const id = idCol ? parseText(row[idCol.colIndex]) : '';
+      if (id) existingOrderIds.push(id);
+    }
+  } catch (err) {
+    // A missing/empty Orders tab means "nothing exists yet" — appends will
+    // surface a concrete error if the tab truly has no header row to write to.
+    console.warn('[orders] Could not read existing Orders for duplicate check:', err.message);
+  }
+
+  let skipped = 0;
+  const newGroups = [];
+  for (const group of groups.values()) {
+    if (existingKeys.has(group.key)) {
+      skipped += 1;
+      continue;
+    }
+    newGroups.push(group);
+  }
+
+  if (newGroups.length === 0) {
+    return { ordersCreated: 0, itemsCreated: 0, skipped, orderIds: [], errors: [] };
+  }
+
+  // 3. Load existing Order_Item IDs so generated item IDs never collide.
+  let existingItemIds = [];
+  try {
+    const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    const idCol = columnFor(headerIndex, 'order item id');
+    for (const row of dataRows) {
+      const id = idCol ? parseText(row[idCol.colIndex]) : '';
+      if (id) existingItemIds.push(id);
+    }
+  } catch (err) {
+    console.warn('[orders] Could not read existing Order_Items for ID generation:', err.message);
+  }
+
+  // 4. Build the new Orders + Order_Items records.
+  const orderIdsGenerated = [...existingOrderIds];
+  const itemIdsGenerated = [...existingItemIds];
+
+  const orderRows = [];
+  const itemRows = [];
+  const createdOrderIds = [];
+  const errors = [];
+  const today = todaySheetDate();
+
+  for (const group of newGroups) {
+    const orderId = await generateId(SHEET_NAMES.ORDERS, orderIdsGenerated);
+    orderIdsGenerated.push(orderId);
+
+    let orderValue = 0;
+    let gstAmount = 0;
+    let totalAmount = 0;
+
+    for (const line of group.items) {
+      orderValue += parseNumberOrZero(c(line, 'basic total amount'));
+      gstAmount += parseNumberOrZero(c(line, 'gst amount'));
+      totalAmount += parseNumberOrZero(c(line, 'total amount'));
+
+      const orderedQty = numOrBlank(c(line, 'quantity'));
+      const productQuantity = orderedQty === '' ? '' : orderedQty;
+
+      const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, itemIdsGenerated);
+      itemIdsGenerated.push(itemId);
+
+      itemRows.push({
+        'Order Item ID': itemId,
+        'Order ID': orderId,
+        'Customer ID': '',
+        'Part No': parseText(c(line, 'part number')),
+        'Description': parseText(c(line, 'part descriptions')),
+        'HSN Code': parseText(c(line, 'hsn code')),
+        'UOM': parseText(c(line, 'uom')),
+        'Ordered Qty': productQuantity,
+        'Unit Price': numOrBlank(c(line, 'unit price')),
+        'Discount': numOrBlank(c(line, 'disc.')),
+        'Other Rate': numOrBlank(c(line, 'other rate')),
+        'GST Rate': numOrBlank(c(line, 'gst rate')),
+        'Basic Amount': parseNumberOrZero(c(line, 'sub amount')),
+        'GST Amount': parseNumberOrZero(c(line, 'gst amount')),
+        'Total Amount': parseNumberOrZero(c(line, 'total amount')),
+        'Availability': parseText(c(line, 'availability')),
+        'Required Qty': productQuantity,
+        'Available Qty': 0,
+        'Reserved Qty': 0,
+        'Short Qty': 0,
+        'Fulfillment Type': '',
+        'Item Status': 'Pending',
+        'Expected Date': '',
+        'Remark': '',
+      });
+    }
+
+    orderRows.push({
+      'Order ID': orderId,
+      'Quotation No': group.quotationNo,
+      'Order Number': group.orderNumber,
+      'Customer ID': '',
+      'Customer Name': group.customerName,
+      'Order Date': today,
+      'Order Received Date': isoToSheetDate(group.orderReceivedDate),
+      'Customer PO No': '',
+      'Customer PO Date': '',
+      'Sales Person': group.salesPerson,
+      'Division': group.division,
+      'Source Of Enquiry': group.sourceOfEnquiry,
+      'Payment Terms': group.paymentTerms,
+      'Terms Of Delivery': group.termsOfDelivery,
+      'Order Value': orderValue,
+      'GST Amount': gstAmount,
+      'Total Order Amount': totalAmount,
+      'Order Status': 'New',
+      'Current Stage': 'Order Received',
+      'Priority': '',
+      'Expected Delivery Date': '',
+      'Order Remark': 'Created automatically from Customers (Order Status = Won)',
+      'Created By': 'System Sync',
+      'Created Date': today,
+      'Updated By': '',
+      'Updated Date': '',
+    });
+    createdOrderIds.push(orderId);
+  }
+
+  // 5. Append Orders first, then Order_Items (both purely additive).
+  if (orderRows.length > 0) {
+    await appendRows(SHEET_NAMES.ORDERS, orderRows);
+  }
+  if (itemRows.length > 0) {
+    await appendRows(SHEET_NAMES.ORDER_ITEMS, itemRows);
+  }
+
+  logActivity({
+    type: 'Orders Synced',
+    user: 'System Sync',
+    message: `Created ${orderRows.length} order(s) and ${itemRows.length} item(s) from Customers (Order Status = Won)`,
+    meta: { entityType: 'Orders', department: 'Orders' },
+  });
+
+  return {
+    ordersCreated: orderRows.length,
+    itemsCreated: itemRows.length,
+    skipped,
+    orderIds: createdOrderIds,
+    errors,
+  };
+}
+
+/**
+ * Gets all order items for a given order ID using fresh data.
+ */
+export async function getOrderItems(orderId) {
+  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+  const results = [];
+  dataRows.forEach((rowArray, idx) => {
+    const obj = { __rowIndex: idx };
+    headerIndex.forEach(({ colIndex, original }) => {
+      const cell = rowArray[colIndex];
+      if (cell === undefined || cell === null || cell === '') return;
+      if (obj[original] === undefined || String(obj[original]).trim() === '') {
+        obj[original] = cell;
+      }
+    });
+    if (parseText(obj['Order ID']) === orderId) {
+      results.push(serializeOrderItem(obj));
+    }
+  });
+  return results;
+}
+
+function serializeOrderItem(row) {
+  return {
+    orderItemId: parseText(row['Order Item ID']),
+    orderId: parseText(row['Order ID']),
+    customerId: parseText(row['Customer ID']),
+    partNo: parseText(row['Part No']),
+    description: parseText(row['Description']),
+    hsnCode: parseText(row['HSN Code']),
+    uom: parseText(row['UOM']),
+    orderedQty: parseNumber(row['Ordered Qty']),
+    unitPrice: parseNumber(row['Unit Price']),
+    discount: parseNumber(row['Discount']),
+    otherRate: parseNumber(row['Other Rate']),
+    gstRate: parseNumber(row['GST Rate']),
+    basicAmount: parseNumber(row['Basic Amount']),
+    gstAmount: parseNumber(row['GST Amount']),
+    totalAmount: parseNumber(row['Total Amount']),
+    availability: parseText(row['Availability']),
+    requiredQty: parseNumber(row['Required Qty']),
+    availableQty: parseNumber(row['Available Qty']),
+    reservedQty: parseNumber(row['Reserved Qty']),
+    shortQty: parseNumber(row['Short Qty']),
+    fulfillmentType: parseText(row['Fulfillment Type']),
+    itemStatus: parseText(row['Item Status']),
+    expectedDate: parseText(row['Expected Date']),
+    remark: parseText(row['Remark']),
+    __rowIndex: row.__rowIndex,
+  };
+}
+
+/**
+ * Checks stock for all items in an order by looking up inventory.
+ * Updates Order_Items with Available Qty, Reserved Qty, Short Qty, Fulfillment Type, Item Status.
+ * Updates Order with Order Status and Current Stage.
+ * Returns { orderId, itemsChecked, itemsUpdated, orderUpdated, stageChanged, errors }
+ */
+export async function checkOrderStock(orderId, user = 'System') {
+  const today = todaySheetDate();
+
+  // 1. Load order items
+  const orderItems = await getOrderItems(orderId);
+  if (orderItems.length === 0) {
+    return { orderId, itemsChecked: 0, itemsUpdated: 0, orderUpdated: false, stageChanged: false, errors: ['Order has no items'] };
+  }
+
+  // 2. Load inventory (uses cached data from inventoryService)
+  const { records: inventoryRecords } = await loadInventory();
+
+  // Build a map for quick lookup: partNo (trimmed, case-insensitive) -> totalQty
+  const inventoryMap = new Map();
+  for (const record of inventoryRecords) {
+    if (record.hasPartNo) {
+      const key = record.partNo.trim().toLowerCase();
+      if (!inventoryMap.has(key)) {
+        inventoryMap.set(key, record.calc.totalQty);
+      }
+    }
+  }
+
+  // 3. Check each order item against inventory
+  const itemUpdates = [];
+  let allItemsFullyAvailable = true;
+  let anyItemPartiallyAvailable = false;
+  const errors = [];
+
+  for (const item of orderItems) {
+    const requiredQty = item.requiredQty || item.orderedQty || 0;
+    const partNo = item.partNo ? item.partNo.trim() : '';
+    const partNoKey = partNo.toLowerCase();
+
+    let availableQty = 0;
+    if (partNo && inventoryMap.has(partNoKey)) {
+      availableQty = inventoryMap.get(partNoKey);
+    }
+
+    const reservedQty = Math.min(requiredQty, availableQty);
+    const shortQty = Math.max(requiredQty - availableQty, 0);
+
+    let fulfillmentType = '';
+    let itemStatus = '';
+
+    if (shortQty === 0) {
+      fulfillmentType = 'Full Stock';
+      itemStatus = 'Ready';
+    } else if (availableQty > 0) {
+      fulfillmentType = 'Partial Stock';
+      itemStatus = 'Material Required';
+      anyItemPartiallyAvailable = true;
+      allItemsFullyAvailable = false;
+    } else {
+      fulfillmentType = 'Material Required';
+      itemStatus = 'Material Required';
+      allItemsFullyAvailable = false;
+    }
+
+    // Only update if values have changed (idempotency)
+    const hasChanged =
+      item.availableQty !== availableQty ||
+      item.reservedQty !== reservedQty ||
+      item.shortQty !== shortQty ||
+      item.fulfillmentType !== fulfillmentType ||
+      item.itemStatus !== itemStatus;
+
+    if (hasChanged) {
+      itemUpdates.push({
+        rowIndex: item.__rowIndex,
+        values: {
+          'Available Qty': availableQty,
+          'Reserved Qty': reservedQty,
+          'Short Qty': shortQty,
+          'Fulfillment Type': fulfillmentType,
+          'Item Status': itemStatus,
+        },
+      });
+    }
+  }
+
+  // 4. Write item updates to sheet
+  let itemsUpdated = 0;
+  if (itemUpdates.length > 0) {
+    const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
+    const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    for (const update of itemUpdates) {
+      // Verify the row still matches the expected Order Item ID before updating
+      const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+      if (idCol) {
+        const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
+        const expectedItem = itemsById.get(currentId);
+        if (currentId && expectedItem) {
+          await updateRow(SHEET_NAMES.ORDER_ITEMS, update.rowIndex, update.values);
+          itemsUpdated += 1;
+        }
+      }
+    }
+  }
+
+  // 5. Determine order stage
+  let newOrderStatus = 'Processing';
+  let newCurrentStage = allItemsFullyAvailable ? 'Stock Reserved' : 'Material Required';
+
+  // 6. Update order if stage/status changed
+  let orderUpdated = false;
+  const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+  let orderRowIndex = -1;
+  let currentStatus = 'New';
+  let currentStage = 'Order Received';
+  for (let i = 0; i < orderDataRows.length; i++) {
+    const rowObj = {};
+    orderHeaderIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = orderDataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      orderRowIndex = i;
+      currentStatus = parseText(rowObj['Order Status']) || 'New';
+      currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
+      break;
+    }
+  }
+
+  let statusChanged = false;
+  let stageChanged = false;
+
+  if (orderRowIndex >= 0) {
+    statusChanged = currentStatus !== newOrderStatus;
+    stageChanged = currentStage !== newCurrentStage;
+
+    if (statusChanged || stageChanged) {
+      await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
+        'Order Status': newOrderStatus,
+        'Current Stage': newCurrentStage,
+        'Updated By': user,
+        'Updated Date': today,
+      });
+      orderUpdated = true;
+    }
+  } else {
+    errors.push('Order not found in Orders sheet');
+  }
+
+  // 7. Log activity
+  if (itemsUpdated > 0 || orderUpdated) {
+    logActivity({
+      type: 'Stock Checked',
+      user,
+      message: `Stock checked for order ${orderId}: ${orderItems.length} item(s) checked, ${itemsUpdated} updated, stage: ${newCurrentStage}`,
+      meta: {
+        entityType: 'Orders',
+        department: 'Orders',
+        entityId: orderId,
+        oldStatus: statusChanged ? currentStatus : '',
+        newStatus: statusChanged ? newOrderStatus : '',
+      },
+    });
+  }
+
+  return {
+    orderId,
+    itemsChecked: orderItems.length,
+    itemsUpdated,
+    orderUpdated,
+    stageChanged: newCurrentStage !== currentStage,
+    newStage: newCurrentStage,
+    newStatus: newOrderStatus,
+    errors,
+  };
+}
+
+/**
+ * Re-checks stock for all items in an order using FRESH inventory data
+ * (bypasses the 30-second cache). Use this after Logistics manually
+ * updates the Inventory sheet to get the latest stock values.
+ *
+ * The Inventory sheet IS the Logistics stock source — OTD never writes
+ * to it. This function only reads the latest data and updates Order_Items
+ * with recalculated Available/Reserved/Short quantities.
+ */
+export async function recheckOrderStock(orderId, user = 'System') {
+  const today = todaySheetDate();
+
+  // 1. Load order items (fresh read)
+  const orderItems = await getOrderItems(orderId);
+  if (orderItems.length === 0) {
+    return { orderId, itemsChecked: 0, itemsUpdated: 0, orderUpdated: false, stageChanged: false, errors: ['Order has no items'] };
+  }
+
+  // 2. Force-fresh inventory read (bypasses cache — latest Logistics data)
+  const { records: inventoryRecords } = await loadInventory({ forceRefresh: true });
+
+  const inventoryMap = new Map();
+  for (const record of inventoryRecords) {
+    if (record.hasPartNo) {
+      const key = record.partNo.trim().toLowerCase();
+      if (!inventoryMap.has(key)) {
+        inventoryMap.set(key, record.calc.totalQty);
+      }
+    }
+  }
+
+  // 3. Re-check each order item against fresh inventory
+  const itemUpdates = [];
+  let allItemsFullyAvailable = true;
+  const errors = [];
+
+  for (const item of orderItems) {
+    const requiredQty = item.requiredQty || item.orderedQty || 0;
+    const partNo = item.partNo ? item.partNo.trim() : '';
+    const partNoKey = partNo.toLowerCase();
+
+    let availableQty = 0;
+    if (partNo && inventoryMap.has(partNoKey)) {
+      availableQty = inventoryMap.get(partNoKey);
+    }
+
+    const reservedQty = Math.min(requiredQty, availableQty);
+    const shortQty = Math.max(requiredQty - availableQty, 0);
+
+    let fulfillmentType = '';
+    let itemStatus = '';
+
+    if (shortQty === 0) {
+      fulfillmentType = 'Full Stock';
+      itemStatus = 'Ready';
+    } else if (availableQty > 0) {
+      fulfillmentType = 'Partial Stock';
+      itemStatus = 'Material Required';
+      allItemsFullyAvailable = false;
+    } else {
+      fulfillmentType = 'Material Required';
+      itemStatus = 'Material Required';
+      allItemsFullyAvailable = false;
+    }
+
+    const hasChanged =
+      item.availableQty !== availableQty ||
+      item.reservedQty !== reservedQty ||
+      item.shortQty !== shortQty ||
+      item.fulfillmentType !== fulfillmentType ||
+      item.itemStatus !== itemStatus;
+
+    if (hasChanged) {
+      itemUpdates.push({
+        rowIndex: item.__rowIndex,
+        values: {
+          'Available Qty': availableQty,
+          'Reserved Qty': reservedQty,
+          'Short Qty': shortQty,
+          'Fulfillment Type': fulfillmentType,
+          'Item Status': itemStatus,
+        },
+      });
+    }
+  }
+
+  // 4. Write item updates to sheet
+  let itemsUpdated = 0;
+  if (itemUpdates.length > 0) {
+    const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
+    const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    for (const update of itemUpdates) {
+      const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+      if (idCol) {
+        const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
+        const expectedItem = itemsById.get(currentId);
+        if (currentId && expectedItem) {
+          await updateRow(SHEET_NAMES.ORDER_ITEMS, update.rowIndex, update.values);
+          itemsUpdated += 1;
+        }
+      }
+    }
+  }
+
+  // 5. Determine order stage
+  let newOrderStatus = 'Processing';
+  let newCurrentStage = allItemsFullyAvailable ? 'Stock Reserved' : 'Material Required';
+
+  // 6. Update order if stage/status changed
+  let orderUpdated = false;
+  const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+  let orderRowIndex = -1;
+  let currentStatus = 'New';
+  let currentStage = 'Order Received';
+  for (let i = 0; i < orderDataRows.length; i++) {
+    const rowObj = {};
+    orderHeaderIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = orderDataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      orderRowIndex = i;
+      currentStatus = parseText(rowObj['Order Status']) || 'New';
+      currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
+      break;
+    }
+  }
+
+  let statusChanged = false;
+  let stageChanged = false;
+
+  if (orderRowIndex >= 0) {
+    statusChanged = currentStatus !== newOrderStatus;
+    stageChanged = currentStage !== newCurrentStage;
+
+    if (statusChanged || stageChanged) {
+      await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
+        'Order Status': newOrderStatus,
+        'Current Stage': newCurrentStage,
+        'Updated By': user,
+        'Updated Date': today,
+      });
+      orderUpdated = true;
+    }
+  } else {
+    errors.push('Order not found in Orders sheet');
+  }
+
+  // 7. Log activity
+  logActivity({
+    type: 'Stock Re-checked',
+    user,
+    message: `Stock re-checked for order ${orderId} (fresh read): ${orderItems.length} item(s) checked, ${itemsUpdated} updated, stage: ${newCurrentStage}`,
+    meta: {
+      entityType: 'Orders',
+      department: 'Orders',
+      entityId: orderId,
+      oldStatus: statusChanged ? currentStatus : '',
+      newStatus: statusChanged ? newOrderStatus : '',
+    },
+  });
+
+  return {
+    orderId,
+    itemsChecked: orderItems.length,
+    itemsUpdated,
+    orderUpdated,
+    stageChanged: newCurrentStage !== currentStage,
+    newStage: newCurrentStage,
+    newStatus: newOrderStatus,
+    errors,
+  };
+}
+
+/**
+ * Gets order details with items and stock info for the order detail view.
+ */
+export async function getOrderWithItems(orderId) {
+  const orders = await getOrders();
+  const order = orders.find((o) => o.orderId === orderId);
+  if (!order) return null;
+
+  const items = await getOrderItems(orderId);
+
+  // Calculate summary
+  const summary = items.reduce(
+    (acc, item) => {
+      acc.totalRequired += item.requiredQty || 0;
+      acc.totalAvailable += item.availableQty || 0;
+      acc.totalReserved += item.reservedQty || 0;
+      acc.totalShort += item.shortQty || 0;
+      if (item.shortQty > 0) acc.hasShortage = true;
+      return acc;
+    },
+    { totalRequired: 0, totalAvailable: 0, totalReserved: 0, totalShort: 0, hasShortage: false }
+  );
+
+  return { order, items, summary };
+}
+
+/**
+ * Checks if an order is eligible for closure.
+ * Validates: all items Ready, invoice exists & not cancelled, payment satisfied,
+ * dispatch completed, delivery completed, POD verified where applicable.
+ */
+export async function checkOrderClosureEligibility(orderId) {
+  const pending = [];
+
+  // 1. Load order
+  const orders = await getOrders();
+  const order = orders.find((o) => o.orderId === orderId);
+  if (!order) {
+    return { eligible: false, pending: ['Order not found'] };
+  }
+
+  if (order.orderStatus === 'Closed') {
+    return { eligible: false, pending: ['Order is already Closed'] };
+  }
+
+  if (order.orderStatus === 'Cancelled') {
+    return { eligible: false, pending: ['Order is Cancelled'] };
+  }
+
+  // 2. Check all items are Ready
+  const items = await getOrderItems(orderId);
+  const nonReadyItems = items.filter((item) => item.itemStatus !== 'Ready');
+  if (nonReadyItems.length > 0) {
+    pending.push(`${nonReadyItems.length} item(s) not Ready (${nonReadyItems.map((i) => i.partNo || i.orderItemId).join(', ')})`);
+  }
+
+  // 3. Check invoice exists and is not cancelled
+  const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
+  const orderInvoices = invoiceRows.filter((r) => parseText(r['Order ID']) === orderId);
+  const activeInvoice = orderInvoices.find((r) => {
+    const status = parseText(r['Invoice Status']).toLowerCase();
+    return status !== 'cancelled';
+  });
+
+  if (!activeInvoice) {
+    pending.push('No active Invoice (all invoices are cancelled or missing)');
+  }
+
+  // 4. Check payment condition - look at Payments for the invoice
+  if (activeInvoice) {
+    const invoiceId = parseText(activeInvoice['Invoice ID']);
+    const invoiceAmount = parseNumber(activeInvoice['Total Invoice Amount']) || 0;
+    const paymentRows = await getRows(SHEET_NAMES.PAYMENTS);
+    const invoicePayments = paymentRows.filter((r) => parseText(r['Invoice ID']) === invoiceId);
+
+    const totalPaid = invoicePayments.reduce((sum, p) => {
+      const status = parseText(p['Payment Status']).toLowerCase();
+      if (status === 'verified' || status === 'cleared') {
+        return sum + (parseNumber(p['Payment Amount']) || 0);
+      }
+      return sum;
+    }, 0);
+
+    const paymentTerms = parseText(order.paymentTerms).toLowerCase();
+    if (paymentTerms.includes('full') || paymentTerms.includes('100')) {
+      if (totalPaid < invoiceAmount - 0.01) {
+        pending.push(`Payment incomplete: paid ${totalPaid} of ${invoiceAmount}`);
+      }
+    }
+  }
+
+  // 5. Check dispatch completed
+  const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
+  const orderDispatches = dispatchRows.filter((r) => parseText(r['Order ID']) === orderId);
+  const completedDispatches = orderDispatches.filter((r) =>
+    parseText(r['Dispatch Status']).toLowerCase() === 'completed'
+  );
+
+  if (orderDispatches.length === 0) {
+    pending.push('No Dispatch created');
+  } else if (completedDispatches.length === 0) {
+    pending.push('Dispatch not yet Completed');
+  }
+
+  // 6. Check delivery completed and POD verified
+  const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
+  const orderDeliveries = deliveryRows.filter((r) => parseText(r['Order ID']) === orderId);
+  const completedDeliveries = orderDeliveries.filter((r) =>
+    parseText(r['Delivery Status']).toLowerCase() === 'completed' ||
+    parseText(r['Delivery Status']).toLowerCase() === 'verified'
+  );
+
+  if (orderDeliveries.length === 0) {
+    pending.push('No Delivery created');
+  } else {
+    // Check POD verification for deliveries that have POD
+    const deliveriesNeedingPOD = orderDeliveries.filter((r) => {
+      const podNumber = parseText(r['POD Number']);
+      const status = parseText(r['Delivery Status']).toLowerCase();
+      return podNumber && status !== 'completed' && status !== 'verified';
+    });
+
+    if (deliveriesNeedingPOD.length > 0) {
+      pending.push(`${deliveriesNeedingPOD.length} Delivery(ies) pending POD verification`);
+    }
+
+    if (completedDeliveries.length === 0 && orderDeliveries.length > 0) {
+      pending.push('Delivery not yet Completed');
+    }
+  }
+
+  return {
+    eligible: pending.length === 0,
+    pending,
+    order,
+  };
+}
+
+/**
+ * Closes an order after verifying all conditions are met.
+ * Sets Order Status = Closed, Current Stage = Order Closed.
+ */
+export async function closeOrder(orderId, user = 'System') {
+  const today = todaySheetDate();
+
+  const eligibility = await checkOrderClosureEligibility(orderId);
+  if (!eligibility.eligible) {
+    return { success: false, errors: eligibility.pending };
+  }
+
+  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+
+  let rowIndex = -1;
+  let oldStatus = '';
+  let oldStage = '';
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      rowIndex = i;
+      oldStatus = parseText(rowObj['Order Status']) || '';
+      oldStage = parseText(rowObj['Current Stage']) || '';
+      break;
+    }
+  }
+
+  if (rowIndex === -1) {
+    return { success: false, errors: ['Order not found in Orders sheet'] };
+  }
+
+  await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
+    'Order Status': 'Closed',
+    'Current Stage': 'Order Closed',
+    'Updated By': user,
+    'Updated Date': today,
+  });
+
+  logActivity({
+    type: 'Order Closed',
+    user,
+    message: `Order ${orderId} closed. All steps verified: items ready, invoiced, dispatched, delivered.`,
+    meta: {
+      entityType: 'Orders',
+      department: 'Orders',
+      entityId: orderId,
+      oldStatus,
+      newStatus: 'Closed',
+    },
+  });
+
+  return {
+    success: true,
+    orderId,
+    oldStatus,
+    oldStage,
+  };
+}

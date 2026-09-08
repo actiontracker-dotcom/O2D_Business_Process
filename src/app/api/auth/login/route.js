@@ -19,7 +19,7 @@ export async function POST(request) {
   const res = NextResponse.json({ success: true, user: { username, role: 'admin' } });
   res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
 
-  logActivity({ type: 'User Login', user: username, message: `${username} logged in` });
+  logActivity({ type: 'User Login', user: username, message: `${username} logged in` }).catch(() => {});
 
   return res;
 }

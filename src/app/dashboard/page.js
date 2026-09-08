@@ -3,12 +3,13 @@ import { Boxes, Users, ShoppingBag, ShoppingCart, Truck, PackageCheck, ArrowRigh
 import AppShell from '@/components/layout/AppShell';
 
 const MODULES = [
+  { name: 'OTD Dashboard', description: 'Business KPIs, workflow pipeline, and filters', href: '/otd-dashboard', icon: Boxes, active: true },
   { name: 'Inventory', description: 'Stock dashboard, parts, and inventory reports', href: '/inventory/dashboard', icon: Boxes, active: true },
   { name: 'Account', description: 'Customers and receivable management', icon: Users, active: false },
-  { name: 'Orders', description: 'Sales and customer order workflow', icon: ShoppingBag, active: false },
-  { name: 'Purchase', description: 'Purchase orders and procurement', icon: ShoppingCart, active: false },
-  { name: 'Dispatch', description: 'Dispatch and shipment planning', icon: Truck, active: false },
-  { name: 'Delivery', description: 'Delivery tracking and status', icon: PackageCheck, active: false },
+  { name: 'Orders', description: 'Sales and customer order workflow', href: '/orders', icon: ShoppingBag, active: true },
+  { name: 'Purchase', description: 'Purchase orders and procurement', href: '/purchase-orders', icon: ShoppingCart, active: true },
+  { name: 'Dispatch', description: 'Dispatch and shipment planning', href: '/dispatch', icon: Truck, active: true },
+  { name: 'Delivery', description: 'Delivery tracking and status', href: '/delivery', icon: PackageCheck, active: true },
 ];
 
 export default function MainDashboardPage() {
