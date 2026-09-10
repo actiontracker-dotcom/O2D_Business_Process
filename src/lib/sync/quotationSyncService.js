@@ -1,0 +1,295 @@
+import { readSheet, getRows, appendRow, updateRow, findRows, findById } from '@/lib/googleSheets/googleSheetsService';
+import { SHEET_NAMES, ID_COLUMNS } from '@/lib/googleSheets/sheetConfig';
+import { generateId } from '@/lib/ids';
+import { parseText, parseNumber } from '@/lib/googleSheets/sheetHelpers';
+import { logActivity } from '@/lib/activityLog';
+import { upsertCustomer } from '@/lib/customers/customersService';
+
+const SYNC_SOURCE = 'O2D_Quotation';
+
+// In-process mutex so concurrent sync requests are serialized.
+let syncQueue = Promise.resolve();
+
+/**
+ * Validates the incoming payload from Quotation Software.
+ * Returns { valid, error } — error is a string message when valid=false.
+ */
+function validatePayload(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return { valid: false, error: 'Payload must be a JSON object' };
+  }
+  if (!payload.quotationNo || typeof payload.quotationNo !== 'string' || !payload.quotationNo.trim()) {
+    return { valid: false, error: 'quotationNo is required and must be a non-empty string' };
+  }
+  if (!payload.items || !Array.isArray(payload.items) || payload.items.length === 0) {
+    return { valid: false, error: 'items must be a non-empty array' };
+  }
+  for (let i = 0; i < payload.items.length; i++) {
+    const item = payload.items[i];
+    if (!item.partNo || typeof item.partNo !== 'string' || !item.partNo.trim()) {
+      return { valid: false, error: `items[${i}].partNo is required` };
+    }
+    if (item.qty !== undefined && (typeof item.qty !== 'number' || item.qty < 0)) {
+      return { valid: false, error: `items[${i}].qty must be a non-negative number` };
+    }
+  }
+  return { valid: true, error: null };
+}
+
+/**
+ * Main entry point. Syncs a single Won quotation from the Quotation Software
+ * into O2D as Customers + Orders + Order_Items.
+ *
+ * Idempotency:
+ *   - Order: matched by Quotation No alone (immutable, auto-generated).
+ *   - Items: matched by Quotation No + Item Index (within that order).
+ *   - Re-sync overwrites all writable item fields; process-only fields are preserved.
+ *
+ * Returns { orderId, customerId, orderCreated, itemsCreated, itemsUpdated, skippedItems }.
+ */
+export async function syncQuotation(quotationPayload, performedBy = 'System') {
+  const run = syncQueue.then(() => doSyncQuotation(quotationPayload, performedBy));
+  syncQueue = run.catch(() => {});
+  return run;
+}
+
+async function doSyncQuotation(payload, performedBy) {
+  const { valid, error } = validatePayload(payload);
+  if (!valid) throw new Error(error);
+
+  const quotationNo = payload.quotationNo.trim();
+  const customerInfo = payload.customer || {};
+  const items = payload.items || [];
+  const orderId = payload.orderId || '';
+  const orderDate = payload.orderDate || new Date().toISOString().slice(0, 10);
+  const orderReceivedDate = payload.orderReceivedDate || '';
+
+  // ── 1. Customer create-or-match ──
+  let existingCustomerIds = [];
+  try {
+    const rows = await getRows(SHEET_NAMES.CUSTOMERS);
+    existingCustomerIds = rows.map((r) => parseText(r['Customer ID'])).filter(Boolean);
+  } catch { /* empty sheet = no IDs yet */ }
+
+  const { customerId, isNew: customerIsNew } = await upsertCustomer({
+    customerName: customerInfo.customerName || '',
+    gstNo: customerInfo.gstNo || '',
+    address: customerInfo.address || '',
+    stateName: customerInfo.stateName || '',
+    stateCode: customerInfo.stateCode || '',
+    contactPerson: customerInfo.contactPerson || '',
+    contactNumber: customerInfo.contactNumber || '',
+    email: customerInfo.email || '',
+    division: customerInfo.division || '',
+    existingCustomerIds,
+  });
+
+  // ── 2. Find or create Order ──
+  let existingOrderIds = [];
+  let existingOrderRow = null;
+  try {
+    const rows = await getRows(SHEET_NAMES.ORDERS);
+    existingOrderIds = rows.map((r) => parseText(r['Order ID'])).filter(Boolean);
+    existingOrderRow = rows.find(
+      (r) => parseText(r['Quotation No']).trim() === quotationNo && parseText(r['Order ID']).trim() !== ''
+    ) || null;
+  } catch { /* first order */ }
+
+  let orderIdFinal;
+  let orderCreated = false;
+
+  if (existingOrderRow) {
+    orderIdFinal = parseText(existingOrderRow['Order ID']);
+    // Update writable fields on existing order (preserve process-only fields)
+    await updateOrderExternalFields(orderIdFinal, existingOrderRow, {
+      customerId,
+      customerName: customerInfo.customerName || parseText(existingOrderRow['Customer Name']),
+      orderDate,
+      orderReceivedDate: orderReceivedDate || parseText(existingOrderRow['Order Received Date']),
+      paymentTerms: payload.paymentTerms || parseText(existingOrderRow['Payment Terms']),
+      termsOfDelivery: payload.termsOfDelivery || parseText(existingOrderRow['Terms Of Delivery']),
+      externalRef: quotationNo,
+    });
+  } else {
+    orderIdFinal = await generateId(SHEET_NAMES.ORDERS, existingOrderIds);
+    await createOrder(orderIdFinal, {
+      quotationNo,
+      customerId,
+      customerName: customerInfo.customerName || '',
+      orderDate,
+      orderReceivedDate: orderReceivedDate || '',
+      paymentTerms: payload.paymentTerms || '',
+      termsOfDelivery: payload.termsOfDelivery || '',
+      externalRef: quotationNo,
+      createdBy: performedBy,
+    });
+    orderCreated = true;
+  }
+
+  // ── 3. Items: create / update / skip ──
+  let existingItems = [];
+  try {
+    const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+    existingItems = rows.filter(
+      (r) => parseText(r['Order ID']).trim() === orderIdFinal
+    );
+  } catch { /* no items yet */ }
+
+  const existingItemIds = existingItems.map((r) => parseText(r['Order Item ID'])).filter(Boolean);
+  let itemsCreated = 0;
+  let itemsUpdated = 0;
+  let skippedItems = 0;
+  let currentExistingItemIds = [...existingItemIds];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+    const itemIndex = item.itemIndex !== undefined ? item.itemIndex : idx;
+
+    // Match existing item by Quotation No + Item Index
+    const existing = existingItems.find((r) => {
+      const ref = parseText(r['External Ref']);
+      const eIdx = parseText(r['External Item Index']);
+      return ref === quotationNo && String(eIdx) === String(itemIndex);
+    });
+
+    if (existing) {
+      // Update writable fields only — never overwrite process-only fields
+      await updateItemFields(existing, item);
+      itemsUpdated++;
+    } else {
+      const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, currentExistingItemIds);
+      currentExistingItemIds.push(itemId);
+      await createItem(itemId, orderIdFinal, customerId, item, itemIndex, quotationNo);
+      itemsCreated++;
+    }
+  }
+
+  // ── 4. Log activity ──
+  await logActivity({
+    type: 'QUOTATION_SYNC',
+    user: performedBy,
+    message: `Synced quotation ${quotationNo} → Order ${orderIdFinal}`,
+    meta: {
+      entityType: 'Order',
+      entityId: orderIdFinal,
+      orderId: orderIdFinal,
+      oldStatus: '',
+      newStatus: orderCreated ? 'Created' : 'Updated',
+    },
+  });
+
+  return {
+    orderId: orderIdFinal,
+    customerId,
+    customerIsNew,
+    orderCreated,
+    itemsCreated,
+    itemsUpdated,
+    skippedItems,
+  };
+}
+
+// ── Internal helpers ──
+
+async function createOrder(orderId, data) {
+  const now = new Date().toISOString();
+  await appendRow(SHEET_NAMES.ORDERS, {
+    'Order ID': orderId,
+    'Quotation No': data.quotationNo,
+    'Customer ID': data.customerId,
+    'Customer Name': data.customerName,
+    'Order Date': data.orderDate,
+    'Order Received Date': data.orderReceivedDate,
+    'Payment Terms': data.paymentTerms,
+    'Terms Of Delivery': data.termsOfDelivery,
+    'Order Status': 'New',
+    'Current Stage': 'Order Received',
+    'Created By': data.createdBy,
+    'Created Date': now,
+    'Updated By': data.createdBy,
+    'Updated Date': now,
+    'External Source': SYNC_SOURCE,
+    'External Ref': data.externalRef,
+  });
+}
+
+async function updateOrderExternalFields(orderId, existingRow, data) {
+  const now = new Date().toISOString();
+  const rowIndex = existingRow.__rowIndex;
+  if (rowIndex === undefined) return;
+
+  await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
+    'Customer ID': data.customerId,
+    'Customer Name': data.customerName,
+    'Order Date': data.orderDate || parseText(existingRow['Order Date']),
+    'Order Received Date': data.orderReceivedDate,
+    'Payment Terms': data.paymentTerms,
+    'Terms Of Delivery': data.termsOfDelivery,
+    'External Ref': data.externalRef,
+    'Updated Date': now,
+  }, { expectedIdColumn: 'Order ID', expectedId: orderId });
+}
+
+async function createItem(itemId, orderId, customerId, item, itemIndex, quotationNo) {
+  const qty = item.qty || 0;
+  const unitPrice = item.unitPrice || 0;
+  const gstRate = item.gstRate || 0;
+  const discount = item.discount || 0;
+  const basicAmount = qty * unitPrice - discount;
+  const gstAmount = basicAmount * (gstRate / 100);
+  const totalAmount = basicAmount + gstAmount;
+
+  await appendRow(SHEET_NAMES.ORDER_ITEMS, {
+    'Order Item ID': itemId,
+    'Order ID': orderId,
+    'Customer ID': customerId,
+    'Part No': item.partNo || '',
+    'Description': item.description || '',
+    'HSN Code': item.hsnCode || '',
+    'UOM': item.uom || 'NOS',
+    'Ordered Qty': qty,
+    'Unit Price': unitPrice,
+    'Discount': discount,
+    'Other Rate': item.otherRate || 0,
+    'GST Rate': gstRate,
+    'Basic Amount': basicAmount,
+    'GST Amount': gstAmount,
+    'Total Amount': totalAmount,
+    'External Source': SYNC_SOURCE,
+    'External Ref': quotationNo,
+    'External Item Index': String(itemIndex),
+  });
+}
+
+async function updateItemFields(existingRow, item) {
+  const rowIndex = existingRow.__rowIndex;
+  if (rowIndex === undefined) return;
+
+  const qty = item.qty !== undefined ? item.qty : parseNumber(existingRow['Ordered Qty']) || 0;
+  const unitPrice = item.unitPrice !== undefined ? item.unitPrice : parseNumber(existingRow['Unit Price']) || 0;
+  const gstRate = item.gstRate !== undefined ? item.gstRate : parseNumber(existingRow['GST Rate']) || 0;
+  const discount = item.discount !== undefined ? item.discount : parseNumber(existingRow['Discount']) || 0;
+  const basicAmount = qty * unitPrice - discount;
+  const gstAmount = basicAmount * (gstRate / 100);
+  const totalAmount = basicAmount + gstAmount;
+
+  // Only update writable fields — never overwrite Available Qty, Reserved Qty,
+  // Short Qty, Fulfillment Type, Item Status, Expected Date
+  const values = {};
+  if (item.description !== undefined) values['Description'] = item.description;
+  if (item.hsnCode !== undefined) values['HSN Code'] = item.hsnCode;
+  if (item.uom !== undefined) values['UOM'] = item.uom;
+  if (item.qty !== undefined) values['Ordered Qty'] = qty;
+  if (item.unitPrice !== undefined) values['Unit Price'] = unitPrice;
+  if (item.discount !== undefined) values['Discount'] = discount;
+  if (item.otherRate !== undefined) values['Other Rate'] = item.otherRate;
+  if (item.gstRate !== undefined) values['GST Rate'] = gstRate;
+  values['Basic Amount'] = basicAmount;
+  values['GST Amount'] = gstAmount;
+  values['Total Amount'] = totalAmount;
+
+  await updateRow(SHEET_NAMES.ORDER_ITEMS, rowIndex, values, {
+    expectedIdColumn: 'Order Item ID',
+    expectedId: parseText(existingRow['Order Item ID']),
+  });
+}

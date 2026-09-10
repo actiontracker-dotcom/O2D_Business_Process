@@ -1,8 +1,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getOrderWithItems } from '@/lib/orders/ordersService';
-import { handleApiError, jsonError } from '@/lib/apiHelpers';
+import { getOrderWithItems, updateOrder } from '@/lib/orders/ordersService';
+import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
   try {
@@ -16,6 +16,31 @@ export async function GET(request, { params }) {
       return jsonError('Order not found.', 404);
     }
     return NextResponse.json({ data: result });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(request, { params }) {
+  try {
+    const session = requireAdmin();
+    if (!session) {
+      return jsonError('Unauthorized', 401);
+    }
+
+    const { orderId } = params;
+    if (!orderId) {
+      return jsonError('Order ID is required.', 400);
+    }
+
+    const body = await request.json();
+    const { updates } = body;
+    if (!updates || typeof updates !== 'object') {
+      return jsonError('updates object is required.', 400);
+    }
+
+    const result = await updateOrder(orderId, updates, session.sub);
+    return NextResponse.json({ success: true, ...result });
   } catch (err) {
     return handleApiError(err);
   }

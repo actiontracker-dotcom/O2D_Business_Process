@@ -87,6 +87,9 @@ export default function DispatchPageClient() {
   }, [loadDispatchDetail]);
 
   const handleCreateDelivery = useCallback(async (dispatchId) => {
+    if (!window.confirm('Create a delivery for this dispatch?')) {
+      return;
+    }
     setCreatingDelivery(true);
     setDeliveryMessage('');
     try {

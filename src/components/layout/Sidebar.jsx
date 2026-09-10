@@ -6,20 +6,40 @@ import {
   LayoutDashboard, Boxes, Users, ShoppingBag, ShoppingCart, Truck, PackageCheck,
   CheckCircle2, AlertTriangle, XCircle, MapPin, Clock, History,
   FileBarChart, FileText, MapPinned, Tags, Hash,
-  Upload, Download, Settings, ScrollText, ArrowLeft,
+  Upload, Download, Settings, ScrollText, ArrowLeft, ClipboardList,
+  CreditCard, FileStack,
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 
 const MODULE_SECTIONS = [
   {
-    title: 'MODULES',
+    title: 'OTD',
     items: [
-      { label: 'Inventory', href: '/inventory/dashboard', icon: Boxes },
-      { label: 'Account', icon: Users, disabled: true },
+      { label: 'OTD Dashboard', href: '/otd-dashboard', icon: LayoutDashboard },
       { label: 'Orders', href: '/orders', icon: ShoppingBag },
-      { label: 'Purchase', href: '/purchase-orders', icon: ShoppingCart },
+      { label: 'Material Requests', href: '/orders/material-requests', icon: ClipboardList },
+    ],
+  },
+  {
+    title: 'PROCUREMENT',
+    items: [
+      { label: 'Purchase Orders', href: '/purchase-orders', icon: ShoppingCart },
+      { label: 'OEM Orders', href: '/oem-orders', icon: FileStack },
+    ],
+  },
+  {
+    title: 'FULFILLMENT',
+    items: [
+      { label: 'Invoices', href: '/invoices', icon: FileText },
+      { label: 'Payments', href: '/payments', icon: CreditCard },
       { label: 'Dispatch', href: '/dispatch', icon: Truck },
       { label: 'Delivery', href: '/delivery', icon: PackageCheck },
+    ],
+  },
+  {
+    title: 'INVENTORY',
+    items: [
+      { label: 'Inventory', href: '/inventory/dashboard', icon: Boxes },
     ],
   },
 ];

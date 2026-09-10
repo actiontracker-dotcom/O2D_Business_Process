@@ -51,6 +51,18 @@ export default function InvoicesPageClient() {
     }
   }, []);
 
+  const loadPaymentSummary = useCallback(async (invoiceId) => {
+    try {
+      const res = await fetch(`/api/payments?invoiceId=${invoiceId}`);
+      const json = await res.json();
+      if (res.ok && json.data) {
+        setPaymentSummary(json.data);
+      }
+    } catch (err) {
+      console.error('Failed to load payment summary:', err);
+    }
+  }, []);
+
   const loadInvoiceDetail = useCallback(async (invoiceId) => {
     setDetailLoading(true);
     setUpdateMessage('');
@@ -68,7 +80,7 @@ export default function InvoicesPageClient() {
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [loadPaymentSummary]);
 
   const handleUpdateInvoice = useCallback(async (invoiceId, updates) => {
     setUpdating(true);
@@ -89,18 +101,6 @@ export default function InvoicesPageClient() {
       setUpdating(false);
     }
   }, [loadInvoiceDetail]);
-
-  const loadPaymentSummary = useCallback(async (invoiceId) => {
-    try {
-      const res = await fetch(`/api/payments?invoiceId=${invoiceId}`);
-      const json = await res.json();
-      if (res.ok && json.data) {
-        setPaymentSummary(json.data);
-      }
-    } catch (err) {
-      console.error('Failed to load payment summary:', err);
-    }
-  }, []);
 
   const handleRecordPayment = useCallback(async (invoiceId) => {
     setRecordingPayment(true);

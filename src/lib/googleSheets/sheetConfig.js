@@ -50,13 +50,14 @@ export const TAB_SCHEMAS = {
     'Terms Of Delivery', 'Order Value', 'GST Amount', 'Total Order Amount',
     'Order Status', 'Current Stage', 'Priority', 'Expected Delivery Date',
     'Order Remark', 'Created By', 'Created Date', 'Updated By', 'Updated Date',
+    'External Source', 'External Ref',
   ],
   [SHEET_NAMES.ORDER_ITEMS]: [
     'Order Item ID', 'Order ID', 'Customer ID', 'Part No', 'Description', 'HSN Code',
     'UOM', 'Ordered Qty', 'Unit Price', 'Discount', 'Other Rate', 'GST Rate',
     'Basic Amount', 'GST Amount', 'Total Amount', 'Availability', 'Required Qty',
     'Available Qty', 'Reserved Qty', 'Short Qty', 'Fulfillment Type', 'Item Status',
-    'Expected Date', 'Remark',
+    'Expected Date', 'Remark', 'External Source', 'External Ref', 'External Item Index',
   ],
   [SHEET_NAMES.MATERIAL_REQUESTS]: [
     'Material Request ID', 'Order ID', 'Order Item ID', 'Part No', 'Description',
@@ -140,7 +141,7 @@ export const ID_COLUMNS = {
 // predate the generator / carry their own IDs (customers, inventory, masters)
 // are intentionally left alone.
 export const ID_PREFIXES = {
-  [SHEET_NAMES.CUSTOMERS]: null,
+  [SHEET_NAMES.CUSTOMERS]: 'CUST',
   [SHEET_NAMES.INVENTORY]: null,
   [SHEET_NAMES.ORDERS]: 'ORD',
   [SHEET_NAMES.ORDER_ITEMS]: 'ITEM',

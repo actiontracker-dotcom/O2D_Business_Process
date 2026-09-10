@@ -193,6 +193,9 @@ export default function OrdersPageClient() {
   }, [loadOrderDetail]);
 
   const handleCreateMR = useCallback(async (orderId, orderItemId) => {
+    if (!window.confirm('Create a Material Request for this shortage item?')) {
+      return;
+    }
     setCreatingMR((prev) => ({ ...prev, [orderItemId]: true }));
     try {
       const res = await fetch('/api/material-requests', {
@@ -212,6 +215,9 @@ export default function OrdersPageClient() {
   }, [loadItemMRs]);
 
   const handleCreateInvoice = useCallback(async (orderId) => {
+    if (!window.confirm('Create an invoice for this order?')) {
+      return;
+    }
     setCreatingInvoice(true);
     setInvoiceMessage('');
     try {
@@ -239,13 +245,17 @@ export default function OrdersPageClient() {
   }, [loadOrderDetail]);
 
   const handleCreateDispatch = useCallback(async (orderId, invoiceId) => {
+    if (!window.confirm('Create a dispatch for this order?')) {
+      return;
+    }
     setCreatingDispatch(true);
     setDispatchMessage('');
     try {
+      const totalQty = orderDetail?.items?.reduce((sum, item) => sum + (item.orderedQty || item.requiredQty || 0), 0) || 1;
       const res = await fetch('/api/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, invoiceId, dispatchQty: 1 }),
+        body: JSON.stringify({ orderId, invoiceId, dispatchQty: totalQty }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -258,7 +268,7 @@ export default function OrdersPageClient() {
     } finally {
       setCreatingDispatch(false);
     }
-  }, [loadOrderDetail]);
+  }, [loadOrderDetail, orderDetail]);
 
   const checkClosureEligibility = useCallback(async (orderId) => {
     setCheckingClosure(true);
@@ -277,6 +287,9 @@ export default function OrdersPageClient() {
   }, []);
 
   const handleCloseOrder = useCallback(async (orderId) => {
+    if (!window.confirm('Are you sure you want to close this order? This action cannot be undone.')) {
+      return;
+    }
     setClosingOrder(true);
     setClosureMessage('');
     try {

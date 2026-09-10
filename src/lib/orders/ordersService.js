@@ -716,6 +716,75 @@ export async function recheckOrderStock(orderId, user = 'System') {
 }
 
 /**
+ * Updates specific fields on an Order row.
+ * Allowed fields: Priority, Expected Delivery Date, Order Remark, Order Status,
+ * Current Stage, Customer PO No, Customer PO Date, Sales Person, Division.
+ */
+export async function updateOrder(orderId, updates, user = 'System') {
+  const today = todaySheetDate();
+
+  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+
+  let rowIndex = -1;
+  let oldStatus = '';
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      rowIndex = i;
+      oldStatus = parseText(rowObj['Order Status']) || '';
+      break;
+    }
+  }
+
+  if (rowIndex === -1) {
+    throw new Error('Order not found in Orders sheet');
+  }
+
+  const allowedFields = [
+    'Priority', 'Expected Delivery Date', 'Order Remark', 'Order Status',
+    'Current Stage', 'Customer PO No', 'Customer PO Date', 'Sales Person',
+    'Division', 'Payment Terms', 'Terms Of Delivery',
+  ];
+
+  const sanitizedUpdates = {};
+  for (const field of allowedFields) {
+    if (updates[field] !== undefined) {
+      sanitizedUpdates[field] = updates[field];
+    }
+  }
+
+  if (Object.keys(sanitizedUpdates).length === 0) {
+    return { updated: 0, orderId };
+  }
+
+  sanitizedUpdates['Updated By'] = user;
+  sanitizedUpdates['Updated Date'] = today;
+
+  await updateRow(SHEET_NAMES.ORDERS, rowIndex, sanitizedUpdates);
+
+  const newStatus = sanitizedUpdates['Order Status'] || oldStatus;
+  if (newStatus !== oldStatus) {
+    logActivity({
+      type: 'Order Updated',
+      user,
+      message: `Order ${orderId} status updated: ${oldStatus} → ${newStatus}`,
+      meta: {
+        entityType: 'Orders',
+        department: 'Orders',
+        entityId: orderId,
+        oldStatus,
+        newStatus,
+      },
+    });
+  }
+
+  return { updated: Object.keys(sanitizedUpdates).length, orderId };
+}
+
+/**
  * Gets order details with items and stock info for the order detail view.
  */
 export async function getOrderWithItems(orderId) {

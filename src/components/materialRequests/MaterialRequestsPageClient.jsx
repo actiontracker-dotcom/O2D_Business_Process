@@ -95,6 +95,9 @@ export default function MaterialRequestsPageClient() {
   }, [loadMRDetail]);
 
   const handleCreatePO = useCallback(async (mrId) => {
+    if (!window.confirm('Create a Purchase Order for this Material Request?')) {
+      return;
+    }
     setCreatingPO(true);
     setPOMessage('');
     try {
@@ -122,6 +125,9 @@ export default function MaterialRequestsPageClient() {
   }, [loadMaterialRequests]);
 
   const handleCreateOem = useCallback(async (mrId) => {
+    if (!window.confirm('Create an OEM Order for this Material Request?')) {
+      return;
+    }
     setCreatingOem(true);
     setOemMessage('');
     try {
