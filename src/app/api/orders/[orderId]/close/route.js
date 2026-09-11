@@ -5,6 +5,9 @@ import { checkOrderClosureEligibility, closeOrder } from '@/lib/orders/ordersSer
 import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
+  const session = requireAdmin();
+  if (!session) return jsonError('Admin authentication required.', 401);
+
   try {
     const { orderId } = params;
     if (!orderId) {

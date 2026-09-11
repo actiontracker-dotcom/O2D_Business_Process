@@ -32,6 +32,8 @@ export default function PurchaseOrdersPageClient() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [formData, setFormData] = useState(null);
+  const [itemsFormData, setItemsFormData] = useState([]);
 
   const loadPurchaseOrders = useCallback(async () => {
     setLoading(true);
@@ -56,11 +58,29 @@ export default function PurchaseOrdersPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load purchase order');
       setPODetail(json.data);
+      setFormData({
+        poStatus: json.data.poStatus || 'Draft',
+        supplierName: json.data.supplierName || '',
+        supplierId: json.data.supplierId || '',
+        expectedDeliveryDate: json.data.expectedDeliveryDate || '',
+        paymentTerms: json.data.paymentTerms || '',
+        deliveryTerms: json.data.deliveryTerms || '',
+        remark: json.data.remark || '',
+      });
+      setItemsFormData(
+        (json.data.items || []).map((item) => ({
+          poItemId: item.poItemId,
+          purchaseRate: item.purchaseRate || 0,
+          gstRate: item.gstRate || 0,
+        }))
+      );
       setSelectedPO(poId);
     } catch (err) {
       setError(err.message);
       setSelectedPO(null);
       setPODetail(null);
+      setFormData(null);
+      setItemsFormData([]);
     } finally {
       setDetailLoading(false);
     }
@@ -86,10 +106,16 @@ export default function PurchaseOrdersPageClient() {
     }
   }, [loadPODetail]);
 
-  const handleUpdatePOItem = useCallback(async (poItemId, updates) => {
+  const handleSavePOItem = async (poItemId) => {
+    const itemData = itemsFormData.find((i) => i.poItemId === poItemId);
+    if (!itemData) return;
     setUpdating(true);
     setUpdateMessage('');
     try {
+      const updates = {
+        'Purchase Rate': itemData.purchaseRate,
+        'GST Rate': itemData.gstRate,
+      };
       const res = await fetch(`/api/purchase-orders/${selectedPO}/items`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -98,19 +124,69 @@ export default function PurchaseOrdersPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to update item');
       setUpdateMessage('Item updated successfully');
-      await loadPODetail(selectedPO);
+      setPODetail((prev) => {
+        if (!prev || !prev.items) return prev;
+        const updatedItems = prev.items.map((item) => {
+          if (item.poItemId !== poItemId) return item;
+          const basicAmount = item.orderedQty * itemData.purchaseRate;
+          const gstAmount = basicAmount * itemData.gstRate / 100;
+          return {
+            ...item,
+            purchaseRate: itemData.purchaseRate,
+            gstRate: itemData.gstRate,
+            basicAmount,
+            gstAmount,
+            totalAmount: basicAmount + gstAmount,
+          };
+        });
+        const totalBasicAmount = updatedItems.reduce((sum, i) => sum + i.basicAmount, 0);
+        const gstAmount = updatedItems.reduce((sum, i) => sum + i.gstAmount, 0);
+        return { ...prev, items: updatedItems, totalBasicAmount, gstAmount, totalAmount: totalBasicAmount + gstAmount };
+      });
     } catch (err) {
       setUpdateMessage(`Error: ${err.message}`);
     } finally {
       setUpdating(false);
     }
-  }, [selectedPO, loadPODetail]);
+  };
 
   const closeDetail = useCallback(() => {
     setSelectedPO(null);
     setPODetail(null);
+    setFormData(null);
+    setItemsFormData([]);
     setUpdateMessage('');
   }, []);
+
+  const handleSavePOHeader = async () => {
+    if (!selectedPO || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'PO Status': formData.poStatus,
+        'Supplier Name': formData.supplierName,
+        'Supplier ID': formData.supplierId,
+        'Expected Delivery Date': formData.expectedDeliveryDate,
+        'Payment Terms': formData.paymentTerms,
+        'Delivery Terms': formData.deliveryTerms,
+        'Remark': formData.remark,
+      };
+      const res = await fetch(`/api/purchase-orders/${selectedPO}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setPODetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadPurchaseOrders();
@@ -220,13 +296,13 @@ export default function PurchaseOrdersPageClient() {
         </div>
       )}
 
-      {selectedPO && poDetail && (
+      {selectedPO && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={closeDetail}>
           <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
               <div>
-                <h3 className="text-lg font-semibold text-slate-900">Purchase Order: {poDetail.poNumber}</h3>
-                <p className="text-sm text-slate-500">Material Request: {poDetail.materialRequestId}</p>
+                <h3 className="text-lg font-semibold text-slate-900">Purchase Order: {poDetail?.poNumber || selectedPO}</h3>
+                <p className="text-sm text-slate-500">Material Request: {poDetail?.materialRequestId || '—'}</p>
               </div>
               <button
                 type="button"
@@ -240,14 +316,14 @@ export default function PurchaseOrdersPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : poDetail && formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">PO Status</label>
                       <select
-                        value={poDetail.poStatus}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'PO Status': e.target.value })}
+                        value={formData.poStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, poStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -263,8 +339,8 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Supplier Name</label>
                       <input
                         type="text"
-                        value={poDetail.supplierName || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Supplier Name': e.target.value })}
+                        value={formData.supplierName}
+                        onChange={(e) => setFormData(prev => ({ ...prev, supplierName: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -273,8 +349,8 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Supplier ID</label>
                       <input
                         type="text"
-                        value={poDetail.supplierId || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Supplier ID': e.target.value })}
+                        value={formData.supplierId}
+                        onChange={(e) => setFormData(prev => ({ ...prev, supplierId: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -283,8 +359,8 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Expected Delivery Date</label>
                       <input
                         type="date"
-                        value={poDetail.expectedDeliveryDate || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Expected Delivery Date': e.target.value })}
+                        value={formData.expectedDeliveryDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, expectedDeliveryDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -296,8 +372,8 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Payment Terms</label>
                       <input
                         type="text"
-                        value={poDetail.paymentTerms || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Payment Terms': e.target.value })}
+                        value={formData.paymentTerms}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentTerms: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -306,8 +382,8 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Delivery Terms</label>
                       <input
                         type="text"
-                        value={poDetail.deliveryTerms || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Delivery Terms': e.target.value })}
+                        value={formData.deliveryTerms}
+                        onChange={(e) => setFormData(prev => ({ ...prev, deliveryTerms: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -316,12 +392,23 @@ export default function PurchaseOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Remark</label>
                       <input
                         type="text"
-                        value={poDetail.remark || ''}
-                        onChange={(e) => handleUpdatePO(selectedPO, { 'Remark': e.target.value })}
+                        value={formData.remark}
+                        onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
                     </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSavePOHeader}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4">
@@ -360,7 +447,9 @@ export default function PurchaseOrdersPageClient() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 bg-white">
-                          {poDetail.items.map((item) => (
+                          {poDetail.items.map((item) => {
+                            const itemLocal = itemsFormData.find((i) => i.poItemId === item.poItemId) || { purchaseRate: 0, gstRate: 0 };
+                            return (
                             <tr key={item.poItemId} className="hover:bg-slate-50">
                               <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{item.partNo}</td>
                               <td className="px-4 py-3 text-slate-600 max-w-xs truncate">{item.description || '—'}</td>
@@ -368,8 +457,11 @@ export default function PurchaseOrdersPageClient() {
                               <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
                                 <input
                                   type="number"
-                                  value={item.purchaseRate || 0}
-                                  onChange={(e) => handleUpdatePOItem(item.poItemId, { 'Purchase Rate': parseFloat(e.target.value) || 0 })}
+                                  value={itemLocal.purchaseRate}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value) || 0;
+                                    setItemsFormData((prev) => prev.map((i) => i.poItemId === item.poItemId ? { ...i, purchaseRate: val } : i));
+                                  }}
                                   disabled={updating}
                                   className="w-24 rounded border border-slate-300 px-2 py-1 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                                 />
@@ -377,8 +469,11 @@ export default function PurchaseOrdersPageClient() {
                               <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">
                                 <input
                                   type="number"
-                                  value={item.gstRate || 0}
-                                  onChange={(e) => handleUpdatePOItem(item.poItemId, { 'GST Rate': parseFloat(e.target.value) || 0 })}
+                                  value={itemLocal.gstRate}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value) || 0;
+                                    setItemsFormData((prev) => prev.map((i) => i.poItemId === item.poItemId ? { ...i, gstRate: val } : i));
+                                  }}
                                   disabled={updating}
                                   className="w-20 rounded border border-slate-300 px-2 py-1 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                                 />
@@ -389,7 +484,7 @@ export default function PurchaseOrdersPageClient() {
                               <td className="px-4 py-3">
                                 <button
                                   type="button"
-                                  onClick={() => handleUpdatePOItem(item.poItemId, {})}
+                                  onClick={() => handleSavePOItem(item.poItemId)}
                                   disabled={updating}
                                   className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors disabled:opacity-60"
                                 >
@@ -398,7 +493,8 @@ export default function PurchaseOrdersPageClient() {
                                 </button>
                               </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     ) : (
@@ -433,6 +529,8 @@ export default function PurchaseOrdersPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

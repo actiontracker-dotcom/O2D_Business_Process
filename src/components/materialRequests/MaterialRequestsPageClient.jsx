@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Loader2, Eye, ExternalLink, ShoppingCart, Cpu } from 'lucide-react';
+import { RefreshCw, Loader2, Eye, ExternalLink, ShoppingCart } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -15,18 +15,8 @@ const MR_STATUS_BADGE = {
   Cancelled: 'bg-slate-100 text-slate-700 ring-slate-300',
 };
 
-const PROCUREMENT_TYPE_BADGE = {
-  Pending: 'bg-slate-50 text-slate-600 ring-slate-200',
-  Purchase: 'bg-blue-50 text-blue-700 ring-blue-200',
-  OEM: 'bg-violet-50 text-violet-700 ring-violet-200',
-};
-
 function mrStatusBadgeClass(status) {
   return MR_STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
-function procurementTypeBadgeClass(type) {
-  return PROCUREMENT_TYPE_BADGE[type] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 export default function MaterialRequestsPageClient() {
@@ -40,8 +30,7 @@ export default function MaterialRequestsPageClient() {
   const [updateMessage, setUpdateMessage] = useState('');
   const [creatingPO, setCreatingPO] = useState(false);
   const [poMessage, setPOMessage] = useState('');
-  const [creatingOem, setCreatingOem] = useState(false);
-  const [oemMessage, setOemMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadMaterialRequests = useCallback(async () => {
     setLoading(true);
@@ -66,9 +55,15 @@ export default function MaterialRequestsPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load material request');
       setSelectedMR(json.data);
+      setFormData({
+        status: json.data.status || 'Pending',
+        requiredByDate: json.data.requiredByDate || '',
+        adminRemark: json.data.adminRemark || '',
+      });
     } catch (err) {
       setError(err.message);
       setSelectedMR(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -124,42 +119,38 @@ export default function MaterialRequestsPageClient() {
     }
   }, [loadMaterialRequests]);
 
-  const handleCreateOem = useCallback(async (mrId) => {
-    if (!window.confirm('Create an OEM Order for this Material Request?')) {
-      return;
-    }
-    setCreatingOem(true);
-    setOemMessage('');
-    try {
-      const res = await fetch('/api/oem-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ materialRequestId: mrId }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        if (json.existingOemOrderId) {
-          setOemMessage(`OEM Order already exists: ${json.existingOemOrderNumber || json.existingOemOrderId}`);
-        } else {
-          throw new Error(json.error || 'Failed to create OEM order');
-        }
-      } else {
-        setOemMessage(`OEM Order created: ${json.oemOrderNumber}`);
-        await loadMaterialRequests();
-      }
-    } catch (err) {
-      setOemMessage(`Error: ${err.message}`);
-    } finally {
-      setCreatingOem(false);
-    }
-  }, [loadMaterialRequests]);
-
   const closeDetail = useCallback(() => {
     setSelectedMR(null);
+    setFormData(null);
     setUpdateMessage('');
     setPOMessage('');
-    setOemMessage('');
   }, []);
+
+  const handleSaveMR = async () => {
+    if (!selectedMR || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'Status': formData.status,
+        'Required By Date': formData.requiredByDate,
+        'Admin Remark': formData.adminRemark,
+      };
+      const res = await fetch(`/api/material-requests/${selectedMR.mrId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setSelectedMR(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadMaterialRequests();
@@ -168,7 +159,7 @@ export default function MaterialRequestsPageClient() {
   const visibleMRs = useMemo(() => {
     if (!materialRequests) return [];
     if (activeTab === 'All') return materialRequests;
-    return materialRequests.filter((mr) => (mr.requestStatus || '').toLowerCase() === activeTab.toLowerCase());
+    return materialRequests.filter((mr) => (mr.status || '').toLowerCase() === activeTab.toLowerCase());
   }, [materialRequests, activeTab]);
 
   return (
@@ -225,7 +216,6 @@ export default function MaterialRequestsPageClient() {
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Part No</th>
                 <th className="px-4 py-3 text-right">Short Qty</th>
-                <th className="px-4 py-3">Procurement</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Request Date</th>
                 <th className="px-4 py-3">Requested By</th>
@@ -241,13 +231,8 @@ export default function MaterialRequestsPageClient() {
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{mr.partNo || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-rose-700">{formatNumber(mr.shortQty || 0)}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', procurementTypeBadgeClass(mr.procurementType))}>
-                      {mr.procurementType || 'Pending'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(mr.requestStatus))}>
-                      {mr.requestStatus}
+                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(mr.status))}>
+                      {mr.status}
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
@@ -264,7 +249,7 @@ export default function MaterialRequestsPageClient() {
                       >
                         <Eye size={14} />
                       </button>
-                      {mr.procurementType === 'Purchase' && mr.requestStatus !== 'Cancelled' && (mr.shortQty || 0) > 0 && (
+                      {mr.status !== 'Cancelled' && (mr.shortQty || 0) > 0 && (
                         <button
                           type="button"
                           onClick={() => handleCreatePO(mr.mrId)}
@@ -273,17 +258,6 @@ export default function MaterialRequestsPageClient() {
                           title="Create Purchase Order"
                         >
                           {creatingPO ? <Loader2 size={14} className="animate-spin" /> : <ShoppingCart size={14} />}
-                        </button>
-                      )}
-                      {mr.procurementType === 'OEM' && mr.requestStatus !== 'Cancelled' && (mr.shortQty || 0) > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleCreateOem(mr.mrId)}
-                          disabled={creatingOem}
-                          className="flex items-center gap-1 px-2 py-1 text-xs text-violet-600 hover:text-violet-900 hover:bg-violet-50 rounded transition-colors disabled:opacity-60"
-                          title="Create OEM Order"
-                        >
-                          {creatingOem ? <Loader2 size={14} className="animate-spin" /> : <Cpu size={14} />}
                         </button>
                       )}
                     </div>
@@ -318,7 +292,7 @@ export default function MaterialRequestsPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-4 text-sm">
                     <div>
@@ -333,15 +307,11 @@ export default function MaterialRequestsPageClient() {
                       <p className="text-xs text-slate-500">Description</p>
                       <p className="font-medium">{selectedMR.description || '—'}</p>
                     </div>
-                    <div>
-                      <p className="text-xs text-slate-500">UOM</p>
-                      <p className="font-medium">{selectedMR.uom || '—'}</p>
-                    </div>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4">
                     <h4 className="text-sm font-medium text-slate-700 mb-3">Quantity Details</h4>
-                    <div className="grid grid-cols-4 gap-4 text-sm">
+                    <div className="grid grid-cols-3 gap-4 text-sm">
                       <div className="text-center p-3 bg-slate-50 rounded-lg">
                         <p className="text-xs text-slate-500">Required</p>
                         <p className="text-lg font-bold text-slate-900">{formatNumber(selectedMR.requiredQty || 0)}</p>
@@ -349,10 +319,6 @@ export default function MaterialRequestsPageClient() {
                       <div className="text-center p-3 bg-emerald-50 rounded-lg">
                         <p className="text-xs text-emerald-700">Available</p>
                         <p className="text-lg font-bold text-emerald-900">{formatNumber(selectedMR.availableQty || 0)}</p>
-                      </div>
-                      <div className="text-center p-3 bg-blue-50 rounded-lg">
-                        <p className="text-xs text-blue-700">Reserved</p>
-                        <p className="text-lg font-bold text-blue-900">{formatNumber(selectedMR.reservedQty || 0)}</p>
                       </div>
                       <div className="text-center p-3 bg-rose-50 rounded-lg">
                         <p className="text-xs text-rose-700">Short (MR Qty)</p>
@@ -365,23 +331,10 @@ export default function MaterialRequestsPageClient() {
                     <h4 className="text-sm font-medium text-slate-700 mb-3">Status & Dates</h4>
                     <div className="grid grid-cols-2 gap-4 text-sm">
                       <div>
-                        <label className="block text-xs text-slate-500 mb-1">Procurement Type</label>
-                        <select
-                          value={selectedMR.procurementType || 'Pending'}
-                          onChange={(e) => handleUpdateMR(selectedMR.mrId, { 'Procurement Type': e.target.value })}
-                          disabled={updating}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                        >
-                          <option value="Pending">Pending</option>
-                          <option value="Purchase">Purchase</option>
-                          <option value="OEM">OEM</option>
-                        </select>
-                      </div>
-                      <div>
                         <label className="block text-xs text-slate-500 mb-1">Request Status</label>
                         <select
-                          value={selectedMR.requestStatus || 'Pending'}
-                          onChange={(e) => handleUpdateMR(selectedMR.mrId, { 'Request Status': e.target.value })}
+                          value={formData.status}
+                          onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
                           disabled={updating}
                           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                         >
@@ -394,18 +347,8 @@ export default function MaterialRequestsPageClient() {
                         <label className="block text-xs text-slate-500 mb-1">Required Date</label>
                         <input
                           type="date"
-                          value={selectedMR.requiredDate || ''}
-                          onChange={(e) => handleUpdateMR(selectedMR.mrId, { 'Required Date': e.target.value })}
-                          disabled={updating}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-slate-500 mb-1">Expected Date</label>
-                        <input
-                          type="date"
-                          value={selectedMR.expectedDate || ''}
-                          onChange={(e) => handleUpdateMR(selectedMR.mrId, { 'Expected Date': e.target.value })}
+                          value={formData.requiredByDate}
+                          onChange={(e) => setFormData(prev => ({ ...prev, requiredByDate: e.target.value }))}
                           disabled={updating}
                           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                         />
@@ -416,12 +359,23 @@ export default function MaterialRequestsPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Remark</label>
                     <textarea
-                      value={selectedMR.remark || ''}
-                      onChange={(e) => handleUpdateMR(selectedMR.mrId, { 'Remark': e.target.value })}
+                      value={formData.adminRemark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, adminRemark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                     />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveMR}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4 text-sm">
@@ -431,21 +385,13 @@ export default function MaterialRequestsPageClient() {
                         <p className="font-medium">{selectedMR.requestedBy || '—'}</p>
                       </div>
                       <div>
-                        <p className="text-xs text-slate-500">Approved By</p>
-                        <p className="font-medium">{selectedMR.approvedBy || '—'}</p>
-                      </div>
-                      <div>
                         <p className="text-xs text-slate-500">Request Date</p>
                         <p className="font-medium">{selectedMR.requestDate ? formatDisplayDate(selectedMR.requestDate) : '—'}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Created Date</p>
-                        <p className="font-medium">{selectedMR.createdDate ? formatDisplayDate(selectedMR.createdDate) : '—'}</p>
                       </div>
                     </div>
                   </div>
 
-                  {selectedMR.procurementType === 'Purchase' && selectedMR.requestStatus !== 'Cancelled' && (selectedMR.shortQty || 0) > 0 && (
+                  {selectedMR.status !== 'Cancelled' && (selectedMR.shortQty || 0) > 0 && (
                     <div className="border-t border-slate-200 pt-4">
                       <button
                         type="button"
@@ -459,29 +405,9 @@ export default function MaterialRequestsPageClient() {
                     </div>
                   )}
 
-                  {selectedMR.procurementType === 'OEM' && selectedMR.requestStatus !== 'Cancelled' && (selectedMR.shortQty || 0) > 0 && (
-                    <div className="border-t border-slate-200 pt-4">
-                      <button
-                        type="button"
-                        onClick={() => handleCreateOem(selectedMR.mrId)}
-                        disabled={creatingOem}
-                        className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700 transition-colors disabled:opacity-60"
-                      >
-                        {creatingOem ? <Loader2 size={16} className="animate-spin" /> : <Cpu size={16} />}
-                        {creatingOem ? 'Creating OEM Order...' : 'Create OEM Order'}
-                      </button>
-                    </div>
-                  )}
-
                   {poMessage && (
                     <p className={`rounded-lg px-3 py-2 text-xs font-medium ${poMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
                       {poMessage}
-                    </p>
-                  )}
-
-                  {oemMessage && (
-                    <p className={`rounded-lg px-3 py-2 text-xs font-medium ${oemMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
-                      {oemMessage}
                     </p>
                   )}
 
@@ -491,6 +417,8 @@ export default function MaterialRequestsPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

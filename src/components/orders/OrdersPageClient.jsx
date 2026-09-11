@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck, PackageCheck } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -62,20 +62,26 @@ export default function OrdersPageClient() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [checkingStock, setCheckingStock] = useState(false);
+  const [detailError, setDetailError] = useState(null);
+  const [checkingStockMap, setCheckingStockMap] = useState({});
   const [stockCheckMessage, setStockCheckMessage] = useState('');
-  const [recheckingStock, setRecheckingStock] = useState(false);
+  const [recheckingStockMap, setRecheckingStockMap] = useState({});
   const [recheckMessage, setRecheckMessage] = useState('');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [invoiceMessage, setInvoiceMessage] = useState('');
   const [creatingDispatch, setCreatingDispatch] = useState(false);
   const [dispatchMessage, setDispatchMessage] = useState('');
+  const [orderDispatches, setOrderDispatches] = useState([]);
+  const [orderDeliveries, setOrderDeliveries] = useState([]);
+  const [creatingDelivery, setCreatingDelivery] = useState(false);
+  const [deliveryMessage, setDeliveryMessage] = useState('');
   const [closingOrder, setClosingOrder] = useState(false);
   const [closureMessage, setClosureMessage] = useState('');
   const [closureEligibility, setClosureEligibility] = useState(null);
   const [checkingClosure, setCheckingClosure] = useState(false);
   const [itemMRs, setItemMRs] = useState({});
   const [creatingMR, setCreatingMR] = useState({});
+  const modalRef = useRef(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -100,7 +106,7 @@ export default function OrdersPageClient() {
       const mrs = json.data || [];
       const mrsByItem = {};
       mrs.filter((mr) => mr.orderId === orderId).forEach((mr) => {
-        if (mr.requestStatus !== 'Cancelled') {
+        if (mr.requestStatus !== 'Cancelled' && !mrsByItem[mr.orderItemId]) {
           mrsByItem[mr.orderItemId] = mr;
         }
       });
@@ -112,17 +118,32 @@ export default function OrdersPageClient() {
 
   const loadOrderDetail = useCallback(async (orderId) => {
     setDetailLoading(true);
+    setDetailError(null);
     setStockCheckMessage('');
+    setRecheckMessage('');
+    setClosureEligibility(null);
+    setClosureMessage('');
+    setInvoiceMessage('');
+    setDispatchMessage('');
+    setDeliveryMessage('');
+    setItemMRs({});
     try {
       const res = await fetch(`/api/orders/${orderId}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load order details');
       setOrderDetail(json.data);
       setSelectedOrder(orderId);
+      setDetailError(null);
       await loadItemMRs(orderId);
+      const [dispatchRes, deliveryRes] = await Promise.all([
+        fetch(`/api/dispatch?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
+        fetch(`/api/delivery?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
+      ]);
+      setOrderDispatches(dispatchRes.data || []);
+      setOrderDeliveries(deliveryRes.data || []);
     } catch (err) {
-      setError(err.message);
-      setSelectedOrder(null);
+      setDetailError(err.message);
+      setSelectedOrder(orderId);
       setOrderDetail(null);
     } finally {
       setDetailLoading(false);
@@ -155,40 +176,44 @@ export default function OrdersPageClient() {
   }, [loadOrders]);
 
   const handleCheckStock = useCallback(async (orderId) => {
-    setCheckingStock(true);
+    setCheckingStockMap((prev) => ({ ...prev, [orderId]: true }));
     setStockCheckMessage('');
     try {
       const res = await fetch(`/api/orders/${orderId}/check-stock`, { method: 'POST' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Stock check failed');
-      
+
       const msg = `Checked ${json.itemsChecked} item(s), updated ${json.itemsUpdated}. Order stage: ${json.newStage}`;
       setStockCheckMessage(msg);
-      
-      await loadOrderDetail(orderId);
+
+      if (selectedOrder === orderId) {
+        await loadOrderDetail(orderId);
+      } else {
+        await loadOrders();
+      }
     } catch (err) {
       setStockCheckMessage(`Error: ${err.message}`);
     } finally {
-      setCheckingStock(false);
+      setCheckingStockMap((prev) => ({ ...prev, [orderId]: false }));
     }
-  }, [loadOrderDetail]);
+  }, [selectedOrder, loadOrderDetail, loadOrders]);
 
   const handleRecheckStock = useCallback(async (orderId) => {
-    setRecheckingStock(true);
+    setRecheckingStockMap((prev) => ({ ...prev, [orderId]: true }));
     setRecheckMessage('');
     try {
       const res = await fetch(`/api/orders/${orderId}/recheck-stock`, { method: 'POST' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Re-check failed');
-      
+
       const msg = `Re-checked ${json.itemsChecked} item(s), updated ${json.itemsUpdated}. Stage: ${json.newStage}`;
       setRecheckMessage(msg);
-      
+
       await loadOrderDetail(orderId);
     } catch (err) {
       setRecheckMessage(`Error: ${err.message}`);
     } finally {
-      setRecheckingStock(false);
+      setRecheckingStockMap((prev) => ({ ...prev, [orderId]: false }));
     }
   }, [loadOrderDetail]);
 
@@ -205,7 +230,7 @@ export default function OrdersPageClient() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to create Material Request');
-      
+
       await loadItemMRs(orderId);
     } catch (err) {
       alert(err.message);
@@ -244,18 +269,26 @@ export default function OrdersPageClient() {
     }
   }, [loadOrderDetail]);
 
-  const handleCreateDispatch = useCallback(async (orderId, invoiceId) => {
+  const handleCreateDispatch = useCallback(async (orderId) => {
     if (!window.confirm('Create a dispatch for this order?')) {
       return;
     }
     setCreatingDispatch(true);
     setDispatchMessage('');
     try {
-      const totalQty = orderDetail?.items?.reduce((sum, item) => sum + (item.orderedQty || item.requiredQty || 0), 0) || 1;
+      const totalQty = orderDetail?.items?.reduce((sum, item) => sum + (item.orderedQty || item.requiredQty || 0), 0) || 0;
+      if (totalQty <= 0) {
+        throw new Error('Cannot dispatch: total quantity is 0');
+      }
+      const invoiceRes = await fetch(`/api/invoices?orderId=${orderId}`);
+      const invoiceJson = await invoiceRes.json();
+      const invoice = invoiceJson.data?.[0];
+      if (!invoice) throw new Error('No active invoice found for this order. Create an invoice first.');
+      if (invoice.invoiceStatus === 'Cancelled') throw new Error('Invoice is cancelled. Cannot dispatch against a cancelled invoice.');
       const res = await fetch('/api/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, invoiceId, dispatchQty: totalQty }),
+        body: JSON.stringify({ orderId, invoiceId: invoice.invoiceId, dispatchQty: totalQty }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -269,6 +302,62 @@ export default function OrdersPageClient() {
       setCreatingDispatch(false);
     }
   }, [loadOrderDetail, orderDetail]);
+
+  const handleCreateDelivery = useCallback(async (dispatchId) => {
+    if (!window.confirm('Mark this dispatch as delivered?')) {
+      return;
+    }
+    setCreatingDelivery(true);
+    setDeliveryMessage('');
+    try {
+      const res = await fetch('/api/delivery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dispatchId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to create delivery');
+      }
+      setDeliveryMessage(`Delivery created: ${json.deliveryId}`);
+      await loadOrderDetail(selectedOrder);
+    } catch (err) {
+      setDeliveryMessage(`Error: ${err.message}`);
+    } finally {
+      setCreatingDelivery(false);
+    }
+  }, [loadOrderDetail, selectedOrder]);
+
+  const handleUpdateDispatch = useCallback(async (dispatchId, updates) => {
+    try {
+      const res = await fetch(`/api/dispatch/${dispatchId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update dispatch');
+      await loadOrderDetail(selectedOrder);
+    } catch (err) {
+      setDispatchMessage(`Error: ${err.message}`);
+    }
+  }, [loadOrderDetail, selectedOrder]);
+
+  const handleUpdateDelivery = useCallback(async (deliveryId, updates) => {
+    try {
+      const res = await fetch(`/api/delivery/${deliveryId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update delivery');
+      setDeliveryMessage('Delivery updated');
+      await loadOrderDetail(selectedOrder);
+    } catch (err) {
+      setDeliveryMessage(`Error: ${err.message}`);
+    }
+  }, [loadOrderDetail, selectedOrder]);
 
   const checkClosureEligibility = useCallback(async (orderId) => {
     setCheckingClosure(true);
@@ -312,10 +401,14 @@ export default function OrdersPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedOrder(null);
     setOrderDetail(null);
+    setDetailError(null);
     setStockCheckMessage('');
     setRecheckMessage('');
     setInvoiceMessage('');
     setDispatchMessage('');
+    setDeliveryMessage('');
+    setOrderDispatches([]);
+    setOrderDeliveries([]);
     setClosureMessage('');
     setClosureEligibility(null);
     setItemMRs({});
@@ -325,11 +418,46 @@ export default function OrdersPageClient() {
     runSync();
   }, [runSync]);
 
+  // Fix K: ESC key close modal
+  useEffect(() => {
+    if (!selectedOrder) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') closeDetail();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [selectedOrder, closeDetail]);
+
+  // Fix L: Body scroll lock when modal open
+  useEffect(() => {
+    if (selectedOrder) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => { document.body.style.overflow = ''; };
+  }, [selectedOrder]);
+
   const visibleOrders = useMemo(() => {
     if (!orders) return [];
     if (activeTab === 'All Orders') return orders;
     return orders.filter((o) => (o.orderStatus || '').toLowerCase() === activeTab.toLowerCase());
   }, [orders, activeTab]);
+
+  // Fix G: Check if stock was actually checked — fulfillmentType is only populated by checkOrderStock/recheckOrderStock
+  const hasStockBeenChecked = orderDetail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '') ?? false;
+  const stockStatusText = orderDetail?.summary?.hasShortage
+    ? 'Material Required'
+    : hasStockBeenChecked
+      ? 'Full Stock'
+      : 'Pending Stock Check';
+
+  // Fix ISSUE 2: Closure only relevant after stock has been checked and items are ready
+  const canShowClosure = orderDetail?.order &&
+    orderDetail.order.orderStatus !== 'Closed' &&
+    orderDetail.order.orderStatus !== 'Cancelled' &&
+    orderDetail.order.currentStage !== 'Order Received' &&
+    orderDetail.order.currentStage !== 'Material Required';
 
   return (
     <div className="space-y-4">
@@ -434,11 +562,11 @@ export default function OrdersPageClient() {
                       <button
                         type="button"
                         onClick={() => handleCheckStock(order.orderId)}
-                        disabled={checkingStock}
+                        disabled={checkingStockMap[order.orderId]}
                         className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors disabled:opacity-50"
                         title="Check Stock"
                       >
-                        {checkingStock ? <Loader2 size={14} className="animate-spin" /> : <Package size={14} />}
+                        {checkingStockMap[order.orderId] ? <Loader2 size={14} className="animate-spin" /> : <Package size={14} />}
                       </button>
                     </div>
                   </td>
@@ -452,15 +580,17 @@ export default function OrdersPageClient() {
         </div>
       )}
 
-      {/* Order Detail Modal */}
-      {selectedOrder && orderDetail && (
+      {/* Order Detail Modal — Fix E: show when selectedOrder is set */}
+      {selectedOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={closeDetail}>
-          <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+          <div ref={modalRef} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col mx-2 sm:mx-4" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200">
               <div>
-                <h3 className="text-lg font-semibold text-slate-900">Order: {orderDetail.order.orderId}</h3>
-                <p className="text-sm text-slate-500">{orderDetail.order.customerName || '—'}</p>
+                <h3 className="text-lg font-semibold text-slate-900">
+                  Order: {detailLoading ? selectedOrder : (orderDetail?.order?.orderId || selectedOrder)}
+                </h3>
+                <p className="text-sm text-slate-500">{orderDetail?.order?.customerName || '—'}</p>
               </div>
               <button
                 type="button"
@@ -471,330 +601,471 @@ export default function OrdersPageClient() {
               </button>
             </div>
 
-            {/* Order Info */}
-            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-              <div>
-                <p className="text-xs text-slate-500">Order Number</p>
-                <p className="font-medium">{orderDetail.order.orderNumber || '—'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Quotation No</p>
-                <p className="font-medium">{orderDetail.order.quotationNo || '—'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Status</p>
-                <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(orderDetail.order.orderStatus))}>
-                  {orderDetail.order.orderStatus}
-                </span>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Stage</p>
-                <span className="font-medium text-slate-700">{orderDetail.order.currentStage || '—'}</span>
-              </div>
-            </div>
-
-            {/* Stock Summary */}
-            <div className="px-6 py-4 border-b border-slate-200 bg-white grid grid-cols-2 md:grid-cols-5 gap-4 text-sm">
-              <div className="text-center p-3 bg-slate-50 rounded-lg">
-                <p className="text-xs text-slate-500">Total Required</p>
-                <p className="text-xl font-bold text-slate-900">{formatNumber(orderDetail.summary.totalRequired)}</p>
-              </div>
-              <div className="text-center p-3 bg-emerald-50 rounded-lg">
-                <p className="text-xs text-emerald-700">Available</p>
-                <p className="text-xl font-bold text-emerald-900">{formatNumber(orderDetail.summary.totalAvailable)}</p>
-              </div>
-              <div className="text-center p-3 bg-blue-50 rounded-lg">
-                <p className="text-xs text-blue-700">Reserved</p>
-                <p className="text-xl font-bold text-blue-900">{formatNumber(orderDetail.summary.totalReserved)}</p>
-              </div>
-              <div className="text-center p-3 bg-rose-50 rounded-lg">
-                <p className="text-xs text-rose-700">Short</p>
-                <p className="text-xl font-bold text-rose-900">{formatNumber(orderDetail.summary.totalShort)}</p>
-              </div>
-              <div className="text-center p-3 rounded-lg" style={{ backgroundColor: orderDetail.summary.hasShortage ? '#fef2f2' : '#f0fdf4' }}>
-                <p className="text-xs" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : '#166534' }}>Stock Status</p>
-                <p className="font-bold text-sm" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : '#166534' }}>
-                  {orderDetail.summary.hasShortage ? 'Material Required' : 'Full Stock'}
-                </p>
-              </div>
-            </div>
-
-            {/* Billing Action */}
-            {!orderDetail.summary.hasShortage && orderDetail.items.length > 0 && (
-              <div className="px-6 py-4 border-b border-slate-200 bg-emerald-50">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-emerald-800">All items are Ready for billing</p>
-                    <p className="text-xs text-emerald-600">Order value: {formatCurrency(orderDetail.order.totalOrderAmount)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCreateInvoice(selectedOrder)}
-                    disabled={creatingInvoice}
-                    className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
-                  >
-                    {creatingInvoice ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        Creating...
-                      </>
-                    ) : (
-                      <>
-                        <FileText size={16} />
-                        Create Invoice
-                      </>
-                    )}
-                  </button>
+            {/* Fix F: Show error in modal */}
+            {detailError && !detailLoading && (
+              <div className="px-6 py-4 bg-rose-50 border-b border-rose-200">
+                <div className="flex items-center gap-2">
+                  <AlertCircle size={16} className="text-rose-600" />
+                  <p className="text-sm font-medium text-rose-800">{detailError}</p>
                 </div>
-                {invoiceMessage && (
-                  <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${invoiceMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                    {invoiceMessage}
-                  </p>
-                )}
+                <button
+                  type="button"
+                  onClick={() => loadOrderDetail(selectedOrder)}
+                  className="mt-2 text-xs font-medium text-rose-700 underline hover:text-rose-900"
+                >
+                  Retry
+                </button>
               </div>
             )}
 
-            {/* Dispatch Action */}
-            {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && (
-              <div className="px-6 py-4 border-b border-slate-200 bg-blue-50">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-blue-800">Dispatch Management</p>
-                    <p className="text-xs text-blue-600">Order: {orderDetail.order.orderId} | Status: {orderDetail.order.orderStatus}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCreateDispatch(selectedOrder)}
-                    disabled={creatingDispatch}
-                    className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-60"
-                  >
-                    {creatingDispatch ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        Creating...
-                      </>
-                    ) : (
-                      <>
-                        <Truck size={16} />
-                        Create Dispatch
-                      </>
-                    )}
-                  </button>
-                </div>
-                {dispatchMessage && (
-                  <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${dispatchMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
-                    {dispatchMessage}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Close Order Action */}
-            {orderDetail.order.orderStatus !== 'Closed' && orderDetail.order.orderStatus !== 'Cancelled' && (
-              <div className="px-6 py-4 border-b border-slate-200 bg-violet-50">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-violet-800">Order Closure</p>
-                    <p className="text-xs text-violet-600">Verify all steps before closing</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => checkClosureEligibility(selectedOrder)}
-                    disabled={checkingClosure || closingOrder}
-                    className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700 transition-colors disabled:opacity-60"
-                  >
-                    {checkingClosure ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        Checking...
-                      </>
-                    ) : (
-                      'Check Closure Eligibility'
-                    )}
-                  </button>
-                </div>
-
-                {closureEligibility && (
-                  <div className="mt-3">
-                    {closureEligibility.eligible ? (
-                      <div className="flex items-center justify-between rounded-lg bg-emerald-100 p-3">
-                        <p className="text-sm font-medium text-emerald-800">All conditions met - Order can be closed</p>
-                        <button
-                          type="button"
-                          onClick={() => handleCloseOrder(selectedOrder)}
-                          disabled={closingOrder}
-                          className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
-                        >
-                          {closingOrder ? (
-                            <>
-                              <Loader2 size={16} className="animate-spin" />
-                              Closing...
-                            </>
-                          ) : (
-                            'Close Order'
-                          )}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="rounded-lg bg-amber-100 p-3">
-                        <p className="text-sm font-medium text-amber-800 mb-2">Cannot close order - pending items:</p>
-                        <ul className="list-disc list-inside text-xs text-amber-700 space-y-1">
-                          {closureEligibility.pending.map((item, idx) => (
-                            <li key={idx}>{item}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {closureMessage && (
-                  <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${closureMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                    {closureMessage}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Items Table */}
-            <div className="flex-1 overflow-auto px-6 py-4">
-              {detailLoading ? (
+            {/* Fix E: Loading skeleton in modal */}
+            {detailLoading && (
+              <div className="flex-1 p-6">
                 <TableSkeleton rows={5} cols={7} />
-              ) : orderDetail.items.length === 0 ? (
-                <EmptyState title="No items" description="This order has no line items." />
-              ) : (
-                <>
-                  <div className="flex items-center justify-between mb-3">
-                    <h4 className="font-medium text-slate-800">Order Items ({orderDetail.items.length})</h4>
-                    <div className="flex items-center gap-2">
+              </div>
+            )}
+
+            {/* Content — only show when data loaded */}
+            {!detailLoading && orderDetail && (
+              <>
+                {/* Order Info */}
+                <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 text-sm">
+                  <div>
+                    <p className="text-xs text-slate-500">Order Number</p>
+                    <p className="font-medium">{orderDetail.order.orderNumber || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Quotation No</p>
+                    <p className="font-medium">{orderDetail.order.quotationNo || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Status</p>
+                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(orderDetail.order.orderStatus))}>
+                      {orderDetail.order.orderStatus}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Stage</p>
+                    <span className="font-medium text-slate-700">{orderDetail.order.currentStage || '—'}</span>
+                  </div>
+                </div>
+
+                {/* Stock Summary */}
+                <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-white grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-4 text-sm">
+                  <div className="text-center p-2 sm:p-3 bg-slate-50 rounded-lg">
+                    <p className="text-[10px] sm:text-xs text-slate-500">Total Required</p>
+                    <p className="text-lg sm:text-xl font-bold text-slate-900">{formatNumber(orderDetail.summary.totalRequired)}</p>
+                  </div>
+                  <div className="text-center p-2 sm:p-3 bg-emerald-50 rounded-lg">
+                    <p className="text-[10px] sm:text-xs text-emerald-700">Available</p>
+                    <p className="text-lg sm:text-xl font-bold text-emerald-900">{formatNumber(orderDetail.summary.totalAvailable)}</p>
+                  </div>
+                  <div className="text-center p-2 sm:p-3 bg-blue-50 rounded-lg">
+                    <p className="text-[10px] sm:text-xs text-blue-700">Reserved</p>
+                    <p className="text-lg sm:text-xl font-bold text-blue-900">{formatNumber(orderDetail.summary.totalReserved)}</p>
+                  </div>
+                  <div className="text-center p-2 sm:p-3 bg-rose-50 rounded-lg">
+                    <p className="text-[10px] sm:text-xs text-rose-700">Short</p>
+                    <p className="text-lg sm:text-xl font-bold text-rose-900">{formatNumber(orderDetail.summary.totalShort)}</p>
+                  </div>
+                  <div className="text-center p-2 sm:p-3 rounded-lg col-span-2 sm:col-span-1" style={{ backgroundColor: orderDetail.summary.hasShortage ? '#fef2f2' : hasStockBeenChecked ? '#f0fdf4' : '#f8fafc' }}>
+                    <p className="text-[10px] sm:text-xs" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : hasStockBeenChecked ? '#166534' : '#64748b' }}>Stock Status</p>
+                    <p className="font-bold text-xs sm:text-sm" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : hasStockBeenChecked ? '#166534' : '#64748b' }}>
+                      {stockStatusText}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Billing Action — Fix H: add status/stage check */}
+                {!orderDetail.summary.hasShortage && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready') && (
+                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-emerald-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-emerald-800">All items are Ready for billing</p>
+                        <p className="text-xs text-emerald-600">Order value: {formatCurrency(orderDetail.order.totalOrderAmount)}</p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => handleCheckStock(selectedOrder)}
-                        disabled={checkingStock || recheckingStock}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
+                        onClick={() => handleCreateInvoice(selectedOrder)}
+                        disabled={creatingInvoice}
+                        className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
                       >
-                        {checkingStock ? (
+                        {creatingInvoice ? (
                           <>
-                            <Loader2 size={14} className="animate-spin" />
-                            Checking...
+                            <Loader2 size={16} className="animate-spin" />
+                            Creating...
                           </>
                         ) : (
                           <>
-                            <Package size={14} />
-                            Check Stock
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRecheckStock(selectedOrder)}
-                        disabled={checkingStock || recheckingStock}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
-                        title="Re-check stock with fresh inventory data (bypasses cache)"
-                      >
-                        {recheckingStock ? (
-                          <>
-                            <Loader2 size={14} className="animate-spin" />
-                            Re-checking...
-                          </>
-                        ) : (
-                          <>
-                            <RotateCw size={14} />
-                            Re-check Stock
+                            <FileText size={16} />
+                            Create Invoice
                           </>
                         )}
                       </button>
                     </div>
+                    {invoiceMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${invoiceMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {invoiceMessage}
+                      </p>
+                    )}
                   </div>
+                )}
 
-                  {stockCheckMessage && (
-                    <p className={`rounded-lg px-3 py-2 text-xs font-medium mb-3 ${stockCheckMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
-                      {stockCheckMessage}
-                    </p>
-                  )}
+                {/* Dispatch Action — Fix I: check invoice exists */}
+                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'New' && (
+                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-blue-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-blue-800">Dispatch Management</p>
+                        <p className="text-xs text-blue-600 truncate">Order: {orderDetail.order.orderId} | Status: {orderDetail.order.orderStatus}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCreateDispatch(selectedOrder)}
+                        disabled={creatingDispatch}
+                        className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-60"
+                      >
+                        {creatingDispatch ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" />
+                            Creating...
+                          </>
+                        ) : (
+                          <>
+                            <Truck size={16} />
+                            Create Dispatch
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {dispatchMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${dispatchMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
+                        {dispatchMessage}
+                      </p>
+                    )}
+                    {orderDispatches.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        {orderDispatches.map((d) => (
+                          <div key={d.dispatchId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white p-3 ring-1 ring-inset ring-blue-200">
+                            <div className="text-xs space-y-1">
+                              <p className="font-medium text-blue-900">{d.dispatchNumber || d.dispatchId}</p>
+                              <p className="text-blue-700">Status: <span className="font-medium">{d.dispatchStatus}</span>{d.transporter ? ` | ${d.transporter}` : ''}{d.vehicleNumber ? ` | ${d.vehicleNumber}` : ''}</p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {d.dispatchStatus === 'Pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDispatch(d.dispatchId, { 'Dispatch Status': 'Completed' })}
+                                  className="rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
+                                >
+                                  Mark Completed
+                                </button>
+                              )}
+                              {d.dispatchStatus === 'Completed' && (
+                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Completed</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
-                  {recheckMessage && (
-                    <p className={`rounded-lg px-3 py-2 text-xs font-medium mb-3 ${recheckMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
-                      {recheckMessage}
-                    </p>
-                  )}
-
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full divide-y divide-slate-200 text-sm">
-                      <thead>
-                        <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                          <th className="px-4 py-3">Part No</th>
-                          <th className="px-4 py-3">Description</th>
-                          <th className="px-4 py-3 text-right">Required</th>
-                          <th className="px-4 py-3 text-right">Available</th>
-                          <th className="px-4 py-3 text-right">Reserved</th>
-                          <th className="px-4 py-3 text-right">Short</th>
-                          <th className="px-4 py-3">Fulfillment</th>
-                          <th className="px-4 py-3">Status</th>
-                          <th className="px-4 py-3">Material Request</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 bg-white">
-                        {orderDetail.items.map((item) => {
-                          const existingMR = itemMRs[item.orderItemId];
-                          const hasShortage = (item.shortQty || 0) > 0;
-                          const isCreating = creatingMR[item.orderItemId];
-
-                          return (
-                            <tr key={item.orderItemId} className="hover:bg-slate-50">
-                              <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{item.partNo || '—'}</td>
-                              <td className="px-4 py-3 text-slate-600 max-w-xs truncate">{item.description || '—'}</td>
-                              <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatNumber(item.requiredQty || 0)}</td>
-                              <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatNumber(item.availableQty || 0)}</td>
-                              <td className="whitespace-nowrap px-4 py-3 text-right text-blue-700 font-medium">{formatNumber(item.reservedQty || 0)}</td>
-                              <td className="whitespace-nowrap px-4 py-3 text-right font-medium" style={{ color: hasShortage ? '#b91c1c' : '#166534' }}>
-                                {formatNumber(item.shortQty || 0)}
-                              </td>
-                              <td className="px-4 py-3">
-                                <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
-                                  {item.fulfillmentType || 'Pending'}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3">
-                                <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', itemStatusBadgeClass(item.itemStatus))}>
-                                  {item.itemStatus || 'Pending'}
-                                </span>
-                              </td>
-                              <td className="px-4 py-3">
-                                {existingMR ? (
-                                  <div className="flex items-center gap-2">
-                                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(existingMR.requestStatus))}>
-                                      {existingMR.requestStatus}
-                                    </span>
-                                    <span className="text-[10px] text-slate-500">{existingMR.mrId}</span>
-                                  </div>
-                                ) : hasShortage ? (
+                {/* Delivery Action */}
+                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'New' && (
+                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-teal-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-teal-800">Delivery Management</p>
+                        <p className="text-xs text-teal-600">Track delivery status and proof of delivery</p>
+                      </div>
+                      {orderDispatches.some((d) => d.dispatchStatus === 'Completed') && !orderDeliveries.some((d) => d.deliveryStatus !== 'Cancelled') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const completedDispatch = orderDispatches.find((d) => d.dispatchStatus === 'Completed');
+                            if (completedDispatch) handleCreateDelivery(completedDispatch.dispatchId);
+                          }}
+                          disabled={creatingDelivery}
+                          className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 transition-colors disabled:opacity-60"
+                        >
+                          {creatingDelivery ? (
+                            <>
+                              <Loader2 size={16} className="animate-spin" />
+                              Creating...
+                            </>
+                          ) : (
+                            <>
+                              <PackageCheck size={16} />
+                              Create Delivery
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    {deliveryMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${deliveryMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-teal-100 text-teal-700'}`}>
+                        {deliveryMessage}
+                      </p>
+                    )}
+                    {orderDeliveries.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        {orderDeliveries.map((dl) => (
+                          <div key={dl.deliveryId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white p-3 ring-1 ring-inset ring-teal-200">
+                            <div className="text-xs space-y-1">
+                              <p className="font-medium text-teal-900">{dl.deliveryId}</p>
+                              <p className="text-teal-700">Status: <span className="font-medium">{dl.deliveryStatus}</span>{dl.receivedBy ? ` | Received by: ${dl.receivedBy}` : ''}</p>
+                              {dl.podNumber && <p className="text-teal-600">POD: {dl.podNumber}</p>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {dl.deliveryStatus === 'Pending' && (
+                                <>
                                   <button
                                     type="button"
-                                    onClick={() => handleCreateMR(selectedOrder, item.orderItemId)}
-                                    disabled={isCreating}
-                                    className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors disabled:opacity-60"
+                                    onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Completed' })}
+                                    className="rounded bg-teal-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-teal-700"
                                   >
-                                    {isCreating ? (
-                                      <Loader2 size={12} className="animate-spin" />
-                                    ) : (
-                                      <FileText size={12} />
-                                    )}
-                                    Create MR
+                                    Mark Completed
                                   </button>
-                                ) : (
-                                  <span className="text-[11px] text-slate-400">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Verified' })}
+                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                                  >
+                                    Verify
+                                  </button>
+                                </>
+                              )}
+                              {dl.deliveryStatus === 'Completed' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Verified' })}
+                                  className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                                >
+                                  Verify
+                                </button>
+                              )}
+                              {dl.deliveryStatus === 'Verified' && (
+                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Verified</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </>
-              )}
-            </div>
+                )}
+
+                {/* Close Order Action — Fix ISSUE 2: only show when order is past early stages */}
+                {canShowClosure && (
+                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-violet-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-violet-800">Order Closure</p>
+                        <p className="text-xs text-violet-600">Verify all steps before closing</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => checkClosureEligibility(selectedOrder)}
+                        disabled={checkingClosure || closingOrder}
+                        className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700 transition-colors disabled:opacity-60"
+                      >
+                        {checkingClosure ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" />
+                            Checking...
+                          </>
+                        ) : (
+                          'Check Closure Eligibility'
+                        )}
+                      </button>
+                    </div>
+
+                    {closureEligibility && (
+                      <div className="mt-3">
+                        {closureEligibility.eligible ? (
+                          <div className="flex items-center justify-between rounded-lg bg-emerald-100 p-3">
+                            <p className="text-sm font-medium text-emerald-800">All conditions met - Order can be closed</p>
+                            <button
+                              type="button"
+                              onClick={() => handleCloseOrder(selectedOrder)}
+                              disabled={closingOrder}
+                              className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
+                            >
+                              {closingOrder ? (
+                                <>
+                                  <Loader2 size={16} className="animate-spin" />
+                                  Closing...
+                                </>
+                              ) : (
+                                'Close Order'
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg bg-amber-100 p-3">
+                            <p className="text-sm font-medium text-amber-800 mb-2">Cannot close order - pending items:</p>
+                            <ul className="list-disc list-inside text-xs text-amber-700 space-y-1">
+                              {closureEligibility.pending.map((item, idx) => (
+                                <li key={idx}>{item}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {closureMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${closureMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {closureMessage}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Items Table */}
+                <div className="flex-1 overflow-auto px-4 sm:px-6 py-4">
+                  {orderDetail.items.length === 0 ? (
+                    <EmptyState title="No items" description="This order has no line items." />
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between mb-3">
+                        <h4 className="font-medium text-slate-800">Order Items ({orderDetail.items.length})</h4>
+                        <div className="flex items-center gap-2">
+                          {!hasStockBeenChecked ? (
+                            <button
+                              type="button"
+                              onClick={() => handleCheckStock(selectedOrder)}
+                              disabled={checkingStockMap[selectedOrder] || recheckingStockMap[selectedOrder]}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60"
+                            >
+                              {checkingStockMap[selectedOrder] ? (
+                                <>
+                                  <Loader2 size={14} className="animate-spin" />
+                                  Checking...
+                                </>
+                              ) : (
+                                <>
+                                  <Package size={14} />
+                                  Check Stock
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRecheckStock(selectedOrder)}
+                              disabled={checkingStockMap[selectedOrder] || recheckingStockMap[selectedOrder]}
+                              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
+                              title="Re-check stock with fresh inventory data (bypasses cache)"
+                            >
+                              {recheckingStockMap[selectedOrder] ? (
+                                <>
+                                  <Loader2 size={14} className="animate-spin" />
+                                  Re-checking...
+                                </>
+                              ) : (
+                                <>
+                                  <RotateCw size={14} />
+                                  Re-check Stock
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {stockCheckMessage && (
+                        <p className={`rounded-lg px-3 py-2 text-xs font-medium mb-3 ${stockCheckMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
+                          {stockCheckMessage}
+                        </p>
+                      )}
+
+                      {recheckMessage && (
+                        <p className={`rounded-lg px-3 py-2 text-xs font-medium mb-3 ${recheckMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
+                          {recheckMessage}
+                        </p>
+                      )}
+
+                      <div className="overflow-x-auto -mx-6 px-6">
+                        <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+                          <thead>
+                            <tr className="bg-slate-50 text-left text-[10px] sm:text-xs font-medium uppercase tracking-wide text-slate-500">
+                              <th className="px-2 sm:px-4 py-3">Part No</th>
+                              <th className="px-2 sm:px-4 py-3 hidden sm:table-cell">Description</th>
+                              <th className="px-2 sm:px-4 py-3 text-right">Req</th>
+                              <th className="px-2 sm:px-4 py-3 text-right">Avail</th>
+                              <th className="px-2 sm:px-4 py-3 text-right hidden md:table-cell">Res</th>
+                              <th className="px-2 sm:px-4 py-3 text-right">Short</th>
+                              <th className="px-2 sm:px-4 py-3 hidden lg:table-cell">Fulfillment</th>
+                              <th className="px-2 sm:px-4 py-3">Status</th>
+                              <th className="px-2 sm:px-4 py-3">MR</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 bg-white">
+                            {orderDetail.items.map((item) => {
+                              const existingMR = itemMRs[item.orderItemId];
+                              const hasShortage = (item.shortQty || 0) > 0;
+                              const isCreating = creatingMR[item.orderItemId];
+
+                              return (
+                                <tr key={item.orderItemId} className="hover:bg-slate-50">
+                                  <td className="whitespace-nowrap px-2 sm:px-4 py-3 font-medium text-slate-800">{item.partNo || '—'}</td>
+                                  <td className="px-2 sm:px-4 py-3 text-slate-600 max-w-xs truncate hidden sm:table-cell">{item.description || '—'}</td>
+                                  <td className="whitespace-nowrap px-2 sm:px-4 py-3 text-right text-slate-700">{formatNumber(item.requiredQty || 0)}</td>
+                                  <td className="whitespace-nowrap px-2 sm:px-4 py-3 text-right text-slate-700">{formatNumber(item.availableQty || 0)}</td>
+                                  <td className="whitespace-nowrap px-2 sm:px-4 py-3 text-right text-blue-700 font-medium hidden md:table-cell">{formatNumber(item.reservedQty || 0)}</td>
+                                  <td className="whitespace-nowrap px-2 sm:px-4 py-3 text-right font-medium" style={{ color: hasShortage ? '#b91c1c' : '#166534' }}>
+                                    {formatNumber(item.shortQty || 0)}
+                                  </td>
+                                  <td className="px-2 sm:px-4 py-3 hidden lg:table-cell">
+                                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
+                                      {item.fulfillmentType || 'Pending'}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 sm:px-4 py-3">
+                                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', itemStatusBadgeClass(item.itemStatus))}>
+                                      {item.itemStatus || 'Pending'}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 sm:px-4 py-3">
+                                    {existingMR ? (
+                                      <div className="flex items-center gap-1 sm:gap-2">
+                                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(existingMR.requestStatus))}>
+                                          {existingMR.requestStatus}
+                                        </span>
+                                        <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{existingMR.mrId}</span>
+                                      </div>
+                                    ) : hasShortage ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCreateMR(selectedOrder, item.orderItemId)}
+                                        disabled={isCreating}
+                                        className="flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[10px] sm:text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors disabled:opacity-60"
+                                      >
+                                        {isCreating ? (
+                                          <Loader2 size={10} className="animate-spin sm:w-3 sm:h-3" />
+                                        ) : (
+                                          <FileText size={10} className="sm:w-3 sm:h-3" />
+                                        )}
+                                        <span className="hidden sm:inline">Create MR</span>
+                                      </button>
+                                    ) : (
+                                      <span className="text-[10px] sm:text-[11px] text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

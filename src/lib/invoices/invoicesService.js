@@ -60,13 +60,17 @@ function serializeOrder(row) {
   };
 }
 
-export async function getInvoices({ status } = {}) {
+export async function getInvoices({ status, orderId } = {}) {
   const rows = await getRows(SHEET_NAMES.INVOICES);
   let list = rows.filter((r) => String(r['Invoice ID'] || '').trim() !== '');
 
   if (status) {
     const wanted = status.toLowerCase();
     list = list.filter((r) => parseText(r['Invoice Status']).toLowerCase() === wanted);
+  }
+
+  if (orderId) {
+    list = list.filter((r) => parseText(r['Order ID']) === orderId);
   }
 
   list.sort((a, b) => {

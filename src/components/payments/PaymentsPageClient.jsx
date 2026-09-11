@@ -30,6 +30,7 @@ export default function PaymentsPageClient() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -55,10 +56,22 @@ export default function PaymentsPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load payment');
       setPaymentDetail(json.data);
       setSelectedPayment(paymentId);
+      setFormData({
+        paymentStatus: json.data.paymentStatus || 'Pending',
+        paymentAmount: json.data.paymentAmount || 0,
+        paymentDate: json.data.paymentDate || '',
+        paymentMode: json.data.paymentMode || '',
+        transactionReference: json.data.transactionReference || '',
+        bank: json.data.bank || '',
+        verifiedBy: json.data.verifiedBy || '',
+        verificationDate: json.data.verificationDate || '',
+        remark: json.data.remark || '',
+      });
     } catch (err) {
       setError(err.message);
       setSelectedPayment(null);
       setPaymentDetail(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -87,8 +100,41 @@ export default function PaymentsPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedPayment(null);
     setPaymentDetail(null);
+    setFormData(null);
     setUpdateMessage('');
   }, []);
+
+  const handleSavePayment = async () => {
+    if (!selectedPayment || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'Payment Status': formData.paymentStatus,
+        'Payment Amount': formData.paymentAmount,
+        'Payment Date': formData.paymentDate,
+        'Payment Mode': formData.paymentMode,
+        'Transaction Reference': formData.transactionReference,
+        'Bank': formData.bank,
+        'Verified By': formData.verifiedBy,
+        'Verification Date': formData.verificationDate,
+        'Remark': formData.remark,
+      };
+      const res = await fetch(`/api/payments/${selectedPayment}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setPaymentDetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadPayments();
@@ -212,14 +258,14 @@ export default function PaymentsPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Payment Status</label>
                       <select
-                        value={paymentDetail.paymentStatus}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Payment Status': e.target.value })}
+                        value={formData.paymentStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -233,8 +279,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Payment Amount</label>
                       <input
                         type="number"
-                        value={paymentDetail.paymentAmount || 0}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Payment Amount': parseFloat(e.target.value) || 0 })}
+                        value={formData.paymentAmount}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentAmount: parseFloat(e.target.value) || 0 }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -243,8 +289,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Payment Date</label>
                       <input
                         type="date"
-                        value={paymentDetail.paymentDate || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Payment Date': e.target.value })}
+                        value={formData.paymentDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -255,8 +301,8 @@ export default function PaymentsPageClient() {
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Payment Mode</label>
                       <select
-                        value={paymentDetail.paymentMode || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Payment Mode': e.target.value })}
+                        value={formData.paymentMode}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentMode: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -274,8 +320,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Transaction Reference</label>
                       <input
                         type="text"
-                        value={paymentDetail.transactionReference || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Transaction Reference': e.target.value })}
+                        value={formData.transactionReference}
+                        onChange={(e) => setFormData(prev => ({ ...prev, transactionReference: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -284,8 +330,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Bank</label>
                       <input
                         type="text"
-                        value={paymentDetail.bank || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Bank': e.target.value })}
+                        value={formData.bank}
+                        onChange={(e) => setFormData(prev => ({ ...prev, bank: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -297,8 +343,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Verified By</label>
                       <input
                         type="text"
-                        value={paymentDetail.verifiedBy || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Verified By': e.target.value })}
+                        value={formData.verifiedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -307,8 +353,8 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Verification Date</label>
                       <input
                         type="date"
-                        value={paymentDetail.verificationDate || ''}
-                        onChange={(e) => handleUpdatePayment(selectedPayment, { 'Verification Date': e.target.value })}
+                        value={formData.verificationDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, verificationDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -318,12 +364,23 @@ export default function PaymentsPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Remark</label>
                     <textarea
-                      value={paymentDetail.remark || ''}
-                      onChange={(e) => handleUpdatePayment(selectedPayment, { 'Remark': e.target.value })}
+                      value={formData.remark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                     />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSavePayment}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4 text-sm">
@@ -349,6 +406,8 @@ export default function PaymentsPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

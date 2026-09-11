@@ -31,6 +31,7 @@ export default function OemOrdersPageClient() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadOemOrders = useCallback(async () => {
     setLoading(true);
@@ -56,10 +57,24 @@ export default function OemOrdersPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load OEM order');
       setOemDetail(json.data);
       setSelectedOem(oemOrderId);
+      setFormData({
+        oemStatus: json.data.oemStatus || 'Draft',
+        oemName: json.data.oemName || '',
+        oemOrderNumber: json.data.oemOrderNumber || '',
+        requiredQty: json.data.requiredQty || 0,
+        oemRate: json.data.oemRate || 0,
+        oemOrderDate: json.data.oemOrderDate || '',
+        expectedDate: json.data.expectedDate || '',
+        oemInvoiceNo: json.data.oemInvoiceNo || '',
+        oemInvoiceDate: json.data.oemInvoiceDate || '',
+        materialReceivedDate: json.data.materialReceivedDate || '',
+        remark: json.data.remark || '',
+      });
     } catch (err) {
       setError(err.message);
       setSelectedOem(null);
       setOemDetail(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -88,8 +103,43 @@ export default function OemOrdersPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedOem(null);
     setOemDetail(null);
+    setFormData(null);
     setUpdateMessage('');
   }, []);
+
+  const handleSaveOem = async () => {
+    if (!selectedOem || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'OEM Status': formData.oemStatus,
+        'OEM Name': formData.oemName,
+        'OEM Order Number': formData.oemOrderNumber,
+        'Required Qty': formData.requiredQty,
+        'OEM Rate': formData.oemRate,
+        'OEM Order Date': formData.oemOrderDate,
+        'Expected Date': formData.expectedDate,
+        'OEM Invoice No': formData.oemInvoiceNo,
+        'OEM Invoice Date': formData.oemInvoiceDate,
+        'Material Received Date': formData.materialReceivedDate,
+        'Remark': formData.remark,
+      };
+      const res = await fetch(`/api/oem-orders/${selectedOem}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setOemDetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadOemOrders();
@@ -217,14 +267,14 @@ export default function OemOrdersPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">OEM Status</label>
                       <select
-                        value={oemDetail.oemStatus}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Status': e.target.value })}
+                        value={formData.oemStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -239,8 +289,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Name</label>
                       <input
                         type="text"
-                        value={oemDetail.oemName || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Name': e.target.value })}
+                        value={formData.oemName}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemName: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -249,8 +299,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Order Number</label>
                       <input
                         type="text"
-                        value={oemDetail.oemOrderNumber || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Order Number': e.target.value })}
+                        value={formData.oemOrderNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemOrderNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -262,8 +312,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Required Qty</label>
                       <input
                         type="number"
-                        value={oemDetail.requiredQty || 0}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'Required Qty': parseFloat(e.target.value) || 0 })}
+                        value={formData.requiredQty}
+                        onChange={(e) => setFormData(prev => ({ ...prev, requiredQty: parseFloat(e.target.value) || 0 }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -272,8 +322,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Rate</label>
                       <input
                         type="number"
-                        value={oemDetail.oemRate || 0}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Rate': parseFloat(e.target.value) || 0 })}
+                        value={formData.oemRate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemRate: parseFloat(e.target.value) || 0 }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -282,8 +332,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Order Date</label>
                       <input
                         type="date"
-                        value={oemDetail.oemOrderDate || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Order Date': e.target.value })}
+                        value={formData.oemOrderDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemOrderDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -292,8 +342,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Expected Date</label>
                       <input
                         type="date"
-                        value={oemDetail.expectedDate || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'Expected Date': e.target.value })}
+                        value={formData.expectedDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, expectedDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -305,8 +355,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Invoice No</label>
                       <input
                         type="text"
-                        value={oemDetail.oemInvoiceNo || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Invoice No': e.target.value })}
+                        value={formData.oemInvoiceNo}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemInvoiceNo: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -315,8 +365,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">OEM Invoice Date</label>
                       <input
                         type="date"
-                        value={oemDetail.oemInvoiceDate || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'OEM Invoice Date': e.target.value })}
+                        value={formData.oemInvoiceDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, oemInvoiceDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -325,8 +375,8 @@ export default function OemOrdersPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Material Received Date</label>
                       <input
                         type="date"
-                        value={oemDetail.materialReceivedDate || ''}
-                        onChange={(e) => handleUpdateOem(selectedOem, { 'Material Received Date': e.target.value })}
+                        value={formData.materialReceivedDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, materialReceivedDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -336,12 +386,23 @@ export default function OemOrdersPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Remark</label>
                     <textarea
-                      value={oemDetail.remark || ''}
-                      onChange={(e) => handleUpdateOem(selectedOem, { 'Remark': e.target.value })}
+                      value={formData.remark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                     />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveOem}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4 text-sm">
@@ -371,6 +432,8 @@ export default function OemOrdersPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

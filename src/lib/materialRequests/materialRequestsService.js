@@ -11,11 +11,13 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializeMaterialRequest(row) {
+function serializeMaterialRequest(row, orderCustomerMap) {
+  const orderId = parseText(row['Order ID']);
   return {
     mrId: parseText(row['Material Request ID']),
-    orderId: parseText(row['Order ID']),
+    orderId,
     orderItemId: parseText(row['Order Item ID']),
+    customerName: (orderCustomerMap && orderId) ? (orderCustomerMap.get(orderId) || '—') : '—',
     partNo: parseText(row['Part No']),
     description: parseText(row['Description']),
     requiredQty: parseNumber(row['Required Qty']),
@@ -31,7 +33,7 @@ function serializeMaterialRequest(row) {
     adminRemark: parseText(row['Admin Remark']),
     approvalDate: normalizeExcelDate(row['Approval Date']) || parseText(row['Approval Date']) || '',
     status: parseText(row['Status']) || 'Pending',
-    procurementType: 'Purchase',
+    procurementType: parseText(row['Request Type']) || 'Purchase',
     __rowIndex: row.__rowIndex,
   };
 }
@@ -45,19 +47,54 @@ export async function getMaterialRequests({ status } = {}) {
     list = list.filter((r) => parseText(r['Status']).toLowerCase() === wanted);
   }
 
+  // Build order -> customerName lookup
+  const orderCustomerMap = new Map();
+  try {
+    const { headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+    for (const row of orderDataRows) {
+      const rowObj = {};
+      orderHeaderIndex.forEach(({ colIndex, original }) => {
+        rowObj[original] = row[colIndex];
+      });
+      const oid = parseText(rowObj['Order ID']);
+      const cname = parseText(rowObj['Customer Name']);
+      if (oid && cname) orderCustomerMap.set(oid, cname);
+    }
+  } catch (_) { /* ignore — customer name will show as — */ }
+
   list.sort((a, b) => {
-    const dateA = parseText(a['Request Date'] || '');
-    const dateB = parseText(b['Request Date'] || '');
+    const dateA = normalizeExcelDate(a['Request Date']) || '';
+    const dateB = normalizeExcelDate(b['Request Date']) || '';
     return dateB.localeCompare(dateA);
   });
 
-  return list.map(serializeMaterialRequest);
+  return list.map((row) => serializeMaterialRequest(row, orderCustomerMap));
 }
 
 export async function getMaterialRequest(mrId) {
   const rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
   const row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
-  return row ? serializeMaterialRequest(row) : null;
+  if (!row) return null;
+
+  const orderId = parseText(row['Order ID']);
+  let customerName = '—';
+  if (orderId) {
+    try {
+      const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+      for (const r of dataRows) {
+        const rowObj = {};
+        headerIndex.forEach(({ colIndex, original }) => {
+          rowObj[original] = r[colIndex];
+        });
+        if (parseText(rowObj['Order ID']) === orderId) {
+          customerName = parseText(rowObj['Customer Name']) || '—';
+          break;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  return serializeMaterialRequest(row, new Map(orderId ? [[orderId, customerName]] : []));
 }
 
 export async function createMaterialRequest(orderId, orderItemId, user = 'System') {
@@ -72,7 +109,8 @@ export async function createMaterialRequest(orderId, orderItemId, user = 'System
     orderItemsHeaderIndex.forEach(({ colIndex, original }) => {
       rowObj[original] = orderItemsDataRows[i][colIndex];
     });
-    if (parseText(rowObj['Order Item ID']) === orderItemId) {
+    if (parseText(rowObj['Order Item ID']) === orderItemId &&
+      parseText(rowObj['Order ID']) === orderId) {
       orderItem = {
         orderItemId: parseText(rowObj['Order Item ID']),
         orderId: parseText(rowObj['Order ID']),
@@ -87,11 +125,7 @@ export async function createMaterialRequest(orderId, orderItemId, user = 'System
   }
 
   if (!orderItem) {
-    return { success: false, error: 'Order Item not found' };
-  }
-
-  if (orderItem.orderId !== orderId) {
-    return { success: false, error: 'Order Item does not belong to this Order' };
+    return { success: false, error: 'Order Item not found for this Order' };
   }
 
   if (orderItem.shortQty <= 0) {

@@ -32,6 +32,7 @@ export default function DispatchPageClient() {
   const [updateMessage, setUpdateMessage] = useState('');
   const [creatingDelivery, setCreatingDelivery] = useState(false);
   const [deliveryMessage, setDeliveryMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadDispatches = useCallback(async () => {
     setLoading(true);
@@ -56,11 +57,26 @@ export default function DispatchPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load dispatch');
       setDispatchDetail(json.data);
+      setFormData({
+        dispatchStatus: json.data.dispatchStatus || 'Pending',
+        dispatchNumber: json.data.dispatchNumber || '',
+        dispatchDate: json.data.dispatchDate || '',
+        transporter: json.data.transporter || '',
+        vehicleNumber: json.data.vehicleNumber || '',
+        lrNumber: json.data.lrNumber || '',
+        dispatchQty: json.data.dispatchQty || 0,
+        invoiceId: json.data.invoiceId || '',
+        dispatchAddress: json.data.dispatchAddress || '',
+        preparedBy: json.data.preparedBy || '',
+        approvedBy: json.data.approvedBy || '',
+        remark: json.data.remark || '',
+      });
       setSelectedDispatch(dispatchId);
     } catch (err) {
       setError(err.message);
       setSelectedDispatch(null);
       setDispatchDetail(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -112,9 +128,45 @@ export default function DispatchPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedDispatch(null);
     setDispatchDetail(null);
+    setFormData(null);
     setUpdateMessage('');
     setDeliveryMessage('');
   }, []);
+
+  const handleSaveDispatch = async () => {
+    if (!selectedDispatch || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'Dispatch Status': formData.dispatchStatus,
+        'Dispatch Number': formData.dispatchNumber,
+        'Dispatch Date': formData.dispatchDate,
+        'Transporter': formData.transporter,
+        'Vehicle Number': formData.vehicleNumber,
+        'LR Number': formData.lrNumber,
+        'Dispatch Qty': formData.dispatchQty,
+        'Invoice ID': formData.invoiceId,
+        'Dispatch Address': formData.dispatchAddress,
+        'Prepared By': formData.preparedBy,
+        'Approved By': formData.approvedBy,
+        'Remark': formData.remark,
+      };
+      const res = await fetch(`/api/dispatch/${selectedDispatch}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setDispatchDetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadDispatches();
@@ -236,14 +288,14 @@ export default function DispatchPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Status</label>
                       <select
-                        value={dispatchDetail.dispatchStatus}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Status': e.target.value })}
+                        value={formData.dispatchStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, dispatchStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -257,8 +309,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Number</label>
                       <input
                         type="text"
-                        value={dispatchDetail.dispatchNumber || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Number': e.target.value })}
+                        value={formData.dispatchNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, dispatchNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -267,8 +319,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Date</label>
                       <input
                         type="date"
-                        value={dispatchDetail.dispatchDate || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Date': e.target.value })}
+                        value={formData.dispatchDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, dispatchDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -280,8 +332,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Transporter</label>
                       <input
                         type="text"
-                        value={dispatchDetail.transporter || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Transporter': e.target.value })}
+                        value={formData.transporter}
+                        onChange={(e) => setFormData(prev => ({ ...prev, transporter: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -290,8 +342,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Vehicle Number</label>
                       <input
                         type="text"
-                        value={dispatchDetail.vehicleNumber || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Vehicle Number': e.target.value })}
+                        value={formData.vehicleNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, vehicleNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -300,8 +352,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">LR Number</label>
                       <input
                         type="text"
-                        value={dispatchDetail.lrNumber || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'LR Number': e.target.value })}
+                        value={formData.lrNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, lrNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -313,8 +365,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Qty</label>
                       <input
                         type="number"
-                        value={dispatchDetail.dispatchQty || 0}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Qty': parseFloat(e.target.value) || 0 })}
+                        value={formData.dispatchQty}
+                        onChange={(e) => setFormData(prev => ({ ...prev, dispatchQty: parseFloat(e.target.value) || 0 }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -323,8 +375,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Invoice ID</label>
                       <input
                         type="text"
-                        value={dispatchDetail.invoiceId || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Invoice ID': e.target.value })}
+                        value={formData.invoiceId}
+                        onChange={(e) => setFormData(prev => ({ ...prev, invoiceId: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -343,8 +395,8 @@ export default function DispatchPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Dispatch Address</label>
                     <textarea
-                      value={dispatchDetail.dispatchAddress || ''}
-                      onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Dispatch Address': e.target.value })}
+                      value={formData.dispatchAddress}
+                      onChange={(e) => setFormData(prev => ({ ...prev, dispatchAddress: e.target.value }))}
                       disabled={updating}
                       rows={2}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
@@ -356,8 +408,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Prepared By</label>
                       <input
                         type="text"
-                        value={dispatchDetail.preparedBy || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Prepared By': e.target.value })}
+                        value={formData.preparedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, preparedBy: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -366,8 +418,8 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Approved By</label>
                       <input
                         type="text"
-                        value={dispatchDetail.approvedBy || ''}
-                        onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Approved By': e.target.value })}
+                        value={formData.approvedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, approvedBy: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -377,12 +429,23 @@ export default function DispatchPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Remark</label>
                     <textarea
-                      value={dispatchDetail.remark || ''}
-                      onChange={(e) => handleUpdateDispatch(selectedDispatch, { 'Remark': e.target.value })}
+                      value={formData.remark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                     />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveDispatch}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   {dispatchDetail.dispatchStatus !== 'Cancelled' && dispatchDetail.dispatchStatus !== 'Completed' && (
@@ -425,6 +488,8 @@ export default function DispatchPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

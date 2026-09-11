@@ -35,6 +35,7 @@ export default function InvoicesPageClient() {
   const [recordingPayment, setRecordingPayment] = useState(false);
   const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentDate: '', paymentMode: '', transactionReference: '', bank: '', remark: '' });
   const [paymentMessage, setPaymentMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadInvoices = useCallback(async () => {
     setLoading(true);
@@ -72,11 +73,23 @@ export default function InvoicesPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load invoice');
       setInvoiceDetail(json.data);
       setSelectedInvoice(invoiceId);
+      setFormData({
+        invoiceStatus: json.data.invoiceStatus || 'Draft',
+        invoiceNumber: json.data.invoiceNumber || '',
+        invoiceDate: json.data.invoiceDate || '',
+        billingType: json.data.billingType || '',
+        gstNo: json.data.gstNo || '',
+        paymentTerms: json.data.paymentTerms || '',
+        billingAddress: json.data.billingAddress || '',
+        shippingAddress: json.data.shippingAddress || '',
+        remark: json.data.remark || '',
+      });
       await loadPaymentSummary(invoiceId);
     } catch (err) {
       setError(err.message);
       setSelectedInvoice(null);
       setInvoiceDetail(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -127,11 +140,44 @@ export default function InvoicesPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedInvoice(null);
     setInvoiceDetail(null);
+    setFormData(null);
     setUpdateMessage('');
     setPaymentSummary(null);
     setPaymentMessage('');
     setPaymentForm({ paymentAmount: '', paymentDate: '', paymentMode: '', transactionReference: '', bank: '', remark: '' });
   }, []);
+
+  const handleSaveInvoice = async () => {
+    if (!selectedInvoice || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'Invoice Status': formData.invoiceStatus,
+        'Invoice Number': formData.invoiceNumber,
+        'Invoice Date': formData.invoiceDate,
+        'Billing Type': formData.billingType,
+        'GST No': formData.gstNo,
+        'Payment Terms': formData.paymentTerms,
+        'Billing Address': formData.billingAddress,
+        'Shipping Address': formData.shippingAddress,
+        'Remark': formData.remark,
+      };
+      const res = await fetch(`/api/invoices/${selectedInvoice}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setInvoiceDetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadInvoices();
@@ -257,14 +303,14 @@ export default function InvoicesPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Invoice Status</label>
                       <select
-                        value={invoiceDetail.invoiceStatus}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Invoice Status': e.target.value })}
+                        value={formData.invoiceStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, invoiceStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -279,8 +325,8 @@ export default function InvoicesPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Invoice Number</label>
                       <input
                         type="text"
-                        value={invoiceDetail.invoiceNumber || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Invoice Number': e.target.value })}
+                        value={formData.invoiceNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, invoiceNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -289,8 +335,8 @@ export default function InvoicesPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Invoice Date</label>
                       <input
                         type="date"
-                        value={invoiceDetail.invoiceDate || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Invoice Date': e.target.value })}
+                        value={formData.invoiceDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, invoiceDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -302,8 +348,8 @@ export default function InvoicesPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Billing Type</label>
                       <input
                         type="text"
-                        value={invoiceDetail.billingType || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Billing Type': e.target.value })}
+                        value={formData.billingType}
+                        onChange={(e) => setFormData(prev => ({ ...prev, billingType: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -312,8 +358,8 @@ export default function InvoicesPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">GST No</label>
                       <input
                         type="text"
-                        value={invoiceDetail.gstNo || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'GST No': e.target.value })}
+                        value={formData.gstNo}
+                        onChange={(e) => setFormData(prev => ({ ...prev, gstNo: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -322,8 +368,8 @@ export default function InvoicesPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Payment Terms</label>
                       <input
                         type="text"
-                        value={invoiceDetail.paymentTerms || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Payment Terms': e.target.value })}
+                        value={formData.paymentTerms}
+                        onChange={(e) => setFormData(prev => ({ ...prev, paymentTerms: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -334,8 +380,8 @@ export default function InvoicesPageClient() {
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Billing Address</label>
                       <textarea
-                        value={invoiceDetail.billingAddress || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Billing Address': e.target.value })}
+                        value={formData.billingAddress}
+                        onChange={(e) => setFormData(prev => ({ ...prev, billingAddress: e.target.value }))}
                         disabled={updating}
                         rows={3}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
@@ -344,13 +390,24 @@ export default function InvoicesPageClient() {
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Shipping Address</label>
                       <textarea
-                        value={invoiceDetail.shippingAddress || ''}
-                        onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Shipping Address': e.target.value })}
+                        value={formData.shippingAddress}
+                        onChange={(e) => setFormData(prev => ({ ...prev, shippingAddress: e.target.value }))}
                         disabled={updating}
                         rows={3}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
                     </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveInvoice}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   <div className="border-t border-slate-200 pt-4">
@@ -382,8 +439,8 @@ export default function InvoicesPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Remark</label>
                     <textarea
-                      value={invoiceDetail.remark || ''}
-                      onChange={(e) => handleUpdateInvoice(selectedInvoice, { 'Remark': e.target.value })}
+                      value={formData.remark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
@@ -569,6 +626,8 @@ export default function InvoicesPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

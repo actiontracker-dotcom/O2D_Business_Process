@@ -219,22 +219,37 @@ async function doSyncWonCustomerOrders() {
     let gstAmount = 0;
     let totalAmount = 0;
 
+    // Deduplicate items by Part No within this group — merge quantities
+    const seenParts = new Map();
+
     for (const line of group.items) {
       orderValue += parseNumberOrZero(c(line, 'basic total amount'));
       gstAmount += parseNumberOrZero(c(line, 'gst amount'));
       totalAmount += parseNumberOrZero(c(line, 'total amount'));
 
       const orderedQty = numOrBlank(c(line, 'quantity'));
-      const productQuantity = orderedQty === '' ? '' : orderedQty;
+      const productQuantity = orderedQty === '' ? 0 : orderedQty;
+      const partNo = parseText(c(line, 'part number'));
+      const partKey = partNo.trim().toLowerCase();
+
+      if (partKey && seenParts.has(partKey)) {
+        // Merge: add quantity to existing item
+        const existing = seenParts.get(partKey);
+        existing._mergedQty += productQuantity;
+        existing._mergedBasic += parseNumberOrZero(c(line, 'sub amount'));
+        existing._mergedGst += parseNumberOrZero(c(line, 'gst amount'));
+        existing._mergedTotal += parseNumberOrZero(c(line, 'total amount'));
+        continue;
+      }
 
       const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, itemIdsGenerated);
       itemIdsGenerated.push(itemId);
 
-      itemRows.push({
+      const itemRow = {
         'Order Item ID': itemId,
         'Order ID': orderId,
         'Customer ID': '',
-        'Part No': parseText(c(line, 'part number')),
+        'Part No': partNo,
         'Description': parseText(c(line, 'part descriptions')),
         'HSN Code': parseText(c(line, 'hsn code')),
         'UOM': parseText(c(line, 'uom')),
@@ -255,7 +270,27 @@ async function doSyncWonCustomerOrders() {
         'Item Status': 'Pending',
         'Expected Date': '',
         'Remark': '',
-      });
+        _mergedQty: productQuantity,
+        _mergedBasic: parseNumberOrZero(c(line, 'sub amount')),
+        _mergedGst: parseNumberOrZero(c(line, 'gst amount')),
+        _mergedTotal: parseNumberOrZero(c(line, 'total amount')),
+      };
+
+      seenParts.set(partKey, itemRow);
+      itemRows.push(itemRow);
+    }
+
+    // Apply merged quantities back to items
+    for (const item of seenParts.values()) {
+      item['Ordered Qty'] = item._mergedQty;
+      item['Required Qty'] = item._mergedQty;
+      item['Basic Amount'] = item._mergedBasic;
+      item['GST Amount'] = item._mergedGst;
+      item['Total Amount'] = item._mergedTotal;
+      delete item._mergedQty;
+      delete item._mergedBasic;
+      delete item._mergedGst;
+      delete item._mergedTotal;
     }
 
     orderRows.push({
@@ -353,7 +388,7 @@ function serializeOrderItem(row) {
     gstAmount: parseNumber(row['GST Amount']),
     totalAmount: parseNumber(row['Total Amount']),
     availability: parseText(row['Availability']),
-    requiredQty: parseNumber(row['Required Qty']),
+    requiredQty: parseNumber(row['Required Qty']) || parseNumber(row['Ordered Qty']),
     availableQty: parseNumber(row['Available Qty']),
     reservedQty: parseNumber(row['Reserved Qty']),
     shortQty: parseNumber(row['Short Qty']),

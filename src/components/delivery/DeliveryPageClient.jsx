@@ -31,6 +31,7 @@ export default function DeliveryPageClient() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
+  const [formData, setFormData] = useState(null);
 
   const loadDeliveries = useCallback(async () => {
     setLoading(true);
@@ -56,10 +57,22 @@ export default function DeliveryPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load delivery');
       setDeliveryDetail(json.data);
       setSelectedDelivery(deliveryId);
+      setFormData({
+        deliveryStatus: json.data.deliveryStatus || 'Pending',
+        deliveryDate: json.data.deliveryDate || '',
+        receivedBy: json.data.receivedBy || '',
+        receiverContact: json.data.receiverContact || '',
+        podNumber: json.data.podNumber || '',
+        podFile: json.data.podFile || '',
+        verifiedBy: json.data.verifiedBy || '',
+        verificationDate: json.data.verificationDate || '',
+        deliveryRemark: json.data.deliveryRemark || '',
+      });
     } catch (err) {
       setError(err.message);
       setSelectedDelivery(null);
       setDeliveryDetail(null);
+      setFormData(null);
     } finally {
       setDetailLoading(false);
     }
@@ -88,8 +101,41 @@ export default function DeliveryPageClient() {
   const closeDetail = useCallback(() => {
     setSelectedDelivery(null);
     setDeliveryDetail(null);
+    setFormData(null);
     setUpdateMessage('');
   }, []);
+
+  const handleSaveDelivery = async () => {
+    if (!selectedDelivery || !formData) return;
+    setUpdating(true);
+    setUpdateMessage('');
+    try {
+      const updates = {
+        'Delivery Status': formData.deliveryStatus,
+        'Delivery Date': formData.deliveryDate,
+        'Received By': formData.receivedBy,
+        'Receiver Contact': formData.receiverContact,
+        'POD Number': formData.podNumber,
+        'POD File': formData.podFile,
+        'Verified By': formData.verifiedBy,
+        'Verification Date': formData.verificationDate,
+        'Delivery Remark': formData.deliveryRemark,
+      };
+      const res = await fetch(`/api/delivery/${selectedDelivery}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to update');
+      setUpdateMessage('Updated successfully');
+      setDeliveryDetail(prev => ({ ...prev, ...formData }));
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setUpdating(false);
+    }
+  };
 
   useEffect(() => {
     loadDeliveries();
@@ -211,14 +257,14 @@ export default function DeliveryPageClient() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {detailLoading ? (
                 <TableSkeleton rows={5} cols={4} />
-              ) : (
+              ) : formData ? (
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Delivery Status</label>
                       <select
-                        value={deliveryDetail.deliveryStatus}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Delivery Status': e.target.value })}
+                        value={formData.deliveryStatus}
+                        onChange={(e) => setFormData(prev => ({ ...prev, deliveryStatus: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
@@ -234,8 +280,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Delivery Date</label>
                       <input
                         type="date"
-                        value={deliveryDetail.deliveryDate || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Delivery Date': e.target.value })}
+                        value={formData.deliveryDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, deliveryDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -256,8 +302,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Received By</label>
                       <input
                         type="text"
-                        value={deliveryDetail.receivedBy || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Received By': e.target.value })}
+                        value={formData.receivedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, receivedBy: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -266,8 +312,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Receiver Contact</label>
                       <input
                         type="text"
-                        value={deliveryDetail.receiverContact || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Receiver Contact': e.target.value })}
+                        value={formData.receiverContact}
+                        onChange={(e) => setFormData(prev => ({ ...prev, receiverContact: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -276,8 +322,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">POD Number</label>
                       <input
                         type="text"
-                        value={deliveryDetail.podNumber || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'POD Number': e.target.value })}
+                        value={formData.podNumber}
+                        onChange={(e) => setFormData(prev => ({ ...prev, podNumber: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -289,8 +335,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">POD File URL</label>
                       <input
                         type="url"
-                        value={deliveryDetail.podFile || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'POD File': e.target.value })}
+                        value={formData.podFile}
+                        onChange={(e) => setFormData(prev => ({ ...prev, podFile: e.target.value }))}
                         disabled={updating}
                         placeholder="https://..."
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
@@ -300,8 +346,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Verified By</label>
                       <input
                         type="text"
-                        value={deliveryDetail.verifiedBy || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Verified By': e.target.value })}
+                        value={formData.verifiedBy}
+                        onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -313,8 +359,8 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Verification Date</label>
                       <input
                         type="date"
-                        value={deliveryDetail.verificationDate || ''}
-                        onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Verification Date': e.target.value })}
+                        value={formData.verificationDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, verificationDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />
@@ -324,12 +370,23 @@ export default function DeliveryPageClient() {
                   <div className="border-t border-slate-200 pt-4">
                     <label className="block text-xs text-slate-500 mb-1">Delivery Remark</label>
                     <textarea
-                      value={deliveryDetail.deliveryRemark || ''}
-                      onChange={(e) => handleUpdateDelivery(selectedDelivery, { 'Delivery Remark': e.target.value })}
+                      value={formData.deliveryRemark}
+                      onChange={(e) => setFormData(prev => ({ ...prev, deliveryRemark: e.target.value }))}
                       disabled={updating}
                       rows={3}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                     />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveDelivery}
+                      disabled={updating}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
                   </div>
 
                   {deliveryDetail.documents && deliveryDetail.documents.length > 0 && (
@@ -372,6 +429,8 @@ export default function DeliveryPageClient() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <p className="text-sm text-slate-500">No data found.</p>
               )}
             </div>
           </div>

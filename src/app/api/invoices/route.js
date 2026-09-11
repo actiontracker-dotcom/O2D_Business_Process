@@ -8,7 +8,8 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
-    const data = await getInvoices({ status });
+    const orderId = searchParams.get('orderId') || undefined;
+    const data = await getInvoices({ status, orderId });
     return NextResponse.json({ data, total: data.length });
   } catch (err) {
     return handleApiError(err);
