@@ -110,10 +110,6 @@ export async function checkDeliveryEligibility(dispatchId) {
     errors.push('Cannot create delivery for a cancelled Dispatch');
   }
 
-  if (dispatch.dispatchStatus.toLowerCase() === 'completed') {
-    errors.push('Dispatch is already completed');
-  }
-
   const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
   const existingDeliveries = deliveryRows.filter((r) => parseText(r['Dispatch ID']) === dispatchId);
 

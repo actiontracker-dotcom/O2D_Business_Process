@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getOrderWithItems, updateOrder } from '@/lib/orders/ordersService';
+import { getOrderWithItems, updateOrder, getOrderItems } from '@/lib/orders/ordersService';
 import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
@@ -41,6 +41,28 @@ export async function PATCH(request, { params }) {
 
     const result = await updateOrder(orderId, updates, session.sub);
     return NextResponse.json({ success: true, ...result });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request, { params }) {
+  try {
+    const session = requireAdmin();
+    if (!session) {
+      return jsonError('Unauthorized', 401);
+    }
+
+    const { orderId } = params;
+    if (!orderId) {
+      return jsonError('Order ID is required.', 400);
+    }
+
+    // Soft-delete: set Order Status = Cancelled (row stays in sheet so sync won't recreate it)
+    const result = await updateOrder(orderId, {
+      'Order Status': 'Cancelled',
+    }, session.sub);
+    return NextResponse.json({ success: true, message: 'Order cancelled', ...result });
   } catch (err) {
     return handleApiError(err);
   }

@@ -4,6 +4,7 @@ import { generateId } from '@/lib/ids';
 import { parseText, parseNumber } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { upsertCustomer } from '@/lib/customers/customersService';
+import { checkOrderStock } from '@/lib/orders/ordersService';
 
 const SYNC_SOURCE = 'O2D_Quotation';
 
@@ -125,6 +126,22 @@ async function doSyncQuotation(payload, performedBy) {
     existingCustomerIds,
   });
 
+  // Calculate order totals from items payload
+  let orderValue = 0;
+  let gstAmountTotal = 0;
+  let totalOrderAmount = 0;
+  for (const item of items) {
+    const qty = item.qty || 0;
+    const unitPrice = item.unitPrice || 0;
+    const gstRate = item.gstRate || 0;
+    const discount = item.discount || 0;
+    const basicAmount = qty * unitPrice - discount;
+    const gst = basicAmount * (gstRate / 100);
+    orderValue += basicAmount;
+    gstAmountTotal += gst;
+    totalOrderAmount += basicAmount + gst;
+  }
+
   // ── 2. Find or create Order ──
   let existingOrderIds = [];
   let existingOrderRow = null;
@@ -154,6 +171,9 @@ async function doSyncQuotation(payload, performedBy) {
       orderNumber: customerInfo.orderNumber || parseText(existingOrderRow['Order Number']),
       salesPerson: customerInfo.quotationFollowupBy || parseText(existingOrderRow['Sales Person']),
       externalRef: quotationNo,
+      orderValue,
+      gstAmount: gstAmountTotal,
+      totalOrderAmount,
     });
   } else {
     orderIdFinal = await generateId(SHEET_NAMES.ORDERS, existingOrderIds);
@@ -171,6 +191,9 @@ async function doSyncQuotation(payload, performedBy) {
       salesPerson: customerInfo.quotationFollowupBy || '',
       externalRef: quotationNo,
       createdBy: performedBy,
+      orderValue,
+      gstAmount: gstAmountTotal,
+      totalOrderAmount,
     });
     orderCreated = true;
   }
@@ -213,7 +236,14 @@ async function doSyncQuotation(payload, performedBy) {
     }
   }
 
-  // ── 4. Log activity ──
+  // ── 4. Auto stock check → goes directly to Processing (no New phase) ──
+  try {
+    await checkOrderStock(orderIdFinal, performedBy);
+  } catch (err) {
+    console.warn(`[O2D] Auto stock check failed for ${orderIdFinal}:`, err.message);
+  }
+
+  // ── 5. Log activity ──
   await logActivity({
     type: 'QUOTATION_SYNC',
     user: performedBy,
@@ -255,6 +285,9 @@ async function createOrder(orderId, data) {
     'Payment Terms': data.paymentTerms,
     'Terms Of Delivery': data.termsOfDelivery,
     'Order Number': data.orderNumber || '',
+    'Order Value': data.orderValue || 0,
+    'GST Amount': data.gstAmount || 0,
+    'Total Order Amount': data.totalOrderAmount || 0,
     'Order Status': 'New',
     'Current Stage': 'Order Received',
     'Created By': data.createdBy,
@@ -282,6 +315,9 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
     'Payment Terms': data.paymentTerms,
     'Terms Of Delivery': data.termsOfDelivery,
     'Order Number': data.orderNumber || '',
+    'Order Value': data.orderValue ?? parseNumber(existingRow['Order Value']) ?? 0,
+    'GST Amount': data.gstAmount ?? parseNumber(existingRow['GST Amount']) ?? 0,
+    'Total Order Amount': data.totalOrderAmount ?? parseNumber(existingRow['Total Order Amount']) ?? 0,
     'External Ref': data.externalRef,
     'Updated Date': now,
   }, { expectedIdColumn: 'Order ID', expectedId: orderId });

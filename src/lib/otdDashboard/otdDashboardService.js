@@ -257,7 +257,7 @@ export async function getOTDDashboard(filters = {}) {
 
   const dispatchedOrders = new Set(
     filteredDispatches
-      .filter((d) => d.dispatchStatus === 'Completed' || d.dispatchStatus === 'In Transit')
+      .filter((d) => d.dispatchStatus === 'Completed')
       .map((d) => d.orderId)
   ).size;
 

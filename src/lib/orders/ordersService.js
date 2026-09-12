@@ -47,8 +47,40 @@ function orderKey(quotationNo, orderNumber) {
 }
 
 /**
+ * Reads all Order_Items once and groups them by Order ID.
+ * Returns Map<orderId, { items: Array, sumBasic: number, sumGst: number, sumTotal: number }>
+ */
+async function getAllOrderItemsGrouped() {
+  const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+  const grouped = new Map();
+  for (const row of rows) {
+    const oid = parseText(row['Order ID']);
+    if (!oid) continue;
+    if (!grouped.has(oid)) grouped.set(oid, []);
+    grouped.get(oid).push(row);
+  }
+  const sums = new Map();
+  for (const [oid, items] of grouped) {
+    let sumBasic = 0;
+    let sumGst = 0;
+    let sumTotal = 0;
+    for (const item of items) {
+      sumBasic += parseNumberOrZero(item['Basic Amount']);
+      sumGst += parseNumberOrZero(item['GST Amount']);
+      sumTotal += parseNumberOrZero(item['Total Amount']);
+    }
+    sums.set(oid, { items, sumBasic, sumGst, sumTotal });
+  }
+  return sums;
+}
+
+/**
  * Reads all orders from the "Orders" tab, newest first by Order Date.
  * Rows without an Order ID are ignored (they are not real records).
+ *
+ * For orders with a blank/zero Order Value, the value is calculated from
+ * Order_Items (sum of Basic Amount) and persisted back to the sheet so
+ * future reads are efficient.
  */
 export async function getOrders({ status } = {}) {
   const rows = await getRows(SHEET_NAMES.ORDERS);
@@ -64,6 +96,37 @@ export async function getOrders({ status } = {}) {
     if (dateCmp !== 0) return dateCmp;
     return String(b['Created Date'] || '').localeCompare(String(a['Created Date'] || ''));
   });
+
+  // Identify orders with missing Order Value and calculate from items
+  const ordersNeedingValue = list.filter((r) => {
+    const existing = parseNumber(r['Order Value']);
+    return existing === null || existing === 0;
+  });
+
+  if (ordersNeedingValue.length > 0) {
+    const itemSums = await getAllOrderItemsGrouped();
+
+    for (const row of ordersNeedingValue) {
+      const oid = parseText(row['Order ID']);
+      const data = itemSums.get(oid);
+      if (!data || data.sumBasic <= 0) continue;
+
+      // Persist calculated value back to the Orders sheet
+      try {
+        await updateRow(SHEET_NAMES.ORDERS, row.__rowIndex, {
+          'Order Value': data.sumBasic,
+          'GST Amount': data.sumGst,
+          'Total Order Amount': data.sumTotal,
+        });
+        // Update the in-memory row so serializeOrder sees the new value
+        row['Order Value'] = data.sumBasic;
+        row['GST Amount'] = data.sumGst;
+        row['Total Order Amount'] = data.sumTotal;
+      } catch {
+        // Best-effort persistence; don't break the list read if write fails
+      }
+    }
+  }
 
   return list.map(serializeOrder);
 }
@@ -330,6 +393,15 @@ async function doSyncWonCustomerOrders() {
   }
   if (itemRows.length > 0) {
     await appendRows(SHEET_NAMES.ORDER_ITEMS, itemRows);
+  }
+
+  // 6. Auto stock check each new order → goes directly to Processing (no New phase)
+  for (const orderId of createdOrderIds) {
+    try {
+      await checkOrderStock(orderId, 'System Sync');
+    } catch (err) {
+      console.warn(`[orders] Auto stock check failed for ${orderId}:`, err.message);
+    }
   }
 
   logActivity({
@@ -829,18 +901,25 @@ export async function getOrderWithItems(orderId) {
 
   const items = await getOrderItems(orderId);
 
-  // Calculate summary
+  // Calculate summary from items (authoritative source)
   const summary = items.reduce(
     (acc, item) => {
       acc.totalRequired += item.requiredQty || 0;
       acc.totalAvailable += item.availableQty || 0;
       acc.totalReserved += item.reservedQty || 0;
       acc.totalShort += item.shortQty || 0;
-      if (item.shortQty > 0) acc.hasShortage = true;
       return acc;
     },
-    { totalRequired: 0, totalAvailable: 0, totalReserved: 0, totalShort: 0, hasShortage: false }
+    { totalRequired: 0, totalAvailable: 0, totalReserved: 0, totalShort: 0 }
   );
+
+  // Derive hasShortage from actual item-level data (any item not fully available = shortage)
+  summary.hasShortage = summary.totalShort > 0;
+
+  // Derive allItemsFullyAvailable from item fulfillmentType (authoritative per-item state)
+  const stockChecked = items.length > 0 && items.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '');
+  summary.allItemsFullyAvailable = stockChecked && items.every((item) => item.fulfillmentType === 'Full Stock');
+  summary.stockChecked = stockChecked;
 
   return { order, items, summary };
 }

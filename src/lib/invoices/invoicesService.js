@@ -1,8 +1,9 @@
-import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, ensureSheetExists } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
+import { calculateItemAmounts } from '@/lib/invoices/invoiceItemsService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -156,6 +157,51 @@ export async function createInvoice(orderId, user = 'System') {
 
   await appendRows(SHEET_NAMES.INVOICES, [invoiceRow]);
 
+  // Create Invoice_Items from Order_Items
+  if (orderItems.length > 0) {
+    await ensureSheetExists(SHEET_NAMES.INVOICE_ITEMS, [
+      'Invoice Item ID', 'Invoice ID', 'Part No', 'Description', 'HSN Code', 'UOM',
+      'Quantity', 'Unit Price', 'Discount', 'GST Rate',
+      'Basic Amount', 'GST Amount', 'Total Amount', 'Source',
+    ]);
+
+    const existingItemIds = [];
+    try {
+      const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
+      existingItemIds.push(...iiRows.map((r) => parseText(r['Invoice Item ID'])).filter(Boolean));
+    } catch { /* first item */ }
+
+    const invoiceItemRows = [];
+    for (const oi of orderItems) {
+      const itemId = await generateId(SHEET_NAMES.INVOICE_ITEMS, existingItemIds);
+      existingItemIds.push(itemId);
+      const qty = oi.orderedQty || 0;
+      const unitPrice = oi.unitPrice || 0;
+      const gstRate = oi.gstRate || 0;
+      const discount = 0;
+      const { basicAmount, gstAmount, totalAmount: itemTotal } = calculateItemAmounts(qty, unitPrice, discount, gstRate);
+      invoiceItemRows.push({
+        'Invoice Item ID': itemId,
+        'Invoice ID': invoiceId,
+        'Part No': oi.partNo || '',
+        'Description': oi.description || '',
+        'HSN Code': oi.hsnCode || '',
+        'UOM': oi.uom || '',
+        'Quantity': qty,
+        'Unit Price': unitPrice,
+        'Discount': discount,
+        'GST Rate': gstRate,
+        'Basic Amount': basicAmount,
+        'GST Amount': gstAmount,
+        'Total Amount': itemTotal,
+        'Source': 'Order Item',
+      });
+    }
+    if (invoiceItemRows.length > 0) {
+      await appendRows(SHEET_NAMES.INVOICE_ITEMS, invoiceItemRows);
+    }
+  }
+
   logActivity({
     type: 'Invoice Created',
     user,
@@ -236,6 +282,8 @@ async function getOrderItemsForInvoice(orderId) {
       orderItemId: parseText(r['Order Item ID']),
       partNo: parseText(r['Part No']),
       description: parseText(r['Description']),
+      hsnCode: parseText(r['HSN Code']),
+      uom: parseText(r['UOM']),
       orderedQty: parseNumberOrZero(r['Ordered Qty']),
       unitPrice: parseNumberOrZero(r['Unit Price']),
       gstRate: parseNumberOrZero(r['GST Rate']),

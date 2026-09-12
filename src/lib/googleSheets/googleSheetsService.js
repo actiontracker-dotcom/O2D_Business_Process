@@ -284,5 +284,51 @@ export async function replaceSheetGrid(sheetName, gridRows) {
   });
 }
 
+/**
+ * ensureSheetExists — creates a worksheet with the given headers if it does
+ * not already exist.  Safe to call repeatedly; no-ops when the sheet is present.
+ */
+export async function ensureSheetExists(sheetName, headers) {
+  const client = await getSheetsClient();
+  const spreadsheetId = getConfiguredSheetId();
+
+  // Check if sheet already exists
+  try {
+    const res = await client.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties.title' });
+    const titles = (res.data.sheets || []).map((s) => s.properties.title);
+    if (titles.includes(sheetName)) return; // already exists
+  } catch {
+    // If we can't list sheets, let the create call fail naturally
+  }
+
+  // Create the sheet and write headers
+  try {
+    await client.spreadsheets.batchUpdate({
+      spreadsheetId,
+      requestBody: {
+        requests: [
+          { addSheet: { properties: { title: sheetName } } },
+        ],
+      },
+    });
+
+    if (Array.isArray(headers) && headers.length > 0) {
+      await client.spreadsheets.values.update({
+        spreadsheetId,
+        range: `'${sheetName}'!A1`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [headers] },
+      });
+    }
+
+    invalidateSheetCache(sheetName);
+  } catch (err) {
+    // If the sheet was created by someone else between our check and write,
+    // the addSheet request will fail with SHEET_ALREADY_EXISTS — safe to ignore.
+    if (err?.message?.includes('already exists')) return;
+    throw new GoogleSheetsError(`Failed to create worksheet "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+  }
+}
+
 export { GoogleSheetsError };
 export { rowsToObjects };

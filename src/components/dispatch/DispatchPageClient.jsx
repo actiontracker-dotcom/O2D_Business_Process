@@ -7,11 +7,10 @@ import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 
-const STATUS_TABS = ['All', 'Pending', 'In Transit', 'Completed', 'Cancelled'];
+const STATUS_TABS = ['All', 'Pending', 'Completed', 'Cancelled'];
 
 const STATUS_BADGE = {
   Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'In Transit': 'bg-blue-50 text-blue-700 ring-blue-200',
   Completed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
 };
@@ -300,7 +299,6 @@ export default function DispatchPageClient() {
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
                         <option value="Pending">Pending</option>
-                        <option value="In Transit">In Transit</option>
                         <option value="Completed">Completed</option>
                         <option value="Cancelled">Cancelled</option>
                       </select>

@@ -7,7 +7,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 
-const STATUS_TABS = ['All Orders', 'New', 'Processing', 'Material Required', 'Ready', 'Completed'];
+const STATUS_TABS = ['All Orders', 'New', 'Processing', 'Material Required', 'Ready', 'Completed', 'Cancelled'];
 
 const STATUS_BADGE = {
   New: 'bg-blue-50 text-blue-700 ring-blue-200',
@@ -15,6 +15,7 @@ const STATUS_BADGE = {
   'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
   Ready: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   Completed: 'bg-slate-100 text-slate-700 ring-slate-300',
+  Cancelled: 'bg-red-50 text-red-700 ring-red-200',
 };
 
 const FULFILLMENT_BADGE = {
@@ -81,6 +82,8 @@ export default function OrdersPageClient() {
   const [checkingClosure, setCheckingClosure] = useState(false);
   const [itemMRs, setItemMRs] = useState({});
   const [creatingMR, setCreatingMR] = useState({});
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [cancelMessage, setCancelMessage] = useState('');
   const modalRef = useRef(null);
 
   const loadOrders = useCallback(async () => {
@@ -141,6 +144,24 @@ export default function OrdersPageClient() {
       ]);
       setOrderDispatches(dispatchRes.data || []);
       setOrderDeliveries(deliveryRes.data || []);
+
+      // Auto stock check if not yet checked (fallback for orders created before auto-check was added)
+      const stockNotChecked = !(json.data?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== ''));
+      if (stockNotChecked && json.data?.items?.length > 0) {
+        try {
+          const stockRes = await fetch(`/api/orders/${orderId}/check-stock`, { method: 'POST' });
+          const stockJson = await stockRes.json();
+          if (stockRes.ok) {
+            setStockCheckMessage(`Auto-checked ${stockJson.itemsChecked} item(s), updated ${stockJson.itemsUpdated}. Stage: ${stockJson.newStage}`);
+            // Reload detail to reflect updated stock data
+            const refreshed = await fetch(`/api/orders/${orderId}`);
+            const refreshedJson = await refreshed.json();
+            if (refreshed.ok) setOrderDetail(refreshedJson.data);
+          }
+        } catch {
+          // Silently fail — user can manually check stock
+        }
+      }
     } catch (err) {
       setDetailError(err.message);
       setSelectedOrder(orderId);
@@ -398,6 +419,27 @@ export default function OrdersPageClient() {
     }
   }, [loadOrderDetail]);
 
+  const handleCancelOrder = useCallback(async (orderId) => {
+    if (!window.confirm('Cancel this order? It will no longer appear in active orders and sync will not recreate it.')) {
+      return;
+    }
+    setCancellingOrder(true);
+    setCancelMessage('');
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to cancel order');
+      setCancelMessage('Order cancelled successfully');
+      await loadOrderDetail(orderId);
+    } catch (err) {
+      setCancelMessage(`Error: ${err.message}`);
+    } finally {
+      setCancellingOrder(false);
+    }
+  }, [loadOrderDetail]);
+
   const closeDetail = useCallback(() => {
     setSelectedOrder(null);
     setOrderDetail(null);
@@ -412,6 +454,7 @@ export default function OrdersPageClient() {
     setClosureMessage('');
     setClosureEligibility(null);
     setItemMRs({});
+    setCancelMessage('');
   }, []);
 
   useEffect(() => {
@@ -445,12 +488,15 @@ export default function OrdersPageClient() {
   }, [orders, activeTab]);
 
   // Fix G: Check if stock was actually checked — fulfillmentType is only populated by checkOrderStock/recheckOrderStock
-  const hasStockBeenChecked = orderDetail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '') ?? false;
+  const hasStockBeenChecked = orderDetail?.summary?.stockChecked ?? (orderDetail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '') ?? false);
+  const allItemsFullyAvailable = orderDetail?.summary?.allItemsFullyAvailable ?? false;
   const stockStatusText = orderDetail?.summary?.hasShortage
     ? 'Material Required'
-    : hasStockBeenChecked
+    : allItemsFullyAvailable
       ? 'Full Stock'
-      : 'Pending Stock Check';
+      : hasStockBeenChecked
+        ? 'Partial Stock'
+        : 'Pending Stock Check';
 
   // Fix ISSUE 2: Closure only relevant after stock has been checked and items are ready
   const canShowClosure = orderDetail?.order &&
@@ -521,7 +567,6 @@ export default function OrdersPageClient() {
                 <th className="px-4 py-3">Order Number</th>
                 <th className="px-4 py-3">Order Date</th>
                 <th className="px-4 py-3 text-right">Order Value</th>
-                <th className="px-4 py-3 text-right">Total Amount</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Stage</th>
                 <th className="px-4 py-3">Priority</th>
@@ -538,7 +583,6 @@ export default function OrdersPageClient() {
                   <td className="px-4 py-3 text-slate-600">{order.orderNumber || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{order.orderDate ? formatDisplayDate(order.orderDate) : '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatCurrency(order.orderValue)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(order.totalOrderAmount)}</td>
                   <td className="px-4 py-3">
                     <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
                       {order.orderStatus}
@@ -582,10 +626,10 @@ export default function OrdersPageClient() {
 
       {/* Order Detail Modal — Fix E: show when selectedOrder is set */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={closeDetail}>
-          <div ref={modalRef} className="bg-white rounded-xl shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col mx-2 sm:mx-4" onClick={(e) => e.stopPropagation()}>
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2 sm:p-4" onClick={closeDetail}>
+          <div ref={modalRef} className="bg-white rounded-xl shadow-xl w-[92vw] max-w-[1400px] h-[92vh] overflow-hidden flex flex-col" onClick={(e) => e.stopPropagation()}>
+            {/* Header — fixed, never scrolls */}
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200 shrink-0">
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">
                   Order: {detailLoading ? selectedOrder : (orderDetail?.order?.orderId || selectedOrder)}
@@ -603,7 +647,7 @@ export default function OrdersPageClient() {
 
             {/* Fix F: Show error in modal */}
             {detailError && !detailLoading && (
-              <div className="px-6 py-4 bg-rose-50 border-b border-rose-200">
+              <div className="px-6 py-4 bg-rose-50 border-b border-rose-200 shrink-0">
                 <div className="flex items-center gap-2">
                   <AlertCircle size={16} className="text-rose-600" />
                   <p className="text-sm font-medium text-rose-800">{detailError}</p>
@@ -625,9 +669,9 @@ export default function OrdersPageClient() {
               </div>
             )}
 
-            {/* Content — only show when data loaded */}
+            {/* Content — scrollable area */}
             {!detailLoading && orderDetail && (
-              <>
+              <div className="flex-1 overflow-y-auto min-h-0">
                 {/* Order Info */}
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 text-sm">
                   <div>
@@ -668,16 +712,16 @@ export default function OrdersPageClient() {
                     <p className="text-[10px] sm:text-xs text-rose-700">Short</p>
                     <p className="text-lg sm:text-xl font-bold text-rose-900">{formatNumber(orderDetail.summary.totalShort)}</p>
                   </div>
-                  <div className="text-center p-2 sm:p-3 rounded-lg col-span-2 sm:col-span-1" style={{ backgroundColor: orderDetail.summary.hasShortage ? '#fef2f2' : hasStockBeenChecked ? '#f0fdf4' : '#f8fafc' }}>
-                    <p className="text-[10px] sm:text-xs" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : hasStockBeenChecked ? '#166534' : '#64748b' }}>Stock Status</p>
-                    <p className="font-bold text-xs sm:text-sm" style={{ color: orderDetail.summary.hasShortage ? '#b91c1c' : hasStockBeenChecked ? '#166534' : '#64748b' }}>
+                  <div className="text-center p-2 sm:p-3 rounded-lg col-span-2 sm:col-span-1" style={{ backgroundColor: stockStatusText === 'Material Required' ? '#fef2f2' : stockStatusText === 'Full Stock' ? '#f0fdf4' : stockStatusText === 'Partial Stock' ? '#fffbeb' : '#f8fafc' }}>
+                    <p className="text-[10px] sm:text-xs" style={{ color: stockStatusText === 'Material Required' ? '#b91c1c' : stockStatusText === 'Full Stock' ? '#166534' : stockStatusText === 'Partial Stock' ? '#92400e' : '#64748b' }}>Stock Status</p>
+                    <p className="font-bold text-xs sm:text-sm" style={{ color: stockStatusText === 'Material Required' ? '#b91c1c' : stockStatusText === 'Full Stock' ? '#166534' : stockStatusText === 'Partial Stock' ? '#92400e' : '#64748b' }}>
                       {stockStatusText}
                     </p>
                   </div>
                 </div>
 
-                {/* Billing Action — Fix H: add status/stage check */}
-                {!orderDetail.summary.hasShortage && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready') && (
+                {/* Billing Action — Fix H: require all items fully available for billing readiness */}
+                {allItemsFullyAvailable && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready') && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-emerald-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
@@ -924,8 +968,40 @@ export default function OrdersPageClient() {
                   </div>
                 )}
 
+                {/* Cancel Order Action */}
+                {orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'Closed' && (
+                  <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-red-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-red-800">Cancel Order</p>
+                        <p className="text-xs text-red-600">This will stop sync from recreating this order</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelOrder(selectedOrder)}
+                        disabled={cancellingOrder}
+                        className="flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors disabled:opacity-60"
+                      >
+                        {cancellingOrder ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" />
+                            Cancelling...
+                          </>
+                        ) : (
+                          'Cancel Order'
+                        )}
+                      </button>
+                    </div>
+                    {cancelMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${cancelMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {cancelMessage}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* Items Table */}
-                <div className="flex-1 overflow-auto px-4 sm:px-6 py-4">
+                <div className="px-4 sm:px-6 py-4">
                   {orderDetail.items.length === 0 ? (
                     <EmptyState title="No items" description="This order has no line items." />
                   ) : (
@@ -988,7 +1064,7 @@ export default function OrdersPageClient() {
                         </p>
                       )}
 
-                      <div className="overflow-x-auto -mx-6 px-6">
+                      <div className="overflow-x-auto">
                         <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
                           <thead>
                             <tr className="bg-slate-50 text-left text-[10px] sm:text-xs font-medium uppercase tracking-wide text-slate-500">
@@ -1064,7 +1140,7 @@ export default function OrdersPageClient() {
                     </>
                   )}
                 </div>
-              </>
+              </div>
             )}
           </div>
         </div>

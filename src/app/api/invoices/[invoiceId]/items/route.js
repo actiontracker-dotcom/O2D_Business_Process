@@ -1,0 +1,48 @@
+export const dynamic = 'force-dynamic';
+
+import { NextResponse } from 'next/server';
+import { getInvoiceItems, addInvoiceItem, deleteAllInvoiceItems } from '@/lib/invoices/invoiceItemsService';
+import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
+
+export async function GET(request, { params }) {
+  try {
+    const { invoiceId } = params;
+    if (!invoiceId) return jsonError('Invoice ID is required.', 400);
+
+    const items = await getInvoiceItems(invoiceId);
+    return NextResponse.json({ data: items });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function POST(request, { params }) {
+  const session = requireAdmin();
+  if (!session) return jsonError('Admin authentication required.', 401);
+
+  try {
+    const { invoiceId } = params;
+    if (!invoiceId) return jsonError('Invoice ID is required.', 400);
+
+    const body = await request.json();
+    const result = await addInvoiceItem(invoiceId, body, session.sub || 'Admin');
+    return NextResponse.json({ success: true, ...result });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function DELETE(request, { params }) {
+  const session = requireAdmin();
+  if (!session) return jsonError('Admin authentication required.', 401);
+
+  try {
+    const { invoiceId } = params;
+    if (!invoiceId) return jsonError('Invoice ID is required.', 400);
+
+    const result = await deleteAllInvoiceItems(invoiceId);
+    return NextResponse.json({ success: true, ...result });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
