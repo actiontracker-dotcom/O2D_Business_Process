@@ -1,25 +1,73 @@
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
+import { findUserByUsername, verifyPassword } from '@/lib/users/usersService';
 
 const SECRET = process.env.AUTH_SECRET || 'dev-secret-change-me';
 const COOKIE_NAME = 'inventory_session';
 const SESSION_TTL = '8h';
 
 /**
- * Minimal admin authentication. There is a single admin account configured
- * via ADMIN_USERNAME / ADMIN_PASSWORD env vars. Everyone else is treated as
- * a read-only "viewer" (no login required to browse, per section 30: normal
- * users get read-only access; only the admin can mutate data / import / export
- * sensitive reports / view activity logs).
+ * Authenticate a user against the Users sheet in Google Sheets.
+ *
+ * Returns { user, error } where:
+ *   - user is the safe user object on success (no password fields)
+ *   - error is a string message on failure
+ *
+ * Password comparison is done via verifyPassword() which is structured so
+ * that switching to bcrypt later requires only changing that one function.
  */
-export function verifyCredentials(username, password) {
-  const expectedUser = process.env.ADMIN_USERNAME || 'admin';
-  const expectedPass = process.env.ADMIN_PASSWORD || 'admin123';
-  return username === expectedUser && password === expectedPass;
+export async function authenticateUser(username, password) {
+  if (!username || !password) {
+    return { user: null, error: 'Username and password are required.' };
+  }
+
+  const user = await findUserByUsername(username);
+  if (!user) {
+    return { user: null, error: 'Invalid username or password.' };
+  }
+
+  if (user.status !== 'Active') {
+    return { user: null, error: 'Your account is inactive. Please contact an administrator.' };
+  }
+
+  const valid = await verifyPassword(password, user.passwordHash);
+  if (!valid) {
+    return { user: null, error: 'Invalid username or password.' };
+  }
+
+  return {
+    user: {
+      userId: user.userId,
+      username: user.username,
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+      department: user.department,
+    },
+    error: null,
+  };
 }
 
-export function createSessionToken(username) {
-  return jwt.sign({ sub: username, role: 'admin' }, SECRET, { expiresIn: SESSION_TTL });
+/**
+ * @deprecated Use authenticateUser() instead. Kept for backward compatibility
+ * during migration. Will be removed once all callers are updated.
+ */
+export function verifyCredentials(username, password) {
+  return authenticateUser(username, password);
+}
+
+export function createSessionToken(user) {
+  return jwt.sign(
+    {
+      sub: user.userId,
+      userId: user.userId,
+      username: user.username,
+      fullName: user.fullName,
+      role: user.role,
+    },
+    SECRET,
+    { expiresIn: SESSION_TTL }
+  );
 }
 
 export function verifySessionToken(token) {

@@ -17,6 +17,7 @@ export const SHEET_NAMES = {
   DOCUMENTS: 'Documents',
   ACTIVITY_LOG: 'Activity_Log',
   MASTERS: 'Masters',
+  USERS: 'Users',
 };
 
 // The worksheet name configured as the inventory source. Defaults to
@@ -120,6 +121,10 @@ export const TAB_SCHEMAS = {
     'New Status', 'Performed By', 'Department', 'Timestamp', 'Remark',
   ],
   [SHEET_NAMES.MASTERS]: ['Master Type', 'Value', 'Code', 'Description', 'Active'],
+  [SHEET_NAMES.USERS]: [
+    'User ID', 'Username', 'Password Hash', 'Full Name', 'Email',
+    'Role', 'Status', 'Department',
+  ],
 };
 
 // The column within each tab that holds a stable unique identifier. Used by
@@ -141,6 +146,7 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.DOCUMENTS]: 'Document ID',
   [SHEET_NAMES.ACTIVITY_LOG]: 'Activity ID',
   [SHEET_NAMES.MASTERS]: 'Code',
+  [SHEET_NAMES.USERS]: 'User ID',
 };
 
 // ID prefixes used by the stable unique ID generator (see src/lib/ids.js).
@@ -164,6 +170,7 @@ export const ID_PREFIXES = {
   [SHEET_NAMES.DOCUMENTS]: 'DOC',
   [SHEET_NAMES.ACTIVITY_LOG]: 'ACT',
   [SHEET_NAMES.MASTERS]: null,
+  [SHEET_NAMES.USERS]: 'USR',
 };
 
 // The spreadsheet ID comes from the Google Spreadsheet URL:

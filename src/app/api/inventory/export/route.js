@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import XLSX from 'xlsx';
 import { queryInventory } from '@/lib/inventory/inventoryService';
-import { handleApiError, requireAdmin, jsonError } from '@/lib/apiHelpers';
+import { handleApiError, requireAuth, jsonError } from '@/lib/apiHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { LOCATIONS } from '@/constants/inventory';
 
@@ -31,8 +31,8 @@ function recordsToRows(records) {
 }
 
 export async function GET(request) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const { searchParams } = new URL(request.url);

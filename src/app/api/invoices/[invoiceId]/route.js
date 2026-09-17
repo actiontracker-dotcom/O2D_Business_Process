@@ -6,9 +6,11 @@ import { getInvoiceItems } from '@/lib/invoices/invoiceItemsService';
 import { getRows } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { parseText, parseNumberOrZero } from '@/lib/googleSheets/sheetHelpers';
-import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
+  const session = requireAuth([]);
+  if (!session) return jsonError('Authentication required.', 401);
   try {
     const { invoiceId } = params;
     if (!invoiceId) {
@@ -73,8 +75,8 @@ export async function GET(request, { params }) {
 }
 
 export async function PATCH(request, { params }) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const { invoiceId } = params;

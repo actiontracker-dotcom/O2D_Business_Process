@@ -5,3 +5,5 @@ data/backups/*.xlsx
 data/logs/*.json
 !data/backups/.gitkeep
 !data/logs/.gitkeep
+.env
+.DS_Store

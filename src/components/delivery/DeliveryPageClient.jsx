@@ -63,9 +63,6 @@ export default function DeliveryPageClient() {
         receivedBy: json.data.receivedBy || '',
         receiverContact: json.data.receiverContact || '',
         podNumber: json.data.podNumber || '',
-        podFile: json.data.podFile || '',
-        verifiedBy: json.data.verifiedBy || '',
-        verificationDate: json.data.verificationDate || '',
         deliveryRemark: json.data.deliveryRemark || '',
       });
     } catch (err) {
@@ -116,9 +113,6 @@ export default function DeliveryPageClient() {
         'Received By': formData.receivedBy,
         'Receiver Contact': formData.receiverContact,
         'POD Number': formData.podNumber,
-        'POD File': formData.podFile,
-        'Verified By': formData.verifiedBy,
-        'Verification Date': formData.verificationDate,
         'Delivery Remark': formData.deliveryRemark,
       };
       const res = await fetch(`/api/delivery/${selectedDelivery}`, {
@@ -324,43 +318,6 @@ export default function DeliveryPageClient() {
                         type="text"
                         value={formData.podNumber}
                         onChange={(e) => setFormData(prev => ({ ...prev, podNumber: e.target.value }))}
-                        disabled={updating}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 md:grid-cols-2 gap-4 text-sm">
-                    <div>
-                      <label className="block text-xs text-slate-500 mb-1">POD File URL</label>
-                      <input
-                        type="url"
-                        value={formData.podFile}
-                        onChange={(e) => setFormData(prev => ({ ...prev, podFile: e.target.value }))}
-                        disabled={updating}
-                        placeholder="https://..."
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-slate-500 mb-1">Verified By</label>
-                      <input
-                        type="text"
-                        value={formData.verifiedBy}
-                        onChange={(e) => setFormData(prev => ({ ...prev, verifiedBy: e.target.value }))}
-                        disabled={updating}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 md:grid-cols-2 gap-4 text-sm">
-                    <div>
-                      <label className="block text-xs text-slate-500 mb-1">Verification Date</label>
-                      <input
-                        type="date"
-                        value={formData.verificationDate}
-                        onChange={(e) => setFormData(prev => ({ ...prev, verificationDate: e.target.value }))}
                         disabled={updating}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       />

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyCredentials, createSessionToken, SESSION_COOKIE_NAME, getSessionCookieOptions } from '@/lib/auth';
+import { authenticateUser, createSessionToken, SESSION_COOKIE_NAME, getSessionCookieOptions } from '@/lib/auth';
 import { logActivity } from '@/lib/activityLog';
 import { jsonError } from '@/lib/apiHelpers';
 
@@ -7,19 +7,22 @@ export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const { username, password } = body;
 
-  if (!username || !password) {
-    return jsonError('Username and password are required.', 400);
+  const { user, error } = await authenticateUser(username, password);
+
+  if (error) {
+    const status = error.includes('inactive') ? 403 : 401;
+    return jsonError(error, status);
   }
 
-  if (!verifyCredentials(username, password)) {
-    return jsonError('Invalid username or password.', 401);
-  }
-
-  const token = createSessionToken(username);
-  const res = NextResponse.json({ success: true, user: { username, role: 'admin' } });
+  const token = createSessionToken(user);
+  const res = NextResponse.json({ success: true, user });
   res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
 
-  logActivity({ type: 'User Login', user: username, message: `${username} logged in` }).catch(() => {});
+  logActivity({
+    type: 'User Login',
+    user: user.username,
+    message: `${user.fullName || user.username} (${user.role}) logged in`,
+  }).catch(() => {});
 
   return res;
 }

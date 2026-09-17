@@ -24,12 +24,30 @@ export function handleApiError(err) {
   return jsonError(err.message || 'Unexpected server error', 500);
 }
 
-export function requireAdmin() {
+/**
+ * Requires an authenticated session with one of the allowed roles.
+ *
+ * Usage in API routes:
+ *   const session = requireAuth(['Admin']);
+ *   const session = requireAuth(['Admin', 'Accounts']);
+ *   const session = requireAuth(['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order']);
+ *
+ * Returns the session object on success, or null on failure (caller should
+ * return 401/403).
+ */
+export function requireAuth(allowedRoles = []) {
   const session = getSessionFromCookies();
-  if (!session || session.role !== 'admin') {
-    return null;
-  }
+  if (!session) return null; // 401 - not authenticated
+  if (allowedRoles.length > 0 && !allowedRoles.includes(session.role)) return null; // 403 - not authorized
   return session;
+}
+
+/**
+ * Convenience wrapper: requires Admin role only.
+ * Kept for backward compatibility during migration.
+ */
+export function requireAdmin() {
+  return requireAuth(['Admin']);
 }
 
 export function parseIntSafe(value, fallback) {

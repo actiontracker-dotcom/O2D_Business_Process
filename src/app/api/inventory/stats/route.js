@@ -3,10 +3,12 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { loadInventory } from '@/lib/inventory/inventoryService';
 import { calculateDashboardStats, calculateLocationStats, calculateGroupStats } from '@/lib/calculations/inventoryCalculations';
-import { handleApiError } from '@/lib/apiHelpers';
+import { handleApiError, requireAuth, jsonError } from '@/lib/apiHelpers';
 import { STOCK_STATUS } from '@/constants/inventory';
 
 export async function GET() {
+  const session = requireAuth([]);
+  if (!session) return jsonError('Authentication required.', 401);
   try {
     const { records } = await loadInventory();
 

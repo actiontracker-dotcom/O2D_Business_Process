@@ -31,7 +31,7 @@ function normalizeRowToEntry(row) {
  *
  * Returns the recorded entry, or null when the log write failed.
  */
-export async function logActivity({ type, user = 'Admin', message, meta = {} }) {
+export async function logActivity({ type, user = 'System', message, meta = {} }) {
   try {
     const id = await generateId(SHEET_NAMES.ACTIVITY_LOG);
     const timestamp = new Date().toISOString();

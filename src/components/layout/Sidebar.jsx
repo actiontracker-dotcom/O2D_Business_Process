@@ -3,116 +3,33 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  LayoutDashboard, Boxes, Users, ShoppingBag, ShoppingCart, Truck, PackageCheck,
+  LayoutDashboard, Boxes, ShoppingBag, ShoppingCart, Truck, PackageCheck,
   CheckCircle2, AlertTriangle, XCircle, MapPin, Clock, History,
   FileBarChart, FileText, MapPinned, Tags, Hash,
   Upload, Download, Settings, ScrollText, ArrowLeft, ClipboardList,
-  CreditCard, FileStack,
+  CreditCard, FileStack, Users,
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { MODULE_SECTIONS, INVENTORY_SECTIONS, INVENTORY_PREFIXES, filterSectionsByRole } from '@/lib/permissions';
 
-const MODULE_SECTIONS = [
-  {
-    title: 'OTD',
-    items: [
-      { label: 'OTD Dashboard', href: '/otd-dashboard', icon: LayoutDashboard },
-      { label: 'Orders', href: '/orders', icon: ShoppingBag },
-      { label: 'Material Requests', href: '/orders/material-requests', icon: ClipboardList },
-    ],
-  },
-  {
-    title: 'PROCUREMENT',
-    items: [
-      { label: 'Purchase Orders', href: '/purchase-orders', icon: ShoppingCart },
-      { label: 'OEM Orders', href: '/oem-orders', icon: FileStack },
-    ],
-  },
-  {
-    title: 'FULFILLMENT',
-    items: [
-      { label: 'Invoices', href: '/invoices', icon: FileText },
-      { label: 'Payments', href: '/payments', icon: CreditCard },
-      { label: 'Dispatch', href: '/dispatch', icon: Truck },
-      { label: 'Delivery', href: '/delivery', icon: PackageCheck },
-    ],
-  },
-  {
-    title: 'INVENTORY',
-    items: [
-      { label: 'Inventory', href: '/inventory/dashboard', icon: Boxes },
-    ],
-  },
-];
-
-const INVENTORY_SECTIONS = [
-  {
-    title: 'INVENTORY',
-    items: [
-      { label: 'Dashboard', href: '/inventory/dashboard', icon: LayoutDashboard },
-      { label: 'All Stock', href: '/inventory', icon: Boxes, excludes: ['/inventory/dashboard'] },
-      { label: 'In Stock', href: '/inventory/in-stock', icon: CheckCircle2 },
-      { label: 'Low Stock', href: '/inventory/low-stock', icon: AlertTriangle },
-      { label: 'Out of Stock', href: '/inventory/out-of-stock', icon: XCircle },
-      { label: 'Need to Order', href: '/inventory/need-to-order', icon: ShoppingCart },
-    ],
-  },
-  {
-    title: 'LOCATIONS',
-    items: [
-      { label: 'A - Raipur', href: '/locations/A', icon: MapPin },
-      { label: 'B - Raigarh', href: '/locations/B', icon: MapPin },
-      { label: 'C - Ambikapur', href: '/locations/C', icon: MapPin },
-      { label: 'D - Satna', href: '/locations/D', icon: MapPin },
-    ],
-  },
-  {
-    title: 'PURCHASE',
-    items: [
-      { label: 'Pending Orders (HO)', href: '/purchase/pending-orders', icon: Clock },
-      { label: 'Reorder Required', href: '/purchase/reorder', icon: ShoppingCart },
-      { label: 'Purchase History', href: '/purchase/history', icon: History },
-    ],
-  },
-  {
-    title: 'REPORTS',
-    items: [
-      { label: 'Stock Report', href: '/reports/stock', icon: FileBarChart },
-      { label: 'Location Report', href: '/reports/location', icon: MapPinned },
-      { label: 'Stock Value Report', href: '/reports/value', icon: FileBarChart },
-      { label: 'Group Report', href: '/reports/group', icon: FileText },
-      { label: 'HSN Report', href: '/reports/hsn', icon: Hash },
-      { label: 'Aging Report', href: '/reports/aging', icon: Clock },
-    ],
-  },
-  {
-    title: 'MASTERS',
-    items: [
-      { label: 'Groups', href: '/masters/groups', icon: Tags },
-      { label: 'Sub Groups', href: '/masters/subgroups', icon: Tags },
-      { label: 'Locations', href: '/masters/locations', icon: MapPinned },
-      { label: 'HSN Codes', href: '/masters/hsn', icon: Hash },
-    ],
-  },
-  {
-    title: 'ADMIN',
-    items: [
-      { label: 'Import Data', href: '/admin/import', icon: Upload },
-      { label: 'Export Data', href: '/admin/export', icon: Download },
-      { label: 'Settings', href: '/admin/settings', icon: Settings },
-      { label: 'Activity Logs', href: '/admin/activity-logs', icon: ScrollText },
-    ],
-  },
-];
-
-const INVENTORY_PREFIXES = ['/inventory', '/locations', '/purchase', '/reports', '/masters', '/admin'];
+const ICON_MAP = {
+  LayoutDashboard, Boxes, ShoppingBag, ShoppingCart, Truck, PackageCheck,
+  CheckCircle2, AlertTriangle, XCircle, MapPin, Clock, History,
+  FileBarChart, FileText, MapPinned, Tags, Hash,
+  Upload, Download, Settings, ScrollText, ClipboardList,
+  CreditCard, FileStack, Users,
+};
 
 export default function Sidebar({ mobileOpen, onClose }) {
   const pathname = usePathname();
+  const { role } = useSession();
 
   const inventoryContext = INVENTORY_PREFIXES.some(
     (prefix) => pathname === prefix || pathname?.startsWith(`${prefix}/`)
   );
-  const sections = inventoryContext ? INVENTORY_SECTIONS : MODULE_SECTIONS;
+  const rawSections = inventoryContext ? INVENTORY_SECTIONS : MODULE_SECTIONS;
+  const sections = filterSectionsByRole(rawSections, role);
 
   const isActive = (item) => {
     if (!pathname) return false;
@@ -166,7 +83,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
               )}
               <div className="space-y-0.5">
                 {section.items.map((item) => {
-                  const Icon = item.icon;
+                  const Icon = ICON_MAP[item.icon] || LayoutDashboard;
                   if (item.disabled) {
                     return (
                       <div

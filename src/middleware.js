@@ -1,30 +1,55 @@
 import { NextResponse } from 'next/server';
 
-// Pages that require an authenticated admin session. We only redirect at the
-// page level here for a better UX (immediate redirect to /login); the actual
-// authorization boundary is enforced again inside each API route handler via
-// requireAdmin() in src/lib/apiHelpers.js, since middleware cannot safely
-// verify a JWT with some Edge runtimes' crypto restrictions in all setups and
-// must not be the sole line of defense.
-const ADMIN_PAGE_PREFIXES = ['/admin'];
 const SESSION_COOKIE_NAME = 'inventory_session';
 
+// Paths that do NOT require authentication
+const PUBLIC_PATHS = [
+  '/login',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/session',
+];
+
+// Static assets and Next.js internals are excluded via the matcher config
 export function middleware(request) {
   const { pathname } = request.nextUrl;
-  const requiresAdmin = ADMIN_PAGE_PREFIXES.some((p) => pathname.startsWith(p));
 
-  if (requiresAdmin) {
-    const hasCookie = request.cookies.has(SESSION_COOKIE_NAME);
-    if (!hasCookie) {
-      const loginUrl = new URL('/login', request.url);
-      loginUrl.searchParams.set('redirect', pathname);
-      return NextResponse.redirect(loginUrl);
+  // Allow public paths
+  if (PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))) {
+    return NextResponse.next();
+  }
+
+  // Check for session cookie presence (lightweight check — full JWT verification
+  // happens in API routes via requireAuth() and in the client via useSession)
+  const hasCookie = request.cookies.has(SESSION_COOKIE_NAME);
+
+  if (!hasCookie) {
+    // For API routes, return 401 JSON instead of redirect
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { error: 'Authentication required.' },
+        { status: 401 }
+      );
     }
+
+    // For page routes, redirect to login with return URL
+    const loginUrl = new URL('/login', request.url);
+    loginUrl.searchParams.set('redirect', pathname);
+    return NextResponse.redirect(loginUrl);
   }
 
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ['/admin/:path*'],
+  matcher: [
+    /*
+     * Match all request paths except:
+     * - _next/static (static files)
+     * - _next/image (image optimization)
+     * - favicon.ico (favicon)
+     * - any file with an extension (images, fonts, etc.)
+     */
+    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+  ],
 };

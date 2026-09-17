@@ -2,9 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getPurchaseOrderItems, updatePurchaseOrderItem } from '@/lib/purchaseOrders/purchaseOrdersService';
-import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
+  const session = requireAuth([]);
+  if (!session) return jsonError('Authentication required.', 401);
   try {
     const { poId } = params;
     if (!poId) {
@@ -19,8 +21,8 @@ export async function GET(request, { params }) {
 }
 
 export async function PATCH(request) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin', 'Order']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const body = await request.json();

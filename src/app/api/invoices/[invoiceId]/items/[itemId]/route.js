@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { updateInvoiceItem, deleteInvoiceItem } from '@/lib/invoices/invoiceItemsService';
-import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
 
 export async function PATCH(request, { params }) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const { itemId } = params;
@@ -27,8 +27,8 @@ export async function PATCH(request, { params }) {
 }
 
 export async function DELETE(request, { params }) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const { itemId } = params;

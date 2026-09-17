@@ -28,5 +28,13 @@ export function useSession() {
     setUser(null);
   }, []);
 
-  return { user, isAdmin: Boolean(user), loading, refresh, logout };
+  return {
+    user,
+    isAuthenticated: Boolean(user),
+    isAdmin: user?.role === 'Admin',
+    role: user?.role || null,
+    loading,
+    refresh,
+    logout,
+  };
 }

@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getActivityLog } from '@/lib/activityLog';
-import { requireAdmin, jsonError, handleApiError } from '@/lib/apiHelpers';
+import { requireAuth, jsonError, handleApiError } from '@/lib/apiHelpers';
 
 export async function GET(request) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const { searchParams } = new URL(request.url);

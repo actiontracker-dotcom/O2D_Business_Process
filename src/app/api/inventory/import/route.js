@@ -4,7 +4,7 @@ import { buildHeaderIndex, mapRowToRecord, parseText } from '@/lib/googleSheets/
 import { replaceSheetGrid } from '@/lib/googleSheets/googleSheetsService';
 import { INVENTORY_SHEET_NAME } from '@/lib/googleSheets/sheetConfig';
 import { invalidateCache } from '@/lib/inventory/inventoryService';
-import { handleApiError, jsonError, requireAdmin } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
 import { logActivity } from '@/lib/activityLog';
 
 /**
@@ -81,8 +81,8 @@ function REQUIRED_COLUMNS_PRESENT(headerIndex) {
 }
 
 export async function POST(request) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const formData = await request.formData();

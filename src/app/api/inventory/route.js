@@ -3,10 +3,12 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { queryInventory, updateInventoryRecord } from '@/lib/inventory/inventoryService';
 import { serializeRecords } from '@/lib/inventory/serializeRecord';
-import { handleApiError, jsonError, requireAdmin, parseIntSafe } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireAuth, parseIntSafe } from '@/lib/apiHelpers';
 import { logActivity } from '@/lib/activityLog';
 
 export async function GET(request) {
+  const session = requireAuth([]);
+  if (!session) return jsonError('Authentication required.', 401);
   try {
     const { searchParams } = new URL(request.url);
 
@@ -49,8 +51,8 @@ export async function GET(request) {
 }
 
 export async function PUT(request) {
-  const session = requireAdmin();
-  if (!session) return jsonError('Admin authentication required.', 401);
+  const session = requireAuth(['Admin']);
+  if (!session) return jsonError('Authentication required.', 401);
 
   try {
     const body = await request.json();
