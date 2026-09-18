@@ -288,7 +288,7 @@ async function createOrder(orderId, data) {
     'Order Value': data.orderValue || 0,
     'GST Amount': data.gstAmount || 0,
     'Total Order Amount': data.totalOrderAmount || 0,
-    'Order Status': 'New',
+    'Order Status': 'Processing',
     'Current Stage': 'Order Received',
     'Created By': data.createdBy,
     'Created Date': now,

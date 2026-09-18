@@ -1,16 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck, PackageCheck } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck, PackageCheck, Plus, Pencil, Trash2 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 
-const STATUS_TABS = ['All Orders', 'New', 'Processing', 'Material Required', 'Ready', 'Completed', 'Cancelled'];
+const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Ready', 'Completed', 'Cancelled'];
 
 const STATUS_BADGE = {
-  New: 'bg-blue-50 text-blue-700 ring-blue-200',
   Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
   'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
   Ready: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -84,6 +83,12 @@ export default function OrdersPageClient() {
   const [creatingMR, setCreatingMR] = useState({});
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [cancelMessage, setCancelMessage] = useState('');
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
+  const [itemForm, setItemForm] = useState({ partNo: '', requiredQty: '' });
+  const [itemSaving, setItemSaving] = useState(false);
+  const [itemError, setItemError] = useState('');
+  const [deletingItemId, setDeletingItemId] = useState(null);
   const modalRef = useRef(null);
 
   const loadOrders = useCallback(async () => {
@@ -440,6 +445,72 @@ export default function OrdersPageClient() {
     }
   }, [loadOrderDetail]);
 
+  const openAddItem = useCallback(() => {
+    setEditingItem(null);
+    setItemForm({ partNo: '', requiredQty: '' });
+    setItemError('');
+    setItemModalOpen(true);
+  }, []);
+
+  const openEditItem = useCallback((item) => {
+    setEditingItem(item);
+    setItemForm({ partNo: item.partNo || '', requiredQty: item.requiredQty || item.orderedQty || '' });
+    setItemError('');
+    setItemModalOpen(true);
+  }, []);
+
+  const handleSaveItem = useCallback(async (e) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setItemSaving(true);
+    setItemError('');
+    try {
+      if (editingItem) {
+        const res = await fetch(`/api/orders/${selectedOrder}/items/${editingItem.orderItemId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ partNo: itemForm.partNo, requiredQty: Number(itemForm.requiredQty) }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Failed to update item');
+      } else {
+        const res = await fetch(`/api/orders/${selectedOrder}/items`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ partNo: itemForm.partNo, requiredQty: Number(itemForm.requiredQty) }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Failed to add item');
+      }
+      setItemModalOpen(false);
+      await loadOrderDetail(selectedOrder);
+    } catch (err) {
+      setItemError(err.message);
+    } finally {
+      setItemSaving(false);
+    }
+  }, [selectedOrder, editingItem, itemForm, loadOrderDetail]);
+
+  const handleDeleteItem = useCallback(async (orderItemId, partNo) => {
+    if (!selectedOrder) return;
+    if (!window.confirm(`Delete Part "${partNo}" from this order? This action cannot be undone.`)) {
+      return;
+    }
+    setDeletingItemId(orderItemId);
+    try {
+      const res = await fetch(`/api/orders/${selectedOrder}/items/${orderItemId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to delete item');
+      await loadOrderDetail(selectedOrder);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setDeletingItemId(null);
+    }
+  }, [selectedOrder, loadOrderDetail]);
+
   const closeDetail = useCallback(() => {
     setSelectedOrder(null);
     setOrderDetail(null);
@@ -455,6 +526,10 @@ export default function OrdersPageClient() {
     setClosureEligibility(null);
     setItemMRs({});
     setCancelMessage('');
+    setItemModalOpen(false);
+    setEditingItem(null);
+    setItemForm({ partNo: '', requiredQty: '' });
+    setItemError('');
   }, []);
 
   useEffect(() => {
@@ -569,14 +644,12 @@ export default function OrdersPageClient() {
                 <th className="px-4 py-3 text-right">Order Value</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Stage</th>
-                <th className="px-4 py-3">Priority</th>
                 <th className="px-4 py-3">Expected Delivery</th>
-                <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {visibleOrders.map((order) => (
-                <tr key={order.orderId} className="hover:bg-slate-50">
+                <tr key={order.orderId} className="hover:bg-slate-50 cursor-pointer" onClick={() => loadOrderDetail(order.orderId)}>
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{order.orderId}</td>
                   <td className="px-4 py-3 text-slate-700">{order.customerName || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{order.quotationNo || '—'}</td>
@@ -589,30 +662,8 @@ export default function OrdersPageClient() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-slate-600">{order.currentStage || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{order.priority || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {order.expectedDeliveryDate ? formatDisplayDate(order.expectedDeliveryDate) : '—'}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => loadOrderDetail(order.orderId)}
-                        className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors"
-                        title="View details"
-                      >
-                        <Eye size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCheckStock(order.orderId)}
-                        disabled={checkingStockMap[order.orderId]}
-                        className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors disabled:opacity-50"
-                        title="Check Stock"
-                      >
-                        {checkingStockMap[order.orderId] ? <Loader2 size={14} className="animate-spin" /> : <Package size={14} />}
-                      </button>
-                    </div>
                   </td>
                 </tr>
               ))}
@@ -756,7 +807,7 @@ export default function OrdersPageClient() {
                 )}
 
                 {/* Dispatch Action — Fix I: check invoice exists */}
-                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'New' && (
+                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-blue-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
@@ -817,7 +868,7 @@ export default function OrdersPageClient() {
                 )}
 
                 {/* Delivery Action */}
-                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'New' && (
+                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-teal-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
@@ -1003,12 +1054,30 @@ export default function OrdersPageClient() {
                 {/* Items Table */}
                 <div className="px-4 sm:px-6 py-4">
                   {orderDetail.items.length === 0 ? (
-                    <EmptyState title="No items" description="This order has no line items." />
+                    <div className="text-center py-6">
+                      <EmptyState title="No items" description="This order has no line items." />
+                      <button
+                        type="button"
+                        onClick={openAddItem}
+                        className="mt-3 flex items-center gap-1.5 mx-auto px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                      >
+                        <Plus size={14} />
+                        Add First Item
+                      </button>
+                    </div>
                   ) : (
                     <>
                       <div className="flex items-center justify-between mb-3">
                         <h4 className="font-medium text-slate-800">Order Items ({orderDetail.items.length})</h4>
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={openAddItem}
+                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                          >
+                            <Plus size={14} />
+                            Add Item
+                          </button>
                           {!hasStockBeenChecked ? (
                             <button
                               type="button"
@@ -1077,6 +1146,7 @@ export default function OrdersPageClient() {
                               <th className="px-2 sm:px-4 py-3 hidden lg:table-cell">Fulfillment</th>
                               <th className="px-2 sm:px-4 py-3">Status</th>
                               <th className="px-2 sm:px-4 py-3">MR</th>
+                              <th className="px-2 sm:px-4 py-3">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 bg-white">
@@ -1131,6 +1201,31 @@ export default function OrdersPageClient() {
                                       <span className="text-[10px] sm:text-[11px] text-slate-400">—</span>
                                     )}
                                   </td>
+                                  <td className="px-2 sm:px-4 py-3">
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditItem(item)}
+                                        className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
+                                        title="Edit item"
+                                      >
+                                        <Pencil size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteItem(item.orderItemId, item.partNo)}
+                                        disabled={deletingItemId === item.orderItemId}
+                                        className="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
+                                        title="Delete item"
+                                      >
+                                        {deletingItemId === item.orderItemId ? (
+                                          <Loader2 size={12} className="animate-spin" />
+                                        ) : (
+                                          <Trash2 size={12} />
+                                        )}
+                                      </button>
+                                    </div>
+                                  </td>
                                 </tr>
                               );
                             })}
@@ -1142,6 +1237,70 @@ export default function OrdersPageClient() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Add/Edit Item Modal */}
+      {itemModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => setItemModalOpen(false)}>
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+              <h3 className="text-base font-semibold text-slate-900">
+                {editingItem ? 'Edit Order Item' : 'Add Order Item'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setItemModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded hover:bg-slate-100"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <form onSubmit={handleSaveItem} className="px-6 py-4 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Part Number *</label>
+                <input
+                  type="text"
+                  value={itemForm.partNo}
+                  onChange={(e) => setItemForm({ ...itemForm, partNo: e.target.value })}
+                  required
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                  placeholder="e.g. 0101 1951 40"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">Must exist in Inventory</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Required Quantity *</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={itemForm.requiredQty}
+                  onChange={(e) => setItemForm({ ...itemForm, requiredQty: e.target.value })}
+                  required
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                  placeholder="1"
+                />
+              </div>
+              {itemError && <p className="text-xs text-rose-600">{itemError}</p>}
+              <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setItemModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={itemSaving}
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {itemSaving && <Loader2 size={14} className="animate-spin" />}
+                  {editingItem ? 'Update' : 'Add Item'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

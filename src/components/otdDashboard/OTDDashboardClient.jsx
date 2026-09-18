@@ -6,7 +6,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
 
-const STATUS_TABS = ['All', 'New', 'Processing', 'Material Required', 'Ready', 'Closed', 'Cancelled'];
+const STATUS_TABS = ['All', 'Processing', 'Material Required', 'Ready', 'Closed', 'Cancelled'];
 
 function KPICard({ label, value, icon: Icon, color, subtext }) {
   return (
@@ -200,7 +200,7 @@ export default function OTDDashboardClient() {
               >
                 <option value="">All Stages</option>
                 <option value="Order Received">Order Received</option>
-                <option value="Stock Reserved">Stock Reserved</option>
+                <option value="Stock Available">Stock Available</option>
                 <option value="Material Required">Material Required</option>
                 <option value="Order Closed">Order Closed</option>
               </select>

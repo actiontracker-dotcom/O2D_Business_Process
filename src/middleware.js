@@ -8,6 +8,7 @@ const PUBLIC_PATHS = [
   '/api/auth/login',
   '/api/auth/logout',
   '/api/auth/session',
+  '/api/admin/seed-admin',
 ];
 
 // Static assets and Next.js internals are excluded via the matcher config

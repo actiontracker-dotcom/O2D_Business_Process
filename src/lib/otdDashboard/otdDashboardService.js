@@ -13,7 +13,7 @@ function serializeOrder(row) {
     division: parseText(row['Division']),
     orderValue: parseNumberOrZero(row['Order Value']),
     totalOrderAmount: parseNumberOrZero(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'New',
+    orderStatus: parseText(row['Order Status']) || 'Processing',
     currentStage: parseText(row['Current Stage']) || 'Order Received',
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',

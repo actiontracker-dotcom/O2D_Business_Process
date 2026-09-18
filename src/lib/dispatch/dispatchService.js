@@ -38,7 +38,7 @@ function serializeOrder(row) {
     orderNumber: parseText(row['Order Number']),
     customerId: parseText(row['Customer ID']),
     customerName: parseText(row['Customer Name']),
-    orderStatus: parseText(row['Order Status']) || 'New',
+    orderStatus: parseText(row['Order Status']) || 'Processing',
     currentStage: parseText(row['Current Stage']) || 'Order Received',
     totalOrderAmount: parseNumberOrZero(row['Total Order Amount']),
   };

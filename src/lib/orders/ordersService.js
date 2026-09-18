@@ -5,7 +5,7 @@ import {
   parseNumber, parseNumberOrZero, parseText, normalizeExcelDate,
 } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
-import { loadInventory } from '@/lib/inventory/inventoryService';
+import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -150,7 +150,7 @@ export function serializeOrder(row) {
     orderValue: parseNumber(row['Order Value']),
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'New',
+    orderStatus: parseText(row['Order Status']) || 'Processing',
     currentStage: parseText(row['Current Stage']) || 'Order Received',
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
@@ -374,7 +374,7 @@ async function doSyncWonCustomerOrders() {
       'Order Value': orderValue,
       'GST Amount': gstAmount,
       'Total Order Amount': totalAmount,
-      'Order Status': 'New',
+      'Order Status': 'Processing',
       'Current Stage': 'Order Received',
       'Priority': '',
       'Expected Delivery Date': '',
@@ -580,13 +580,13 @@ export async function checkOrderStock(orderId, user = 'System') {
 
   // 5. Determine order stage
   let newOrderStatus = 'Processing';
-  let newCurrentStage = allItemsFullyAvailable ? 'Stock Reserved' : 'Material Required';
+  let newCurrentStage = allItemsFullyAvailable ? 'Stock Available' : 'Material Required';
 
   // 6. Update order if stage/status changed
   let orderUpdated = false;
   const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
   let orderRowIndex = -1;
-  let currentStatus = 'New';
+  let currentStatus = 'Processing';
   let currentStage = 'Order Received';
   for (let i = 0; i < orderDataRows.length; i++) {
     const rowObj = {};
@@ -595,10 +595,15 @@ export async function checkOrderStock(orderId, user = 'System') {
     });
     if (parseText(rowObj['Order ID']) === orderId) {
       orderRowIndex = i;
-      currentStatus = parseText(rowObj['Order Status']) || 'New';
+      currentStatus = parseText(rowObj['Order Status']) || 'Processing';
       currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
       break;
     }
+  }
+
+  // Closed orders always keep Order Closed stage regardless of stock
+  if (currentStatus === 'Closed') {
+    newCurrentStage = 'Order Closed';
   }
 
   let statusChanged = false;
@@ -755,13 +760,13 @@ export async function recheckOrderStock(orderId, user = 'System') {
 
   // 5. Determine order stage
   let newOrderStatus = 'Processing';
-  let newCurrentStage = allItemsFullyAvailable ? 'Stock Reserved' : 'Material Required';
+  let newCurrentStage = allItemsFullyAvailable ? 'Stock Available' : 'Material Required';
 
   // 6. Update order if stage/status changed
   let orderUpdated = false;
   const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
   let orderRowIndex = -1;
-  let currentStatus = 'New';
+  let currentStatus = 'Processing';
   let currentStage = 'Order Received';
   for (let i = 0; i < orderDataRows.length; i++) {
     const rowObj = {};
@@ -770,10 +775,15 @@ export async function recheckOrderStock(orderId, user = 'System') {
     });
     if (parseText(rowObj['Order ID']) === orderId) {
       orderRowIndex = i;
-      currentStatus = parseText(rowObj['Order Status']) || 'New';
+      currentStatus = parseText(rowObj['Order Status']) || 'Processing';
       currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
       break;
     }
+  }
+
+  // Closed orders always keep Order Closed stage regardless of stock
+  if (currentStatus === 'Closed') {
+    newCurrentStage = 'Order Closed';
   }
 
   let statusChanged = false;
@@ -1096,4 +1106,249 @@ export async function closeOrder(orderId, user = 'System') {
     oldStatus,
     oldStage,
   };
+}
+
+/**
+ * Adds a new Order Item to an existing order.
+ * Validates that the Part No exists in inventory and that no duplicate
+ * Part No exists within the same order.
+ * After adding, runs stock check to calculate Available/Reserved/Short.
+ */
+export async function addOrderItem(orderId, partNo, requiredQty, user = 'System') {
+  if (!orderId || !partNo || !requiredQty || requiredQty <= 0) {
+    throw new Error('orderId, partNo, and a positive requiredQty are required.');
+  }
+
+  // Verify order exists
+  const orders = await getOrders();
+  const order = orders.find((o) => o.orderId === orderId);
+  if (!order) throw new Error('Order not found.');
+
+  // Verify part exists in inventory
+  const inventoryPart = await findByPartNo(partNo.trim());
+  if (!inventoryPart) {
+    throw new Error(`Part Number "${partNo}" not found in inventory.`);
+  }
+
+  // Check for duplicate Part No within the same order
+  const existingItems = await getOrderItems(orderId);
+  const duplicate = existingItems.find(
+    (item) => item.partNo && item.partNo.trim().toLowerCase() === partNo.trim().toLowerCase()
+  );
+  if (duplicate) {
+    throw new Error(`Part Number "${partNo}" already exists in this order (Item: ${duplicate.orderItemId}).`);
+  }
+
+  // Load fresh order items sheet for ID generation
+  let existingItemIds = [];
+  try {
+    const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+    if (idCol) {
+      for (const row of dataRows) {
+        const id = parseText(row[idCol.colIndex]);
+        if (id) existingItemIds.push(id);
+      }
+    }
+  } catch {
+    // If we can't read existing items, proceed with empty list
+  }
+
+  const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, existingItemIds);
+  const today = todaySheetDate();
+
+  const itemRow = {
+    'Order Item ID': itemId,
+    'Order ID': orderId,
+    'Customer ID': order.customerId || '',
+    'Part No': partNo.trim(),
+    'Description': inventoryPart.description || '',
+    'HSN Code': inventoryPart.hsnCode || '',
+    'UOM': inventoryPart.uom || '',
+    'Ordered Qty': requiredQty,
+    'Unit Price': 0,
+    'Discount': 0,
+    'Other Rate': 0,
+    'GST Rate': 0,
+    'Basic Amount': 0,
+    'GST Amount': 0,
+    'Total Amount': 0,
+    'Availability': inventoryPart.calc?.stockStatus || '',
+    'Required Qty': requiredQty,
+    'Available Qty': 0,
+    'Reserved Qty': 0,
+    'Short Qty': 0,
+    'Fulfillment Type': '',
+    'Item Status': 'Pending',
+    'Expected Date': '',
+    'Remark': '',
+  };
+
+  await appendRows(SHEET_NAMES.ORDER_ITEMS, [itemRow]);
+
+  // Run stock check to calculate Available/Reserved/Short for the new item
+  try {
+    await checkOrderStock(orderId, user);
+  } catch (err) {
+    console.warn(`[orders] Auto stock check failed after adding item: ${err.message}`);
+  }
+
+  logActivity({
+    type: 'Order Item Added',
+    user,
+    message: `Added Part ${partNo} (Qty: ${requiredQty}) to Order ${orderId}`,
+    meta: { entityType: 'Order Items', department: 'Orders', entityId: itemId, orderId },
+  });
+
+  return { success: true, itemId, orderId, partNo: partNo.trim(), requiredQty };
+}
+
+/**
+ * Updates an existing Order Item.
+ * Only allows changing Part No and Required Qty.
+ * Automatically fetches Description from inventory when Part No changes.
+ * After updating, runs stock check to recalculate values.
+ */
+export async function updateOrderItem(orderId, orderItemId, updates, user = 'System') {
+  if (!orderId || !orderItemId) {
+    throw new Error('orderId and orderItemId are required.');
+  }
+
+  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+
+  let rowIndex = -1;
+  let currentItem = null;
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order Item ID']) === orderItemId &&
+        parseText(rowObj['Order ID']) === orderId) {
+      rowIndex = i;
+      currentItem = rowObj;
+      break;
+    }
+  }
+
+  if (rowIndex === -1 || !currentItem) {
+    throw new Error('Order Item not found.');
+  }
+
+  const safeUpdates = {};
+  const newPartNo = updates.partNo !== undefined ? updates.partNo.trim() : parseText(currentItem['Part No']);
+  const newRequiredQty = updates.requiredQty !== undefined ? Number(updates.requiredQty) : parseNumberOrZero(currentItem['Required Qty']);
+
+  if (newRequiredQty <= 0) {
+    throw new Error('Required Quantity must be a positive number.');
+  }
+
+  // If Part No changed, validate it exists in inventory
+  if (updates.partNo !== undefined && updates.partNo.trim() !== parseText(currentItem['Part No'])) {
+    const inventoryPart = await findByPartNo(updates.partNo.trim());
+    if (!inventoryPart) {
+      throw new Error(`Part Number "${updates.partNo}" not found in inventory.`);
+    }
+
+    // Check for duplicate Part No within the same order
+    const existingItems = await getOrderItems(orderId);
+    const duplicate = existingItems.find(
+      (item) => item.orderItemId !== orderItemId &&
+        item.partNo && item.partNo.trim().toLowerCase() === updates.partNo.trim().toLowerCase()
+    );
+    if (duplicate) {
+      throw new Error(`Part Number "${updates.partNo}" already exists in this order (Item: ${duplicate.orderItemId}).`);
+    }
+
+    safeUpdates['Part No'] = updates.partNo.trim();
+    safeUpdates['Description'] = inventoryPart.description || '';
+    safeUpdates['HSN Code'] = inventoryPart.hsnCode || '';
+    safeUpdates['UOM'] = inventoryPart.uom || '';
+    safeUpdates['Availability'] = inventoryPart.calc?.stockStatus || '';
+  }
+
+  if (updates.requiredQty !== undefined) {
+    safeUpdates['Required Qty'] = newRequiredQty;
+    safeUpdates['Ordered Qty'] = newRequiredQty;
+  }
+
+  if (Object.keys(safeUpdates).length === 0) {
+    return { success: true, updated: 0, orderItemId };
+  }
+
+  await updateRow(SHEET_NAMES.ORDER_ITEMS, rowIndex, safeUpdates, {
+    expectedIdColumn: 'Order Item ID',
+    expectedId: orderItemId,
+  });
+
+  // Run stock check to recalculate Available/Reserved/Short
+  try {
+    await checkOrderStock(orderId, user);
+  } catch (err) {
+    console.warn(`[orders] Auto stock check failed after updating item: ${err.message}`);
+  }
+
+  logActivity({
+    type: 'Order Item Updated',
+    user,
+    message: `Updated Order Item ${orderItemId} in Order ${orderId}`,
+    meta: { entityType: 'Order Items', department: 'Orders', entityId: orderItemId, orderId },
+  });
+
+  return { success: true, updated: 1, orderItemId };
+}
+
+/**
+ * Deletes an Order Item from an order.
+ * Does NOT delete associated Material Requests (preserves MR records).
+ * After deleting, runs stock check to recalculate order-level values.
+ */
+export async function deleteOrderItem(orderId, orderItemId, user = 'System') {
+  if (!orderId || !orderItemId) {
+    throw new Error('orderId and orderItemId are required.');
+  }
+
+  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+
+  let rowIndex = -1;
+  let deletedPartNo = '';
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order Item ID']) === orderItemId &&
+        parseText(rowObj['Order ID']) === orderId) {
+      rowIndex = i;
+      deletedPartNo = parseText(rowObj['Part No']);
+      break;
+    }
+  }
+
+  if (rowIndex === -1) {
+    throw new Error('Order Item not found.');
+  }
+
+  // Clear the row by writing empty values to all columns
+  const emptyValues = {};
+  headerIndex.forEach(({ original }) => {
+    emptyValues[original] = '';
+  });
+  await updateRow(SHEET_NAMES.ORDER_ITEMS, rowIndex, emptyValues);
+
+  // Run stock check to recalculate after deletion
+  try {
+    await checkOrderStock(orderId, user);
+  } catch (err) {
+    console.warn(`[orders] Auto stock check failed after deleting item: ${err.message}`);
+  }
+
+  logActivity({
+    type: 'Order Item Deleted',
+    user,
+    message: `Deleted Part ${deletedPartNo} (Item: ${orderItemId}) from Order ${orderId}`,
+    meta: { entityType: 'Order Items', department: 'Orders', entityId: orderItemId, orderId },
+  });
+
+  return { success: true, deleted: 1, orderItemId, partNo: deletedPartNo };
 }

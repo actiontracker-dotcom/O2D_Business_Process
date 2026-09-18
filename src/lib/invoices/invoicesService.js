@@ -56,7 +56,7 @@ function serializeOrder(row) {
     orderValue: parseNumber(row['Order Value']),
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'New',
+    orderStatus: parseText(row['Order Status']) || 'Processing',
     currentStage: parseText(row['Current Stage']) || 'Order Received',
   };
 }
