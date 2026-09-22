@@ -7,3 +7,4 @@ data/logs/*.json
 !data/logs/.gitkeep
 .env
 .DS_Store
+# Vercel redeploy
