@@ -94,15 +94,23 @@ export function normalizeExcelDate(value) {
 
   if (typeof value === 'number') {
     // Spreadsheet serial date (days since 1899-12-30)
-    const epoch = new Date(Date.UTC(1899, 11, 30));
-    const ms = value * 24 * 60 * 60 * 1000;
-    const date = new Date(epoch.getTime() + ms);
-    if (!Number.isNaN(date.getTime())) return toISODate(date);
-    return null;
+    return excelSerialToISO(value);
   }
 
   const str = String(value).trim();
   if (!str) return null;
+
+  // Pure numeric string — Sheets FORMATTED_VALUE returns serial dates as text
+  // (e.g. "46288"). Without this, new Date("46288") would parse it as the year
+  // 46288 and display garbage like "31 Dec 46287". Range 20000–80000 covers
+  // 1954–2119 (and skips plain years like "2026", which stay on the normal path).
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    const serial = Number(str);
+    if (serial >= 20000 && serial <= 80000) {
+      const iso = excelSerialToISO(serial);
+      if (iso) return iso;
+    }
+  }
 
   // Pattern: D-MMM-YY / D-MMMM-YY / D-MMM-YYYY, e.g. 8-Nov-25, 10-July-25, 1-Jan-26
   const textMatch = str.match(/^(\d{1,2})[\s\-\/]([A-Za-z]+)[\s\-\/](\d{2,4})$/);
@@ -138,6 +146,16 @@ function normalizeTwoDigitYear(yearStr) {
   if (yearStr.length >= 4) return year;
   // 2-digit years: 00-69 -> 2000-2069, 70-99 -> 1970-1999 (standard convention)
   return year <= 69 ? 2000 + year : 1900 + year;
+}
+
+/** Converts an Excel/Sheets serial day count (days since 1899-12-30) to ISO. */
+function excelSerialToISO(serial) {
+  if (!Number.isFinite(serial)) return null;
+  const epoch = new Date(Date.UTC(1899, 11, 30));
+  const ms = serial * 24 * 60 * 60 * 1000;
+  const date = new Date(epoch.getTime() + ms);
+  if (Number.isNaN(date.getTime())) return null;
+  return toISODate(date);
 }
 
 function toISODate(date) {

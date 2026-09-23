@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck, PackageCheck, Plus, Pencil, Trash2 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
+import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
@@ -59,6 +60,8 @@ export default function OrdersPageClient() {
   const [syncMessage, setSyncMessage] = useState('');
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('All Orders');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -91,19 +94,32 @@ export default function OrdersPageClient() {
   const [itemError, setItemError] = useState('');
   const [deletingItemId, setDeletingItemId] = useState(null);
   const modalRef = useRef(null);
+  const pageRef = useRef(1);
+  const tabRef = useRef('All Orders');
+  const reqSeqRef = useRef(0);
 
-  const loadOrders = useCallback(async () => {
+  const loadOrders = useCallback(async (pageNum, status) => {
+    const nextPage = typeof pageNum === 'number' ? pageNum : pageRef.current;
+    const nextStatus = typeof status === 'string' ? status : tabRef.current;
+    pageRef.current = nextPage;
+    tabRef.current = nextStatus;
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/orders');
+      const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
+      if (nextStatus && nextStatus !== 'All Orders') params.set('status', nextStatus);
+      const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load orders');
+      if (seq !== reqSeqRef.current) return;
       setOrders(json.data || []);
+      setPagination(json.pagination || null);
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -195,7 +211,11 @@ export default function OrdersPageClient() {
       setSyncMessage(`Sync note: ${err.message}`);
     } finally {
       setSyncing(false);
-      await loadOrders();
+      if (pageRef.current !== 1) {
+        setPage(1);
+      } else {
+        await loadOrders();
+      }
     }
   }, [loadOrders]);
 
@@ -548,6 +568,15 @@ export default function OrdersPageClient() {
     runSync();
   }, [runSync]);
 
+  useEffect(() => {
+    pageRef.current = page;
+    tabRef.current = activeTab;
+  }, [page, activeTab]);
+
+  useEffect(() => {
+    loadOrders(page, activeTab);
+  }, [page, activeTab, loadOrders]);
+
   // Fix K: ESC key close modal
   useEffect(() => {
     if (!selectedOrder) return;
@@ -567,12 +596,6 @@ export default function OrdersPageClient() {
     }
     return () => { document.body.style.overflow = ''; };
   }, [selectedOrder]);
-
-  const visibleOrders = useMemo(() => {
-    if (!orders) return [];
-    if (activeTab === 'All Orders') return orders;
-    return orders.filter((o) => (o.orderStatus || '').toLowerCase() === activeTab.toLowerCase());
-  }, [orders, activeTab]);
 
   // Fix G: Check if stock was actually checked — fulfillmentType is only populated by checkOrderStock/recheckOrderStock
   const hasStockBeenChecked = orderDetail?.summary?.stockChecked ?? (orderDetail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '') ?? false);
@@ -600,7 +623,10 @@ export default function OrdersPageClient() {
             <button
               key={tab}
               type="button"
-              onClick={() => setActiveTab(tab)}
+              onClick={() => {
+                setActiveTab(tab);
+                setPage(1);
+              }}
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
                 activeTab === tab
@@ -631,12 +657,12 @@ export default function OrdersPageClient() {
       )}
 
       {error ? (
-        <ErrorState message={error} onRetry={loadOrders} />
+        <ErrorState message={error} onRetry={() => loadOrders()} />
       ) : loading ? (
         <div className="table-shell">
           <TableSkeleton rows={8} cols={9} />
         </div>
-      ) : visibleOrders.length === 0 ? (
+      ) : !orders || orders.length === 0 ? (
         <div className="table-shell">
           <EmptyState
             title={activeTab === 'All Orders' ? 'No orders yet' : `No orders in "${activeTab}"`}
@@ -660,7 +686,7 @@ export default function OrdersPageClient() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
-              {visibleOrders.map((order) => (
+              {orders.map((order) => (
                 <tr key={order.orderId} className="hover:bg-slate-50 cursor-pointer" onClick={() => loadOrderDetail(order.orderId)}>
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{order.orderId}</td>
                   <td className="px-4 py-3 text-slate-700">{order.customerName || '—'}</td>
@@ -681,9 +707,12 @@ export default function OrdersPageClient() {
               ))}
             </tbody>
           </table>
-          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-            {formatNumber(visibleOrders.length)} order(s)
-          </p>
+          {pagination && (
+            <Pagination
+              pagination={{ ...pagination, pageSize: pagination.limit }}
+              onPageChange={setPage}
+            />
+          )}
         </div>
       )}
 
@@ -826,7 +855,7 @@ export default function OrdersPageClient() {
                 )}
 
                 {/* Billing Action — Fix H: require all items fully available for billing readiness */}
-                {allItemsFullyAvailable && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready') && (
+                {allItemsFullyAvailable && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready' || orderDetail.order.orderStatus === 'Won') && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-emerald-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>

@@ -236,7 +236,7 @@ async function doSyncQuotation(payload, performedBy) {
     }
   }
 
-  // ── 4. Auto stock check → goes directly to Processing (no New phase) ──
+  // ── 4. Auto stock check → stage set from shortage (Won status preserved) ──
   try {
     await checkOrderStock(orderIdFinal, performedBy);
   } catch (err) {
@@ -288,7 +288,9 @@ async function createOrder(orderId, data) {
     'Order Value': data.orderValue || 0,
     'GST Amount': data.gstAmount || 0,
     'Total Order Amount': data.totalOrderAmount || 0,
-    'Order Status': 'Processing',
+    // Orders are created from WON quotations — store Won so the
+    // Material Required filter (Won + shortage) can match.
+    'Order Status': 'Won',
     'Current Stage': 'Order Received',
     'Created By': data.createdBy,
     'Created Date': now,

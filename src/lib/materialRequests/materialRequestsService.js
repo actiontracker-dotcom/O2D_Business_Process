@@ -7,11 +7,15 @@ import { getOrderWithItems } from '@/lib/orders/ordersService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Additive columns for order-level arrangement details. Added lazily and
+// Additive columns for order-level arrangement + delivery details. Added lazily and
 // idempotently via ensureColumns — never reorders or rewrites existing columns.
-const MR_ARRANGEMENT_COLUMNS = ['Arranging From', 'Arrangement Order Number', 'Arrangement Order Date'];
-const MR_ARRANGEMENT_FIELDS = MR_ARRANGEMENT_COLUMNS;
+const MR_NEW_COLUMNS = [
+  'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
+  'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+];
+const MR_ARRANGEMENT_FIELDS = MR_NEW_COLUMNS;
 const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date'];
+const MR_TEXT_FIELDS = ['Arranging From', 'Arrangement Order Number', 'Delivery Under', 'Tracking ID', 'Estimated Time Arrival'];
 
 function todaySheetDate() {
   const d = new Date();
@@ -19,7 +23,7 @@ function todaySheetDate() {
 }
 
 async function ensureMaterialRequestColumns() {
-  await ensureColumns(SHEET_NAMES.MATERIAL_REQUESTS, MR_ARRANGEMENT_COLUMNS);
+  await ensureColumns(SHEET_NAMES.MATERIAL_REQUESTS, MR_NEW_COLUMNS);
 }
 
 function rowToObject(rowArray, headerIndex) {
@@ -58,6 +62,9 @@ function serializeMaterialRequest(row, orderCustomerMap) {
     arrangingFrom: parseText(row['Arranging From']),
     arrangementOrderNumber: parseText(row['Arrangement Order Number']),
     arrangementOrderDate: normalizeExcelDate(row['Arrangement Order Date']) || parseText(row['Arrangement Order Date']) || '',
+    deliveryUnder: parseText(row['Delivery Under']),
+    trackingId: parseText(row['Tracking ID']),
+    estimatedTimeArrival: parseText(row['Estimated Time Arrival']),
     // Order-level MRs carry no single part; legacy part-level rows do.
     isOrderLevel: !orderItemId && !partNo,
     __rowIndex: row.__rowIndex,
@@ -228,6 +235,9 @@ export async function createMaterialRequest(orderId, user = 'System') {
     'Arranging From': '',
     'Arrangement Order Number': '',
     'Arrangement Order Date': '',
+    'Delivery Under': '',
+    'Tracking ID': '',
+    'Estimated Time Arrival': '',
   };
 
   await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, [mrRow]);
@@ -288,6 +298,7 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
   const allowedFields = [
     'Required By Date', 'Admin Status', 'Admin Remark', 'Status',
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
+    'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
   ];
   const safeUpdates = {};
 
@@ -313,7 +324,7 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     }
   }
 
-  for (const field of ['Arranging From', 'Arrangement Order Number']) {
+  for (const field of MR_TEXT_FIELDS) {
     if (field in safeUpdates) {
       safeUpdates[field] = parseText(safeUpdates[field]);
     }

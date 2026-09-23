@@ -78,12 +78,14 @@ export default function MaterialRequestsPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load material request');
       setSelectedMR(json.data);
       setFormData({
-        status: json.data.status || 'Pending',
         requiredByDate: toDateInputValue(json.data.requiredByDate),
         adminRemark: json.data.adminRemark || '',
         arrangingFrom: json.data.arrangingFrom || '',
         arrangementOrderNumber: json.data.arrangementOrderNumber || '',
         arrangementOrderDate: toDateInputValue(json.data.arrangementOrderDate),
+        deliveryUnder: json.data.deliveryUnder || '',
+        trackingId: json.data.trackingId || '',
+        estimatedTimeArrival: json.data.estimatedTimeArrival || '',
       });
     } catch (err) {
       setSelectedMR({ mrId });
@@ -145,12 +147,14 @@ export default function MaterialRequestsPageClient() {
     setUpdateMessage('');
     try {
       const updates = {
-        'Status': formData.status,
         'Required By Date': formData.requiredByDate,
         'Admin Remark': formData.adminRemark,
         'Arranging From': formData.arrangingFrom,
         'Arrangement Order Number': formData.arrangementOrderNumber,
         'Arrangement Order Date': formData.arrangementOrderDate,
+        'Delivery Under': formData.deliveryUnder,
+        'Tracking ID': formData.trackingId,
+        'Estimated Time Arrival': formData.estimatedTimeArrival,
       };
       const res = await fetch(`/api/material-requests/${selectedMR.mrId}`, {
         method: 'PATCH',
@@ -162,12 +166,14 @@ export default function MaterialRequestsPageClient() {
       setUpdateMessage('Saved successfully');
       setSelectedMR((prev) => ({
         ...prev,
-        status: formData.status,
         requiredByDate: formData.requiredByDate,
         adminRemark: formData.adminRemark,
         arrangingFrom: formData.arrangingFrom,
         arrangementOrderNumber: formData.arrangementOrderNumber,
         arrangementOrderDate: formData.arrangementOrderDate,
+        deliveryUnder: formData.deliveryUnder,
+        trackingId: formData.trackingId,
+        estimatedTimeArrival: formData.estimatedTimeArrival,
       }));
     } catch (err) {
       setUpdateMessage(`Error: ${err.message}`);
@@ -437,28 +443,14 @@ export default function MaterialRequestsPageClient() {
                   {/* Status & Dates */}
                   <div className="border-t border-slate-200 pt-4">
                     <h4 className="text-sm font-medium text-slate-700 mb-3">Status &amp; Dates</h4>
-                    <div className="grid grid-cols-2 gap-4 text-sm">
-                      <div>
-                        <label className="block text-xs text-slate-500 mb-1">Request Status</label>
-                        <select
-                          value={formData.status}
-                          onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        >
-                          <option value="Pending">Pending</option>
-                          <option value="Approved">Approved</option>
-                          <option value="Cancelled">Cancelled</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs text-slate-500 mb-1">Required Date</label>
-                        <input
-                          type="date"
-                          value={formData.requiredByDate}
-                          onChange={(e) => setFormData(prev => ({ ...prev, requiredByDate: e.target.value }))}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                      </div>
+                    <div className="max-w-xs">
+                      <label className="block text-xs text-slate-500 mb-1">Required Date</label>
+                      <input
+                        type="date"
+                        value={formData.requiredByDate}
+                        onChange={(e) => setFormData(prev => ({ ...prev, requiredByDate: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
                     </div>
                     <div className="mt-4">
                       <label className="block text-xs text-slate-500 mb-1">Remark</label>
@@ -468,6 +460,43 @@ export default function MaterialRequestsPageClient() {
                         rows={3}
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                       />
+                    </div>
+                  </div>
+
+                  {/* Delivery Details */}
+                  <div className="border-t border-slate-200 pt-4">
+                    <h4 className="text-sm font-medium text-slate-700 mb-3">Delivery Details</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">Delivery Under</label>
+                        <input
+                          type="text"
+                          value={formData.deliveryUnder}
+                          onChange={(e) => setFormData(prev => ({ ...prev, deliveryUnder: e.target.value }))}
+                          placeholder="Carrier / transporter name"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">Tracking ID</label>
+                        <input
+                          type="text"
+                          value={formData.trackingId}
+                          onChange={(e) => setFormData(prev => ({ ...prev, trackingId: e.target.value }))}
+                          placeholder="Tracking / consignment number"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">Estimated Time Arrival</label>
+                        <input
+                          type="text"
+                          value={formData.estimatedTimeArrival}
+                          onChange={(e) => setFormData(prev => ({ ...prev, estimatedTimeArrival: e.target.value }))}
+                          placeholder="e.g. 25-Sep-2026"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
                     </div>
                   </div>
 

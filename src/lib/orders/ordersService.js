@@ -83,12 +83,68 @@ async function getAllOrderItemsGrouped() {
  * future reads are efficient.
  */
 export async function getOrders({ status } = {}) {
+  const { list, totalShortFor } = await queryOrders({ status });
+  return list.map((row) => {
+    const order = serializeOrder(row);
+    const totalShort = totalShortFor(row);
+    return { ...order, totalShort, hasShortage: totalShort > 0 };
+  });
+}
+
+export async function getOrdersPage({ status, page, limit } = {}) {
+  const { list, totalShortFor } = await queryOrders({ status });
+  const total = list.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 20);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = list.slice(start, start + safeLimit).map((row) => {
+    const order = serializeOrder(row);
+    const totalShort = totalShortFor(row);
+    return { ...order, totalShort, hasShortage: totalShort > 0 };
+  });
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+  };
+}
+
+async function queryOrders({ status } = {}) {
   const rows = await getRows(SHEET_NAMES.ORDERS);
   let list = rows.filter((r) => String(r['Order ID'] || '').trim() !== '');
 
+  // Single Order_Items read: used for value back-fill AND shortage totals
+  // (totalShort drives the Material Required filter on /orders).
+  const itemSums = await getAllOrderItemsGrouped();
+
+  const totalShortFor = (row) => {
+    const data = itemSums.get(parseText(row['Order ID']));
+    if (!data) return 0;
+    let total = 0;
+    for (const item of data.items) total += parseNumberOrZero(item['Short Qty']);
+    return total;
+  };
+
   if (status) {
-    const wanted = status.toLowerCase();
-    list = list.filter((r) => parseText(r['Order Status']).toLowerCase() === wanted);
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'material required') {
+      // Service-layer rule: Order Status = Won AND shortage (Short Qty > 0).
+      list = list.filter(
+        (row) =>
+          parseText(row['Order Status']).trim().toLowerCase() === 'won' &&
+          totalShortFor(row) > 0
+      );
+    } else {
+      list = list.filter((row) => parseText(row['Order Status']).toLowerCase() === wanted);
+    }
   }
 
   list.sort((a, b) => {
@@ -104,8 +160,6 @@ export async function getOrders({ status } = {}) {
   });
 
   if (ordersNeedingValue.length > 0) {
-    const itemSums = await getAllOrderItemsGrouped();
-
     for (const row of ordersNeedingValue) {
       const oid = parseText(row['Order ID']);
       const data = itemSums.get(oid);
@@ -128,7 +182,7 @@ export async function getOrders({ status } = {}) {
     }
   }
 
-  return list.map(serializeOrder);
+  return { list, totalShortFor };
 }
 
 export function serializeOrder(row) {
@@ -374,7 +428,9 @@ async function doSyncWonCustomerOrders() {
       'Order Value': orderValue,
       'GST Amount': gstAmount,
       'Total Order Amount': totalAmount,
-      'Order Status': 'Processing',
+      // Won deals come from Customers (Order Status = Won) — carry that through
+      // so the Material Required filter (Won + shortage) can match.
+      'Order Status': 'Won',
       'Current Stage': 'Order Received',
       'Priority': '',
       'Expected Delivery Date': '',
@@ -606,6 +662,12 @@ export async function checkOrderStock(orderId, user = 'System') {
     newCurrentStage = 'Order Closed';
   }
 
+  // Won is a business status from the Customers pipeline — stock calculation
+  // must not overwrite it (Material Required = Won + shortage depends on it).
+  if (currentStatus === 'Won') {
+    newOrderStatus = 'Won';
+  }
+
   let statusChanged = false;
   let stageChanged = false;
 
@@ -784,6 +846,12 @@ export async function recheckOrderStock(orderId, user = 'System') {
   // Closed orders always keep Order Closed stage regardless of stock
   if (currentStatus === 'Closed') {
     newCurrentStage = 'Order Closed';
+  }
+
+  // Won is a business status from the Customers pipeline — stock calculation
+  // must not overwrite it (Material Required = Won + shortage depends on it).
+  if (currentStatus === 'Won') {
+    newOrderStatus = 'Won';
   }
 
   let statusChanged = false;
