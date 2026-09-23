@@ -66,6 +66,8 @@ export const TAB_SCHEMAS = {
     'Required Qty', 'Available Qty', 'Short Qty', 'Required By Date', 'Request Date',
     'Requested By', 'Department', 'Request Type', 'Priority', 'Admin Status',
     'Admin Remark', 'Approval Date', 'Status',
+    // Order-level arrangement details (appended additively — see ensureColumns)
+    'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
   ],
   [SHEET_NAMES.PURCHASE_ORDERS]: [
     'Purchase Order ID', 'PO Number', 'Material Request ID', 'Supplier ID',

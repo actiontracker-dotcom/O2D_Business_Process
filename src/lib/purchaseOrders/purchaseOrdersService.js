@@ -130,6 +130,15 @@ export async function createPurchaseOrder(materialRequestId, user = 'System') {
     return { success: false, error: 'Short Qty is zero or negative' };
   }
 
+  // Order-level MRs (no single part) are arranged via the MR's Arrangement
+  // Details section — they must not enter the legacy part-level PO flow.
+  if (!mr.partNo) {
+    return {
+      success: false,
+      error: 'This is an order-level Material Request. Record arrangement details (Arranging From / Order Number / Order Date) on the Material Request instead of creating a part-level Purchase Order.',
+    };
+  }
+
   const existingPOs = await getRows(SHEET_NAMES.PURCHASE_ORDERS);
   const duplicatePO = existingPOs.find((row) => 
     parseText(row['Material Request ID']) === materialRequestId &&

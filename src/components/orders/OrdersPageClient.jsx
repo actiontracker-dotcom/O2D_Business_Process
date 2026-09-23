@@ -79,8 +79,9 @@ export default function OrdersPageClient() {
   const [closureMessage, setClosureMessage] = useState('');
   const [closureEligibility, setClosureEligibility] = useState(null);
   const [checkingClosure, setCheckingClosure] = useState(false);
-  const [itemMRs, setItemMRs] = useState({});
-  const [creatingMR, setCreatingMR] = useState({});
+  const [orderMR, setOrderMR] = useState(null);
+  const [creatingMR, setCreatingMR] = useState(false);
+  const [mrActionMessage, setMrActionMessage] = useState('');
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [cancelMessage, setCancelMessage] = useState('');
   const [itemModalOpen, setItemModalOpen] = useState(false);
@@ -106,19 +107,15 @@ export default function OrdersPageClient() {
     }
   }, []);
 
-  const loadItemMRs = useCallback(async (orderId) => {
+  // Loads the single order-level Material Request for this order (if any).
+  const loadOrderMR = useCallback(async (orderId) => {
     try {
       const res = await fetch('/api/material-requests');
       const json = await res.json();
       if (!res.ok) return;
       const mrs = json.data || [];
-      const mrsByItem = {};
-      mrs.filter((mr) => mr.orderId === orderId).forEach((mr) => {
-        if (mr.requestStatus !== 'Cancelled' && !mrsByItem[mr.orderItemId]) {
-          mrsByItem[mr.orderItemId] = mr;
-        }
-      });
-      setItemMRs(mrsByItem);
+      const active = mrs.find((mr) => mr.orderId === orderId && mr.status !== 'Cancelled');
+      setOrderMR(active || null);
     } catch (err) {
       console.error('Failed to load material requests:', err);
     }
@@ -134,7 +131,8 @@ export default function OrdersPageClient() {
     setInvoiceMessage('');
     setDispatchMessage('');
     setDeliveryMessage('');
-    setItemMRs({});
+    setOrderMR(null);
+    setMrActionMessage('');
     try {
       const res = await fetch(`/api/orders/${orderId}`);
       const json = await res.json();
@@ -142,7 +140,7 @@ export default function OrdersPageClient() {
       setOrderDetail(json.data);
       setSelectedOrder(orderId);
       setDetailError(null);
-      await loadItemMRs(orderId);
+      await loadOrderMR(orderId);
       const [dispatchRes, deliveryRes] = await Promise.all([
         fetch(`/api/dispatch?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
         fetch(`/api/delivery?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
@@ -174,7 +172,7 @@ export default function OrdersPageClient() {
     } finally {
       setDetailLoading(false);
     }
-  }, [loadItemMRs]);
+  }, [loadOrderMR]);
 
   const runSync = useCallback(async () => {
     setSyncing(true);
@@ -243,27 +241,40 @@ export default function OrdersPageClient() {
     }
   }, [loadOrderDetail]);
 
-  const handleCreateMR = useCallback(async (orderId, orderItemId) => {
-    if (!window.confirm('Create a Material Request for this shortage item?')) {
+  // ONE Material Request per Order. Idempotent: the backend returns the
+  // existing MR (existingMRId) when one already exists for this Order.
+  const handleCreateMR = useCallback(async (orderId) => {
+    if (!window.confirm('Create one Material Request for this order? It covers all of the order\'s short items.')) {
       return;
     }
-    setCreatingMR((prev) => ({ ...prev, [orderItemId]: true }));
+    setCreatingMR(true);
+    setMrActionMessage('');
     try {
       const res = await fetch('/api/material-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, orderItemId }),
+        body: JSON.stringify({ orderId }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create Material Request');
+      const json = await res.json().catch(() => ({}));
 
-      await loadItemMRs(orderId);
+      let targetMrId = '';
+      if (res.ok && json.mrId) {
+        targetMrId = json.mrId;
+      } else if (json.existingMRId) {
+        // Duplicate prevention — open the existing MR instead of creating another.
+        targetMrId = json.existingMRId;
+      } else {
+        throw new Error(json.error || 'Failed to create Material Request');
+      }
+
+      // Open the order-level MR detail.
+      window.location.assign(`/orders/material-requests?mr=${encodeURIComponent(targetMrId)}`);
     } catch (err) {
-      alert(err.message);
+      setMrActionMessage(`Error: ${err.message}`);
     } finally {
-      setCreatingMR((prev) => ({ ...prev, [orderItemId]: false }));
+      setCreatingMR(false);
     }
-  }, [loadItemMRs]);
+  }, []);
 
   const handleCreateInvoice = useCallback(async (orderId) => {
     if (!window.confirm('Create an invoice for this order?')) {
@@ -524,7 +535,8 @@ export default function OrdersPageClient() {
     setOrderDeliveries([]);
     setClosureMessage('');
     setClosureEligibility(null);
-    setItemMRs({});
+    setOrderMR(null);
+    setMrActionMessage('');
     setCancelMessage('');
     setItemModalOpen(false);
     setEditingItem(null);
@@ -770,6 +782,48 @@ export default function OrdersPageClient() {
                     </p>
                   </div>
                 </div>
+
+                {/* Material Required — ONE order-level Create MR action */}
+                {(orderDetail.summary.hasShortage || orderMR) &&
+                  orderDetail.order.orderStatus !== 'Cancelled' &&
+                  orderDetail.order.orderStatus !== 'Closed' && (
+                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-rose-50">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-rose-800">Material Required</p>
+                        <p className="text-xs text-rose-600">
+                          {orderMR
+                            ? `Material Request ${orderMR.mrId} exists for this order.`
+                            : `One Material Request covers all short items — ${formatNumber(orderDetail.summary.totalShort)} unit(s) short.`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (orderMR) {
+                            window.location.assign(`/orders/material-requests?mr=${encodeURIComponent(orderMR.mrId)}`);
+                          } else {
+                            handleCreateMR(selectedOrder);
+                          }
+                        }}
+                        disabled={creatingMR}
+                        className="flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 transition-colors disabled:opacity-60"
+                      >
+                        {creatingMR ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <FileText size={16} />
+                        )}
+                        {creatingMR ? 'Creating...' : orderMR ? 'View MR' : 'Create MR'}
+                      </button>
+                    </div>
+                    {mrActionMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${mrActionMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {mrActionMessage}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Billing Action — Fix H: require all items fully available for billing readiness */}
                 {allItemsFullyAvailable && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready') && (
@@ -1151,9 +1205,7 @@ export default function OrdersPageClient() {
                           </thead>
                           <tbody className="divide-y divide-slate-100 bg-white">
                             {orderDetail.items.map((item) => {
-                              const existingMR = itemMRs[item.orderItemId];
                               const hasShortage = (item.shortQty || 0) > 0;
-                              const isCreating = creatingMR[item.orderItemId];
 
                               return (
                                 <tr key={item.orderItemId} className="hover:bg-slate-50">
@@ -1176,27 +1228,13 @@ export default function OrdersPageClient() {
                                     </span>
                                   </td>
                                   <td className="px-2 sm:px-4 py-3">
-                                    {existingMR ? (
+                                    {orderMR ? (
                                       <div className="flex items-center gap-1 sm:gap-2">
-                                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(existingMR.requestStatus))}>
-                                          {existingMR.requestStatus}
+                                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(orderMR.status))}>
+                                          {orderMR.status}
                                         </span>
-                                        <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{existingMR.mrId}</span>
+                                        <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{orderMR.mrId}</span>
                                       </div>
-                                    ) : hasShortage ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCreateMR(selectedOrder, item.orderItemId)}
-                                        disabled={isCreating}
-                                        className="flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[10px] sm:text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors disabled:opacity-60"
-                                      >
-                                        {isCreating ? (
-                                          <Loader2 size={10} className="animate-spin sm:w-3 sm:h-3" />
-                                        ) : (
-                                          <FileText size={10} className="sm:w-3 sm:h-3" />
-                                        )}
-                                        <span className="hidden sm:inline">Create MR</span>
-                                      </button>
                                     ) : (
                                       <span className="text-[10px] sm:text-[11px] text-slate-400">—</span>
                                     )}

@@ -23,14 +23,14 @@ export async function POST(request) {
 
   try {
     const body = await request.json();
-    const { orderId, orderItemId } = body;
+    const { orderId } = body;
 
-    if (!orderId || !orderItemId) {
-      return jsonError('orderId and orderItemId are required.', 400);
+    if (!orderId || typeof orderId !== 'string' || !orderId.trim()) {
+      return jsonError('orderId is required.', 400);
     }
 
-    const result = await createMaterialRequest(orderId, orderItemId, session.sub || 'Admin');
-    
+    const result = await createMaterialRequest(orderId.trim(), session.sub || 'Admin');
+
     if (!result.success) {
       return jsonError(result.error, 400, { existingMRId: result.existingMRId });
     }

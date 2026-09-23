@@ -330,5 +330,52 @@ export async function ensureSheetExists(sheetName, headers) {
   }
 }
 
+/**
+ * ensureColumns — appends any missing header columns to an EXISTING worksheet.
+ * Purely additive: never reorders, renames, deletes, or rewrites existing
+ * columns or data rows. Safe to call repeatedly (no-ops when all columns are
+ * present). Returns { added, sheetName }.
+ */
+export async function ensureColumns(sheetName, columns) {
+  if (!Array.isArray(columns) || columns.length === 0) return { added: 0, sheetName };
+
+  return withWriteLock(async () => {
+    const client = await getSheetsClient();
+    const spreadsheetId = getConfiguredSheetId();
+    const fullGrid = await getGridRows(sheetName, { forceRefresh: true });
+
+    if (fullGrid.length === 0) {
+      throw new GoogleSheetsError(`Worksheet "${sheetName}" has no header row.`, 'EMPTY_SHEET');
+    }
+
+    const headerRow = fullGrid[0];
+    const headerIndex = buildHeaderIndex(headerRow);
+    const present = new Set(headerIndex.map((h) => h.baseNormalized));
+
+    const missing = columns.filter((c) => !present.has(normalizeHeader(c)));
+    if (missing.length === 0) return { added: 0, sheetName };
+
+    // Append after the last filled header cell — never inside existing columns.
+    let lastFilled = headerRow.length - 1;
+    while (lastFilled >= 0 && String(headerRow[lastFilled] ?? '').trim() === '') lastFilled -= 1;
+    const startCol = lastFilled + 1;
+    const endCol = startCol + missing.length - 1;
+
+    try {
+      await client.spreadsheets.values.update({
+        spreadsheetId,
+        range: a1(sheetName, `${columnIndexToLetter(startCol)}1:${columnIndexToLetter(endCol)}1`),
+        valueInputOption: 'RAW',
+        requestBody: { values: [missing] },
+      });
+    } catch (err) {
+      throw new GoogleSheetsError(`Failed to add columns to "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+    }
+
+    invalidateSheetCache(sheetName);
+    return { added: missing.length, sheetName };
+  });
+}
+
 export { GoogleSheetsError };
 export { rowsToObjects };

@@ -1,24 +1,45 @@
-import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
-import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
+import { parseNumber, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
+import { getOrderWithItems } from '@/lib/orders/ordersService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Additive columns for order-level arrangement details. Added lazily and
+// idempotently via ensureColumns — never reorders or rewrites existing columns.
+const MR_ARRANGEMENT_COLUMNS = ['Arranging From', 'Arrangement Order Number', 'Arrangement Order Date'];
+const MR_ARRANGEMENT_FIELDS = MR_ARRANGEMENT_COLUMNS;
+const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date'];
 
 function todaySheetDate() {
   const d = new Date();
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
+async function ensureMaterialRequestColumns() {
+  await ensureColumns(SHEET_NAMES.MATERIAL_REQUESTS, MR_ARRANGEMENT_COLUMNS);
+}
+
+function rowToObject(rowArray, headerIndex) {
+  const rowObj = {};
+  headerIndex.forEach(({ colIndex, original }) => {
+    rowObj[original] = rowArray[colIndex];
+  });
+  return rowObj;
+}
+
 function serializeMaterialRequest(row, orderCustomerMap) {
   const orderId = parseText(row['Order ID']);
+  const orderItemId = parseText(row['Order Item ID']);
+  const partNo = parseText(row['Part No']);
   return {
     mrId: parseText(row['Material Request ID']),
     orderId,
-    orderItemId: parseText(row['Order Item ID']),
+    orderItemId,
     customerName: (orderCustomerMap && orderId) ? (orderCustomerMap.get(orderId) || '—') : '—',
-    partNo: parseText(row['Part No']),
+    partNo,
     description: parseText(row['Description']),
     requiredQty: parseNumber(row['Required Qty']),
     availableQty: parseNumber(row['Available Qty']),
@@ -34,8 +55,27 @@ function serializeMaterialRequest(row, orderCustomerMap) {
     approvalDate: normalizeExcelDate(row['Approval Date']) || parseText(row['Approval Date']) || '',
     status: parseText(row['Status']) || 'Pending',
     procurementType: parseText(row['Request Type']) || 'Purchase',
+    arrangingFrom: parseText(row['Arranging From']),
+    arrangementOrderNumber: parseText(row['Arrangement Order Number']),
+    arrangementOrderDate: normalizeExcelDate(row['Arrangement Order Date']) || parseText(row['Arrangement Order Date']) || '',
+    // Order-level MRs carry no single part; legacy part-level rows do.
+    isOrderLevel: !orderItemId && !partNo,
     __rowIndex: row.__rowIndex,
   };
+}
+
+async function buildOrderCustomerMap() {
+  const orderCustomerMap = new Map();
+  try {
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+    for (const row of dataRows) {
+      const rowObj = rowToObject(row, headerIndex);
+      const oid = parseText(rowObj['Order ID']);
+      const cname = parseText(rowObj['Customer Name']);
+      if (oid && cname) orderCustomerMap.set(oid, cname);
+    }
+  } catch (_) { /* ignore — customer name will show as — */ }
+  return orderCustomerMap;
 }
 
 export async function getMaterialRequests({ status } = {}) {
@@ -47,20 +87,7 @@ export async function getMaterialRequests({ status } = {}) {
     list = list.filter((r) => parseText(r['Status']).toLowerCase() === wanted);
   }
 
-  // Build order -> customerName lookup
-  const orderCustomerMap = new Map();
-  try {
-    const { headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
-    for (const row of orderDataRows) {
-      const rowObj = {};
-      orderHeaderIndex.forEach(({ colIndex, original }) => {
-        rowObj[original] = row[colIndex];
-      });
-      const oid = parseText(rowObj['Order ID']);
-      const cname = parseText(rowObj['Customer Name']);
-      if (oid && cname) orderCustomerMap.set(oid, cname);
-    }
-  } catch (_) { /* ignore — customer name will show as — */ }
+  const orderCustomerMap = await buildOrderCustomerMap();
 
   list.sort((a, b) => {
     const dateA = normalizeExcelDate(a['Request Date']) || '';
@@ -71,6 +98,12 @@ export async function getMaterialRequests({ status } = {}) {
   return list.map((row) => serializeMaterialRequest(row, orderCustomerMap));
 }
 
+/**
+ * Returns the full Material Request detail: the MR record itself plus the
+ * related Order, its customer, and ALL of the order's items (the MR's material
+ * table is always derived live from Order_Items — no duplicate item storage
+ * and no second stock calculation system).
+ */
 export async function getMaterialRequest(mrId) {
   const rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
   const row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
@@ -78,95 +111,110 @@ export async function getMaterialRequest(mrId) {
 
   const orderId = parseText(row['Order ID']);
   let customerName = '—';
+  let order = null;
+  let items = [];
+  let summary = null;
+
   if (orderId) {
     try {
-      const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
-      for (const r of dataRows) {
-        const rowObj = {};
-        headerIndex.forEach(({ colIndex, original }) => {
-          rowObj[original] = r[colIndex];
-        });
-        if (parseText(rowObj['Order ID']) === orderId) {
-          customerName = parseText(rowObj['Customer Name']) || '—';
-          break;
-        }
+      const orderData = await getOrderWithItems(orderId);
+      if (orderData) {
+        order = orderData.order;
+        items = orderData.items || [];
+        summary = orderData.summary || null;
+        customerName = orderData.order?.customerName || '—';
       }
-    } catch (_) { /* ignore */ }
+    } catch (_) { /* keep MR readable even if the order lookup fails */ }
   }
 
-  return serializeMaterialRequest(row, new Map(orderId ? [[orderId, customerName]] : []));
+  const serialized = serializeMaterialRequest(row, new Map(orderId ? [[orderId, customerName]] : []));
+  return { ...serialized, customerName, order, items, summary };
 }
 
-export async function createMaterialRequest(orderId, orderItemId, user = 'System') {
-  const today = todaySheetDate();
-
-  const { headerRow: orderItemsHeaderRow, headerIndex: orderItemsHeaderIndex, dataRows: orderItemsDataRows } = 
-    await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
-
-  let orderItem = null;
-  for (let i = 0; i < orderItemsDataRows.length; i++) {
-    const rowObj = {};
-    orderItemsHeaderIndex.forEach(({ colIndex, original }) => {
-      rowObj[original] = orderItemsDataRows[i][colIndex];
-    });
-    if (parseText(rowObj['Order Item ID']) === orderItemId &&
-      parseText(rowObj['Order ID']) === orderId) {
-      orderItem = {
-        orderItemId: parseText(rowObj['Order Item ID']),
-        orderId: parseText(rowObj['Order ID']),
-        partNo: parseText(rowObj['Part No']),
-        description: parseText(rowObj['Description']),
-        requiredQty: parseNumberOrZero(rowObj['Required Qty']),
-        availableQty: parseNumberOrZero(rowObj['Available Qty']),
-        shortQty: parseNumberOrZero(rowObj['Short Qty']),
-      };
-      break;
-    }
-  }
-
-  if (!orderItem) {
-    return { success: false, error: 'Order Item not found for this Order' };
-  }
-
-  if (orderItem.shortQty <= 0) {
-    return { success: false, error: 'No material is required for this item (Short Qty = 0)' };
-  }
-
-  const { dataRows: existingMRRows, headerIndex: mrHeaderIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
-  let duplicateMRId = '';
-  for (const rowArray of existingMRRows) {
-    const rowObj = {};
-    mrHeaderIndex.forEach(({ colIndex, original }) => {
-      rowObj[original] = rowArray[colIndex];
-    });
-    if (parseText(rowObj['Order ID']) === orderId && 
-      parseText(rowObj['Order Item ID']) === orderItemId &&
+/**
+ * Finds an active (non-cancelled) Material Request for the given Order ID.
+ * Returns the MR ID or '' — used for idempotent, order-level duplicate prevention.
+ */
+async function findActiveMRByOrder(orderId) {
+  const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
+  for (const rowArray of dataRows) {
+    const rowObj = rowToObject(rowArray, headerIndex);
+    if (
+      parseText(rowObj['Order ID']) === orderId &&
       parseText(rowObj['Material Request ID']).trim() !== '' &&
-      parseText(rowObj['Status']).toLowerCase() !== 'cancelled') {
-      duplicateMRId = parseText(rowObj['Material Request ID']);
-      break;
+      parseText(rowObj['Status']).toLowerCase() !== 'cancelled'
+    ) {
+      return parseText(rowObj['Material Request ID']);
     }
   }
+  return '';
+}
 
+/**
+ * Creates exactly ONE Material Request per Order (order-level).
+ * - Validates the Order exists and actually has a material shortage
+ *   (reuses the existing stock calculation stored on Order_Items).
+ * - Idempotent: if an active MR already exists for this Order ID, no new MR is
+ *   created; the existing MR ID is returned instead.
+ * - Legacy part-level MR rows are never modified.
+ */
+export async function createMaterialRequest(orderId, user = 'System') {
+  const today = todaySheetDate();
+  const normalizedOrderId = parseText(orderId);
+
+  if (!normalizedOrderId) {
+    return { success: false, error: 'orderId is required.' };
+  }
+
+  // Reuse the existing order/stock logic — never a second shortage system.
+  let orderData = null;
+  try {
+    orderData = await getOrderWithItems(normalizedOrderId);
+  } catch (_) {
+    orderData = null;
+  }
+
+  if (!orderData || !orderData.order) {
+    return { success: false, error: 'Order not found.' };
+  }
+
+  const { order, items, summary } = orderData;
+
+  if (!items || items.length === 0) {
+    return { success: false, error: 'Order has no items. Nothing to request.' };
+  }
+
+  if (!summary || !summary.hasShortage) {
+    return {
+      success: false,
+      error: 'No material shortage for this order — a Material Request is not required.',
+    };
+  }
+
+  const duplicateMRId = await findActiveMRByOrder(normalizedOrderId);
   if (duplicateMRId) {
-    return { 
-      success: false, 
+    return {
+      success: false,
       error: `Material Request already exists: ${duplicateMRId}`,
-      existingMRId: duplicateMRId
+      existingMRId: duplicateMRId,
     };
   }
 
   const mrId = await generateId(SHEET_NAMES.MATERIAL_REQUESTS);
 
+  // Lazily append the arrangement columns (idempotent, additive) before writing.
+  await ensureMaterialRequestColumns();
+
   const mrRow = {
     'Material Request ID': mrId,
-    'Order ID': orderId,
-    'Order Item ID': orderItemId,
-    'Part No': orderItem.partNo,
-    'Description': orderItem.description,
-    'Required Qty': orderItem.requiredQty,
-    'Available Qty': orderItem.availableQty,
-    'Short Qty': orderItem.shortQty,
+    'Order ID': normalizedOrderId,
+    // Order-level header row: no single part association.
+    'Order Item ID': '',
+    'Part No': '',
+    'Description': '',
+    'Required Qty': summary.totalRequired || 0,
+    'Available Qty': summary.totalAvailable || 0,
+    'Short Qty': summary.totalShort || 0,
     'Required By Date': '',
     'Request Date': today,
     'Requested By': user,
@@ -177,40 +225,58 @@ export async function createMaterialRequest(orderId, orderItemId, user = 'System
     'Admin Remark': '',
     'Approval Date': '',
     'Status': 'Pending',
+    'Arranging From': '',
+    'Arrangement Order Number': '',
+    'Arrangement Order Date': '',
   };
 
   await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, [mrRow]);
 
+  const shortItems = items.filter((i) => (i.shortQty || 0) > 0).length;
   logActivity({
     type: 'Material Request Created',
     user,
-    message: `Material Request ${mrId} created for Order ${orderId}, Part ${orderItem.partNo}, Short Qty ${orderItem.shortQty}`,
-    meta: { entityType: 'Material Requests', department: 'Orders', entityId: mrId, orderId },
+    message: `Material Request ${mrId} created for Order ${normalizedOrderId} (Customer: ${order.customerName || '—'}, ${items.length} item(s), ${shortItems} short, total short ${summary.totalShort})`,
+    meta: {
+      entityType: 'Material Requests',
+      department: 'Orders',
+      entityId: mrId,
+      orderId: normalizedOrderId,
+      totalShort: summary.totalShort,
+      itemsCount: items.length,
+    },
   });
 
-  return { 
-    success: true, 
-    mrId, 
-    shortQty: orderItem.shortQty,
-    partNo: orderItem.partNo 
+  return {
+    success: true,
+    mrId,
+    orderId: normalizedOrderId,
+    shortQty: summary.totalShort,
+    itemsCount: items.length,
   };
 }
 
 export async function updateMaterialRequest(mrId, updates, user = 'System') {
-  const today = todaySheetDate();
+  if (!updates || typeof updates !== 'object') {
+    return { success: false, error: 'Request must include an "updates" object.' };
+  }
 
-  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
+  const touchesArrangement = MR_ARRANGEMENT_FIELDS.some((field) => field in updates);
+  if (touchesArrangement) {
+    await ensureMaterialRequestColumns();
+  }
+
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
 
   let rowIndex = -1;
   let oldStatus = '';
+  let existingOrder = '';
   for (let i = 0; i < dataRows.length; i++) {
-    const rowObj = {};
-    headerIndex.forEach(({ colIndex, original }) => {
-      rowObj[original] = dataRows[i][colIndex];
-    });
+    const rowObj = rowToObject(dataRows[i], headerIndex);
     if (parseText(rowObj['Material Request ID']) === mrId) {
       rowIndex = i;
       oldStatus = parseText(rowObj['Status']) || '';
+      existingOrder = parseText(rowObj['Order ID']) || '';
       break;
     }
   }
@@ -219,7 +285,10 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     return { success: false, error: 'Material Request not found' };
   }
 
-  const allowedFields = ['Required By Date', 'Admin Status', 'Admin Remark', 'Status'];
+  const allowedFields = [
+    'Required By Date', 'Admin Status', 'Admin Remark', 'Status',
+    'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
+  ];
   const safeUpdates = {};
 
   for (const [key, value] of Object.entries(updates)) {
@@ -228,21 +297,54 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     }
   }
 
-  await updateRow(SHEET_NAMES.MATERIAL_REQUESTS, rowIndex, safeUpdates);
+  // Validate dates when provided (empty string = clear, allowed).
+  for (const field of MR_DATE_FIELDS) {
+    if (field in safeUpdates) {
+      const raw = safeUpdates[field];
+      const text = parseText(raw);
+      if (text === '') {
+        safeUpdates[field] = '';
+        continue;
+      }
+      if (normalizeExcelDate(raw) === null) {
+        return { success: false, error: `Invalid date provided for ${field}.` };
+      }
+      safeUpdates[field] = text;
+    }
+  }
+
+  for (const field of ['Arranging From', 'Arrangement Order Number']) {
+    if (field in safeUpdates) {
+      safeUpdates[field] = parseText(safeUpdates[field]);
+    }
+  }
+
+  if (Object.keys(safeUpdates).length === 0) {
+    return { success: true, mrId, updated: 0 };
+  }
+
+  await updateRow(
+    SHEET_NAMES.MATERIAL_REQUESTS,
+    rowIndex,
+    safeUpdates,
+    { expectedIdColumn: 'Material Request ID', expectedId: mrId }
+  );
 
   const newStatus = safeUpdates['Status'] || '';
   logActivity({
     type: 'Material Request Updated',
     user,
-    message: `Material Request ${mrId} updated`,
+    message: `Material Request ${mrId} updated${existingOrder ? ` (Order ${existingOrder})` : ''}`,
     meta: {
       entityType: 'Material Requests',
       department: 'Orders',
       entityId: mrId,
+      orderId: existingOrder,
       oldStatus: newStatus ? oldStatus : '',
       newStatus,
+      fieldsUpdated: Object.keys(safeUpdates).join(', '),
     },
   });
 
-  return { success: true, mrId };
+  return { success: true, mrId, updated: Object.keys(safeUpdates).length };
 }
