@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import {
@@ -6,6 +6,22 @@ import {
 } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
+import {
+  LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
+  assertTransition, lifecycleAfterDelivery,
+} from '@/lib/orders/orderLifecycle';
+
+// Additive fulfillment-tracking columns on Order_Items (partial batches).
+// Never reorders or rewrites existing columns — see ensureColumns.
+const ORDER_ITEM_FULFILLMENT_COLUMNS = ['Invoiced Qty', 'Dispatched Qty', 'Delivered Qty'];
+
+async function ensureOrderItemFulfillmentColumns() {
+  try {
+    await ensureColumns(SHEET_NAMES.ORDER_ITEMS, ORDER_ITEM_FULFILLMENT_COLUMNS);
+  } catch (err) {
+    console.warn('[orders] Could not ensure fulfillment columns:', err.message);
+  }
+}
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -136,12 +152,24 @@ async function queryOrders({ status } = {}) {
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'material required') {
-      // Service-layer rule: Order Status = Won AND shortage (Short Qty > 0).
-      list = list.filter(
-        (row) =>
-          parseText(row['Order Status']).trim().toLowerCase() === 'won' &&
-          totalShortFor(row) > 0
-      );
+      // Service-layer rule: lifecycle in pre-invoice stock states AND shortage
+      // (Short Qty > 0). Covers Won/Processing historical + Material Required.
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        const preInvoice = st === 'won' || st === 'processing' || st === 'material required';
+        return preInvoice && totalShortFor(row) > 0;
+      });
+    } else if (wanted === 'ready') {
+      // Legacy tab: full stock available, not yet invoiced
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+      });
+    } else if (wanted === 'completed' || wanted === 'delivered') {
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return st === 'delivered' || st === 'closed' || st === 'completed';
+      });
     } else {
       list = list.filter((row) => parseText(row['Order Status']).toLowerCase() === wanted);
     }
@@ -204,7 +232,7 @@ export function serializeOrder(row) {
     orderValue: parseNumber(row['Order Value']),
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'Processing',
+    orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
     currentStage: parseText(row['Current Stage']) || 'Order Received',
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
@@ -428,9 +456,10 @@ async function doSyncWonCustomerOrders() {
       'Order Value': orderValue,
       'GST Amount': gstAmount,
       'Total Order Amount': totalAmount,
-      // Won deals come from Customers (Order Status = Won) — carry that through
-      // so the Material Required filter (Won + shortage) can match.
-      'Order Status': 'Won',
+      // Won deals come from Customers (Order Status = Won), but the O2D
+      // operational status starts as Processing. Material Required accepts
+      // (Won OR Processing) + shortage during the transition.
+      'Order Status': 'Processing',
       'Current Stage': 'Order Received',
       'Priority': '',
       'Expected Delivery Date': '',
@@ -524,6 +553,9 @@ function serializeOrderItem(row) {
     itemStatus: parseText(row['Item Status']),
     expectedDate: parseText(row['Expected Date']),
     remark: parseText(row['Remark']),
+    invoicedQty: parseNumber(row['Invoiced Qty']) || 0,
+    dispatchedQty: parseNumber(row['Dispatched Qty']) || 0,
+    deliveredQty: parseNumber(row['Delivered Qty']) || 0,
     __rowIndex: row.__rowIndex,
   };
 }
@@ -634,15 +666,13 @@ export async function checkOrderStock(orderId, user = 'System') {
     }
   }
 
-  // 5. Determine order stage
-  let newOrderStatus = 'Processing';
-  let newCurrentStage = allItemsFullyAvailable ? 'Stock Available' : 'Material Required';
-
-  // 6. Update order if stage/status changed
+  // 5. Load current order row, then determine stage — NEVER rewrite lifecycle
+  // for protected statuses (Cancelled/Delivered/Closed and post-invoice stages).
+  // Stock check only manages the pre-invoice stock decision segment.
   let orderUpdated = false;
   const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
   let orderRowIndex = -1;
-  let currentStatus = 'Processing';
+  let currentStatus = LIFECYCLE.PROCESSING;
   let currentStage = 'Order Received';
   for (let i = 0; i < orderDataRows.length; i++) {
     const rowObj = {};
@@ -651,21 +681,31 @@ export async function checkOrderStock(orderId, user = 'System') {
     });
     if (parseText(rowObj['Order ID']) === orderId) {
       orderRowIndex = i;
-      currentStatus = parseText(rowObj['Order Status']) || 'Processing';
+      currentStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
       currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
       break;
     }
   }
 
-  // Closed orders always keep Order Closed stage regardless of stock
-  if (currentStatus === 'Closed') {
-    newCurrentStage = 'Order Closed';
-  }
+  let newOrderStatus = currentStatus;
+  let newCurrentStage = currentStage;
 
-  // Won is a business status from the Customers pipeline — stock calculation
-  // must not overwrite it (Material Required = Won + shortage depends on it).
-  if (currentStatus === 'Won') {
-    newOrderStatus = 'Won';
+  if (!isStockCheckProtected(currentStatus)) {
+    if (!allItemsFullyAvailable) {
+      newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
+      newCurrentStage = 'Material Required';
+    } else {
+      if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+        newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
+      }
+      newCurrentStage = 'Stock Available';
+    }
+    // Won is a business status from the Customers pipeline — preserve it.
+    if (currentStatus === LIFECYCLE.WON) {
+      newOrderStatus = LIFECYCLE.WON;
+    }
+  } else if (currentStatus === LIFECYCLE.CLOSED) {
+    newCurrentStage = 'Order Closed';
   }
 
   let statusChanged = false;
@@ -676,13 +716,23 @@ export async function checkOrderStock(orderId, user = 'System') {
     stageChanged = currentStage !== newCurrentStage;
 
     if (statusChanged || stageChanged) {
-      await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
-        'Order Status': newOrderStatus,
-        'Current Stage': newCurrentStage,
-        'Updated By': user,
-        'Updated Date': today,
-      });
-      orderUpdated = true;
+      // Safety: never write an invalid transition from stock check
+      if (statusChanged) {
+        const check = assertTransition(currentStatus, newOrderStatus);
+        if (!check.ok) {
+          newOrderStatus = currentStatus;
+          statusChanged = false;
+        }
+      }
+      if (statusChanged || stageChanged) {
+        await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
+          'Order Status': newOrderStatus,
+          'Current Stage': newCurrentStage,
+          'Updated By': user,
+          'Updated Date': today,
+        });
+        orderUpdated = true;
+      }
     }
   } else {
     errors.push('Order not found in Orders sheet');
@@ -820,15 +870,12 @@ export async function recheckOrderStock(orderId, user = 'System') {
     }
   }
 
-  // 5. Determine order stage
-  let newOrderStatus = 'Processing';
-  let newCurrentStage = allItemsFullyAvailable ? 'Stock Available' : 'Material Required';
-
-  // 6. Update order if stage/status changed
+  // 5. Load current order row, then determine stage — NEVER rewrite lifecycle
+  // for protected statuses (same protection as checkOrderStock).
   let orderUpdated = false;
   const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
   let orderRowIndex = -1;
-  let currentStatus = 'Processing';
+  let currentStatus = LIFECYCLE.PROCESSING;
   let currentStage = 'Order Received';
   for (let i = 0; i < orderDataRows.length; i++) {
     const rowObj = {};
@@ -837,21 +884,30 @@ export async function recheckOrderStock(orderId, user = 'System') {
     });
     if (parseText(rowObj['Order ID']) === orderId) {
       orderRowIndex = i;
-      currentStatus = parseText(rowObj['Order Status']) || 'Processing';
+      currentStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
       currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
       break;
     }
   }
 
-  // Closed orders always keep Order Closed stage regardless of stock
-  if (currentStatus === 'Closed') {
-    newCurrentStage = 'Order Closed';
-  }
+  let newOrderStatus = currentStatus;
+  let newCurrentStage = currentStage;
 
-  // Won is a business status from the Customers pipeline — stock calculation
-  // must not overwrite it (Material Required = Won + shortage depends on it).
-  if (currentStatus === 'Won') {
-    newOrderStatus = 'Won';
+  if (!isStockCheckProtected(currentStatus)) {
+    if (!allItemsFullyAvailable) {
+      newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
+      newCurrentStage = 'Material Required';
+    } else {
+      if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+        newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
+      }
+      newCurrentStage = 'Stock Available';
+    }
+    if (currentStatus === LIFECYCLE.WON) {
+      newOrderStatus = LIFECYCLE.WON;
+    }
+  } else if (currentStatus === LIFECYCLE.CLOSED) {
+    newCurrentStage = 'Order Closed';
   }
 
   let statusChanged = false;
@@ -862,13 +918,22 @@ export async function recheckOrderStock(orderId, user = 'System') {
     stageChanged = currentStage !== newCurrentStage;
 
     if (statusChanged || stageChanged) {
-      await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
-        'Order Status': newOrderStatus,
-        'Current Stage': newCurrentStage,
-        'Updated By': user,
-        'Updated Date': today,
-      });
-      orderUpdated = true;
+      if (statusChanged) {
+        const check = assertTransition(currentStatus, newOrderStatus);
+        if (!check.ok) {
+          newOrderStatus = currentStatus;
+          statusChanged = false;
+        }
+      }
+      if (statusChanged || stageChanged) {
+        await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
+          'Order Status': newOrderStatus,
+          'Current Stage': newCurrentStage,
+          'Updated By': user,
+          'Updated Date': today,
+        });
+        orderUpdated = true;
+      }
     }
   } else {
     errors.push('Order not found in Orders sheet');
@@ -901,9 +966,88 @@ export async function recheckOrderStock(orderId, user = 'System') {
 }
 
 /**
+ * Controlled lifecycle transition for an Order. The ONLY supported way for
+ * workflow actions (invoice/payment/dispatch/delivery/cancel) to change
+ * Order Status. Validates via the state machine and rejects terminal jumps.
+ */
+export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { allowTerminalSource = false, force = false } = {}) {
+  const today = todaySheetDate();
+  const target = normalizeLifecycle(nextStatus);
+
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+  let rowIndex = -1;
+  let currentStatus = '';
+  let currentStage = '';
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      rowIndex = i;
+      currentStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
+      currentStage = parseText(rowObj['Current Stage']) || '';
+      break;
+    }
+  }
+  if (rowIndex === -1) {
+    throw new Error('Order not found in Orders sheet');
+  }
+
+  if (currentStatus === target) {
+    return { success: true, orderId, status: currentStatus, changed: false };
+  }
+
+  // force: Complete Delivery finalizes Order → Delivered even when the
+  // Order lifecycle is out of sync (e.g. still Processing).
+  if (!allowTerminalSource && !force) {
+    const check = assertTransition(currentStatus, target);
+    if (!check.ok) {
+      return { success: false, orderId, error: check.error, status: currentStatus };
+    }
+  }
+
+  const stageByStatus = {
+    [LIFECYCLE.INVOICE]: 'Invoiced',
+    [LIFECYCLE.PAYMENT]: 'Awaiting Payment',
+    [LIFECYCLE.DISPATCH]: 'Ready to Dispatch',
+    [LIFECYCLE.DELIVERY]: 'Out for Delivery',
+    [LIFECYCLE.DELIVERED]: 'Delivered',
+    [LIFECYCLE.CANCELLED]: 'Cancelled',
+    [LIFECYCLE.MATERIAL_REQUIRED]: 'Material Required',
+    [LIFECYCLE.MATERIAL_AVAILABLE]: 'Stock Available',
+    [LIFECYCLE.PROCESSING]: 'Processing',
+  };
+
+  await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
+    'Order Status': target,
+    'Current Stage': stageByStatus[target] || currentStage || target,
+    'Updated By': user,
+    'Updated Date': today,
+  });
+
+  logActivity({
+    type: 'Order Lifecycle',
+    user,
+    message: `Order ${orderId} status: ${currentStatus} → ${target}`,
+    meta: {
+      entityType: 'Orders',
+      department: 'Orders',
+      entityId: orderId,
+      oldStatus: currentStatus,
+      newStatus: target,
+    },
+  });
+
+  return { success: true, orderId, status: target, previousStatus: currentStatus, changed: true };
+}
+
+/**
  * Updates specific fields on an Order row.
- * Allowed fields: Priority, Expected Delivery Date, Order Remark, Order Status,
+ * Order Status is NOT freely editable here — use setOrderLifecycle.
+ * Allowed fields: Priority, Expected Delivery Date, Order Remark,
  * Current Stage, Customer PO No, Customer PO Date, Sales Person, Division.
+ * A legacy 'Order Status' payload is only honored for Cancelled (cancel flow).
  */
 export async function updateOrder(orderId, updates, user = 'System') {
   const today = todaySheetDate();
@@ -919,7 +1063,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
     });
     if (parseText(rowObj['Order ID']) === orderId) {
       rowIndex = i;
-      oldStatus = parseText(rowObj['Order Status']) || '';
+      oldStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
       break;
     }
   }
@@ -929,7 +1073,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
   }
 
   const allowedFields = [
-    'Priority', 'Expected Delivery Date', 'Order Remark', 'Order Status',
+    'Priority', 'Expected Delivery Date', 'Order Remark',
     'Current Stage', 'Customer PO No', 'Customer PO Date', 'Sales Person',
     'Division', 'Payment Terms', 'Terms Of Delivery',
   ];
@@ -938,6 +1082,26 @@ export async function updateOrder(orderId, updates, user = 'System') {
   for (const field of allowedFields) {
     if (updates[field] !== undefined) {
       sanitizedUpdates[field] = updates[field];
+    }
+  }
+
+  // Free-form status changes are rejected except cancellation via legacy payload.
+  let lifecycleChanged = false;
+  if (updates['Order Status'] !== undefined) {
+    const requested = normalizeLifecycle(updates['Order Status']);
+    if (requested === LIFECYCLE.CANCELLED) {
+      if (isTerminal(oldStatus) && oldStatus !== LIFECYCLE.CANCELLED) {
+        throw new Error(`Order is ${oldStatus} and cannot be cancelled.`);
+      }
+      if (oldStatus !== LIFECYCLE.CANCELLED) {
+        sanitizedUpdates['Order Status'] = LIFECYCLE.CANCELLED;
+        sanitizedUpdates['Current Stage'] = 'Cancelled';
+        lifecycleChanged = true;
+      }
+    } else if (requested !== oldStatus) {
+      throw new Error(
+        'Order Status cannot be edited directly. Use the workflow actions (invoice, payment, dispatch, delivery) or cancel the order.'
+      );
     }
   }
 
@@ -953,7 +1117,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
   const newStatus = sanitizedUpdates['Order Status'] || oldStatus;
   if (newStatus !== oldStatus) {
     logActivity({
-      type: 'Order Updated',
+      type: lifecycleChanged ? 'Order Cancelled' : 'Order Updated',
       user,
       message: `Order ${orderId} status updated: ${oldStatus} → ${newStatus}`,
       meta: {
@@ -969,8 +1133,22 @@ export async function updateOrder(orderId, updates, user = 'System') {
   return { updated: Object.keys(sanitizedUpdates).length, orderId };
 }
 
+/** True when items may still be added/edited/deleted on this order. */
+function assertItemsEditable(order) {
+  if (!order) throw new Error('Order not found.');
+  const status = normalizeLifecycle(order.orderStatus);
+  if (status === LIFECYCLE.CANCELLED) {
+    throw new Error('Cannot modify items on a Cancelled order.');
+  }
+  if (status === LIFECYCLE.DELIVERED || status === LIFECYCLE.CLOSED) {
+    throw new Error(`Cannot modify items on a ${status} order.`);
+  }
+}
+
 /**
  * Gets order details with items and stock info for the order detail view.
+ * Also includes partial-fulfillment totals and related module references
+ * (invoice / MR) so the UI can show one lifecycle + one next action.
  */
 export async function getOrderWithItems(orderId) {
   const orders = await getOrders();
@@ -986,20 +1164,71 @@ export async function getOrderWithItems(orderId) {
       acc.totalAvailable += item.availableQty || 0;
       acc.totalReserved += item.reservedQty || 0;
       acc.totalShort += item.shortQty || 0;
+      acc.totalInvoiced += item.invoicedQty || 0;
+      acc.totalDispatched += item.dispatchedQty || 0;
+      acc.totalDelivered += item.deliveredQty || 0;
       return acc;
     },
-    { totalRequired: 0, totalAvailable: 0, totalReserved: 0, totalShort: 0 }
+    { totalRequired: 0, totalAvailable: 0, totalReserved: 0, totalShort: 0, totalInvoiced: 0, totalDispatched: 0, totalDelivered: 0 }
   );
 
   // Derive hasShortage from actual item-level data (any item not fully available = shortage)
   summary.hasShortage = summary.totalShort > 0;
+
+  // Partial fulfillment quantities
+  summary.totalPendingInvoice = Math.max(summary.totalRequired - summary.totalInvoiced, 0);
+  summary.totalPendingDelivery = Math.max(summary.totalRequired - summary.totalDelivered, 0);
+  summary.partiallyFulfilled = summary.totalInvoiced > 0 && summary.totalPendingInvoice > 0;
 
   // Derive allItemsFullyAvailable from item fulfillmentType (authoritative per-item state)
   const stockChecked = items.length > 0 && items.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '');
   summary.allItemsFullyAvailable = stockChecked && items.every((item) => item.fulfillmentType === 'Full Stock');
   summary.stockChecked = stockChecked;
 
-  return { order, items, summary };
+  // Qty still invoiceable now: min(remaining, available) per item
+  summary.invoiceableQty = items.reduce((sum, item) => {
+    const ordered = item.requiredQty || item.orderedQty || 0;
+    const invoiced = item.invoicedQty || 0;
+    const remaining = Math.max(ordered - invoiced, 0);
+    const available = item.availableQty || 0;
+    return sum + Math.min(remaining, available);
+  }, 0);
+
+  // Related module references (resolved via Order ID — status stays on Orders)
+  let invoice = null;
+  let materialRequest = null;
+  try {
+    const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
+    const active = invoiceRows
+      .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Invoice ID']))
+      .filter((r) => parseText(r['Invoice Status']).toLowerCase() !== 'cancelled');
+    if (active.length > 0) {
+      const row = active[active.length - 1];
+      invoice = {
+        invoiceId: parseText(row['Invoice ID']),
+        invoiceNumber: parseText(row['Invoice Number']),
+        invoiceStatus: parseText(row['Invoice Status']),
+        totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
+      };
+    }
+  } catch { /* invoices sheet unavailable */ }
+
+  try {
+    const mrRows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
+    const activeMr = mrRows
+      .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Material Request ID']))
+      .filter((r) => parseText(r['Status']).toLowerCase() !== 'cancelled');
+    if (activeMr.length > 0) {
+      const row = activeMr[activeMr.length - 1];
+      materialRequest = {
+        mrId: parseText(row['Material Request ID']),
+        status: parseText(row['Status']) || 'Pending',
+        shortQty: parseNumber(row['Short Qty']) || 0,
+      };
+    }
+  } catch { /* MR sheet unavailable */ }
+
+  return { order, items, summary, invoice, materialRequest };
 }
 
 /**
@@ -1191,6 +1420,7 @@ export async function addOrderItem(orderId, partNo, requiredQty, user = 'System'
   const orders = await getOrders();
   const order = orders.find((o) => o.orderId === orderId);
   if (!order) throw new Error('Order not found.');
+  assertItemsEditable(order);
 
   // Verify part exists in inventory
   const inventoryPart = await findByPartNo(partNo.trim());
@@ -1280,6 +1510,13 @@ export async function addOrderItem(orderId, partNo, requiredQty, user = 'System'
 export async function updateOrderItem(orderId, orderItemId, updates, user = 'System') {
   if (!orderId || !orderItemId) {
     throw new Error('orderId and orderItemId are required.');
+  }
+
+  // Terminal-order protection (Cancelled / Delivered / Closed)
+  {
+    const orders = await getOrders();
+    const order = orders.find((o) => o.orderId === orderId);
+    assertItemsEditable(order);
   }
 
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
@@ -1374,6 +1611,13 @@ export async function updateOrderItem(orderId, orderItemId, updates, user = 'Sys
 export async function deleteOrderItem(orderId, orderItemId, user = 'System') {
   if (!orderId || !orderItemId) {
     throw new Error('orderId and orderItemId are required.');
+  }
+
+  // Terminal-order protection (Cancelled / Delivered / Closed)
+  {
+    const orders = await getOrders();
+    const order = orders.find((o) => o.orderId === orderId);
+    assertItemsEditable(order);
   }
 
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });

@@ -199,13 +199,19 @@ async function doSyncQuotation(payload, performedBy) {
   }
 
   // ── 3. Items: create / update / skip ──
+  // Terminal protection: never mutate items on Cancelled/Delivered/Closed orders
+  const existingStatus = String(existingOrderRow?.['Order Status'] || '').trim().toLowerCase();
+  const orderTerminal = existingStatus === 'cancelled' || existingStatus === 'delivered' || existingStatus === 'closed';
+
   let existingItems = [];
-  try {
-    const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
-    existingItems = rows.filter(
-      (r) => parseText(r['Order ID']).trim() === orderIdFinal
-    );
-  } catch { /* no items yet */ }
+  if (!orderTerminal) {
+    try {
+      const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+      existingItems = rows.filter(
+        (r) => parseText(r['Order ID']).trim() === orderIdFinal
+      );
+    } catch { /* no items yet */ }
+  }
 
   const existingItemIds = existingItems.map((r) => parseText(r['Order Item ID'])).filter(Boolean);
   let itemsCreated = 0;
@@ -213,34 +219,40 @@ async function doSyncQuotation(payload, performedBy) {
   let skippedItems = 0;
   let currentExistingItemIds = [...existingItemIds];
 
-  for (let idx = 0; idx < items.length; idx++) {
-    const item = items[idx];
-    const itemIndex = item.itemIndex !== undefined ? item.itemIndex : idx;
+  if (orderTerminal) {
+    skippedItems = items.length;
+  } else {
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      const itemIndex = item.itemIndex !== undefined ? item.itemIndex : idx;
 
-    // Match existing item by Quotation No + Item Index
-    const existing = existingItems.find((r) => {
-      const ref = parseText(r['External Ref']);
-      const eIdx = parseText(r['External Item Index']);
-      return ref === quotationNo && String(eIdx) === String(itemIndex);
-    });
+      // Match existing item by Quotation No + Item Index
+      const existing = existingItems.find((r) => {
+        const ref = parseText(r['External Ref']);
+        const eIdx = parseText(r['External Item Index']);
+        return ref === quotationNo && String(eIdx) === String(itemIndex);
+      });
 
-    if (existing) {
-      // Update writable fields only — never overwrite process-only fields
-      await updateItemFields(existing, item);
-      itemsUpdated++;
-    } else {
-      const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, currentExistingItemIds);
-      currentExistingItemIds.push(itemId);
-      await createItem(itemId, orderIdFinal, customerId, item, itemIndex, quotationNo);
-      itemsCreated++;
+      if (existing) {
+        // Update writable fields only — never overwrite process-only fields
+        await updateItemFields(existing, item);
+        itemsUpdated++;
+      } else {
+        const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, currentExistingItemIds);
+        currentExistingItemIds.push(itemId);
+        await createItem(itemId, orderIdFinal, customerId, item, itemIndex, quotationNo);
+        itemsCreated++;
+      }
     }
   }
 
-  // ── 4. Auto stock check → stage set from shortage (Won status preserved) ──
-  try {
-    await checkOrderStock(orderIdFinal, performedBy);
-  } catch (err) {
-    console.warn(`[O2D] Auto stock check failed for ${orderIdFinal}:`, err.message);
+  // ── 4. Auto stock check → stage set from shortage (protected statuses preserved) ──
+  if (!orderTerminal) {
+    try {
+      await checkOrderStock(orderIdFinal, performedBy);
+    } catch (err) {
+      console.warn(`[O2D] Auto stock check failed for ${orderIdFinal}:`, err.message);
+    }
   }
 
   // ── 5. Log activity ──
@@ -288,9 +300,10 @@ async function createOrder(orderId, data) {
     'Order Value': data.orderValue || 0,
     'GST Amount': data.gstAmount || 0,
     'Total Order Amount': data.totalOrderAmount || 0,
-    // Orders are created from WON quotations — store Won so the
-    // Material Required filter (Won + shortage) can match.
-    'Order Status': 'Won',
+    // Orders are created from WON quotations, but the O2D operational
+    // status starts as Processing. Material Required accepts
+    // (Won OR Processing) + shortage during the transition.
+    'Order Status': 'Processing',
     'Current Stage': 'Order Received',
     'Created By': data.createdBy,
     'Created Date': now,
@@ -305,6 +318,14 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
   const now = new Date().toISOString();
   const rowIndex = existingRow.__rowIndex;
   if (rowIndex === undefined) return;
+
+  // Terminal protection: never touch a Cancelled/Delivered/Closed order's
+  // process fields via re-sync. External reference updates are skipped too
+  // so quotation sync can never reactivate a cancelled order.
+  const currentStatus = String(existingRow['Order Status'] || '').trim().toLowerCase();
+  if (currentStatus === 'cancelled' || currentStatus === 'delivered' || currentStatus === 'closed') {
+    return;
+  }
 
   await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
     'Customer ID': data.customerId,

@@ -6,6 +6,8 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { roleCanAct } from '@/lib/orders/orderLifecycle';
 
 const STATUS_TABS = ['All', 'Pending', 'Completed', 'Cancelled'];
 
@@ -19,7 +21,25 @@ function statusBadgeClass(status) {
   return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
+const LIFECYCLE_BADGE = {
+  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
+  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
+  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
+  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
+  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
+};
+
+function lifecycleBadgeClass(status) {
+  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
 export default function DispatchPageClient() {
+  const { role } = useSession();
   const [dispatches, setDispatches] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -29,8 +49,6 @@ export default function DispatchPageClient() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
-  const [creatingDelivery, setCreatingDelivery] = useState(false);
-  const [deliveryMessage, setDeliveryMessage] = useState('');
   const [formData, setFormData] = useState(null);
 
   const loadDispatches = useCallback(async () => {
@@ -101,35 +119,11 @@ export default function DispatchPageClient() {
     }
   }, [loadDispatchDetail]);
 
-  const handleCreateDelivery = useCallback(async (dispatchId) => {
-    if (!window.confirm('Create a delivery for this dispatch?')) {
-      return;
-    }
-    setCreatingDelivery(true);
-    setDeliveryMessage('');
-    try {
-      const res = await fetch('/api/delivery', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dispatchId }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create delivery');
-      setDeliveryMessage(`Delivery created: ${json.deliveryId}`);
-      await loadDispatchDetail(dispatchId);
-    } catch (err) {
-      setDeliveryMessage(`Error: ${err.message}`);
-    } finally {
-      setCreatingDelivery(false);
-    }
-  }, [loadDispatchDetail]);
-
   const closeDetail = useCallback(() => {
     setSelectedDispatch(null);
     setDispatchDetail(null);
     setFormData(null);
     setUpdateMessage('');
-    setDeliveryMessage('');
   }, []);
 
   const handleSaveDispatch = async () => {
@@ -138,7 +132,6 @@ export default function DispatchPageClient() {
     setUpdateMessage('');
     try {
       const updates = {
-        'Dispatch Status': formData.dispatchStatus,
         'Dispatch Number': formData.dispatchNumber,
         'Dispatch Date': formData.dispatchDate,
         'Transporter': formData.transporter,
@@ -231,6 +224,7 @@ export default function DispatchPageClient() {
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Transporter</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Order Lifecycle</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -246,6 +240,15 @@ export default function DispatchPageClient() {
                     <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.dispatchStatus))}>
                       {d.dispatchStatus}
                     </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {d.orderLifecycle ? (
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(d.orderLifecycle))}>
+                        {d.orderLifecycle}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -274,6 +277,11 @@ export default function DispatchPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Dispatch: {dispatchDetail.dispatchId}</h3>
                 <p className="text-sm text-slate-500">Order: {dispatchDetail.orderId || '—'}</p>
+                {dispatchDetail.orderLifecycle && (
+                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(dispatchDetail.orderLifecycle))}>
+                    Lifecycle: {dispatchDetail.orderLifecycle}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -294,14 +302,14 @@ export default function DispatchPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Status</label>
                       <select
                         value={formData.dispatchStatus}
-                        onChange={(e) => setFormData(prev => ({ ...prev, dispatchStatus: e.target.value }))}
-                        disabled={updating}
+                        disabled
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
                         <option value="Pending">Pending</option>
                         <option value="Completed">Completed</option>
                         <option value="Cancelled">Cancelled</option>
                       </select>
+                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Complete Dispatch only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Number</label>
@@ -446,39 +454,44 @@ export default function DispatchPageClient() {
                     </button>
                   </div>
 
-                  {dispatchDetail.dispatchStatus !== 'Cancelled' && dispatchDetail.dispatchStatus !== 'Completed' && (
+                  {/* ONE next action — Complete Dispatch (Logistics only). No Create Delivery here. */}
+                  {dispatchDetail.dispatchStatus !== 'Cancelled'
+                    && dispatchDetail.orderLifecycle === 'Dispatch'
+                    && roleCanAct('completeDispatch', role) && (
                     <div className="border-t border-slate-200 pt-4">
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="text-sm font-medium text-slate-700">Create Delivery</p>
-                          <p className="text-xs text-slate-500">Dispatch: {dispatchDetail.dispatchId}</p>
+                          <p className="text-sm font-medium text-slate-700">Complete Dispatch</p>
+                          <p className="text-xs text-slate-500">Advances Order lifecycle Dispatch → Delivery</p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleCreateDelivery(selectedDispatch)}
-                          disabled={creatingDelivery}
-                          className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 transition-colors disabled:opacity-60"
+                          onClick={() => handleUpdateDispatch(selectedDispatch, { 'Dispatch Status': 'Completed' })}
+                          disabled={updating}
+                          className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-60"
                         >
-                          {creatingDelivery ? (
-                            <>
-                              <Loader2 size={16} className="animate-spin" />
-                              Creating...
-                            </>
-                          ) : (
-                            <>
-                              <Package size={16} />
-                              Create Delivery
-                            </>
-                          )}
+                          {updating ? 'Saving...' : 'Complete Dispatch'}
                         </button>
                       </div>
-                      {deliveryMessage && (
-                        <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${deliveryMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                          {deliveryMessage}
-                        </p>
-                      )}
                     </div>
                   )}
+
+                  {dispatchDetail.dispatchStatus === 'Pending' && dispatchDetail.orderLifecycle !== 'Dispatch' && dispatchDetail.orderLifecycle !== 'Delivery' && (
+                    <div className="border-t border-slate-200 pt-4">
+                      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+                        Order lifecycle is "{dispatchDetail.orderLifecycle || 'unknown'}" — complete payment verification first.
+                      </p>
+                    </div>
+                  )}
+
+                  {dispatchDetail.orderLifecycle === 'Delivery' && (
+                    <div className="border-t border-slate-200 pt-4">
+                      <p className="rounded-lg bg-teal-50 px-3 py-2 text-xs font-medium text-teal-700 ring-1 ring-inset ring-teal-200">
+                        Dispatch ready — next action is on the Delivery page.
+                      </p>
+                    </div>
+                  )}
+
 
                   {updateMessage && (
                     <p className={`rounded-lg px-3 py-2 text-xs font-medium ${updateMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>

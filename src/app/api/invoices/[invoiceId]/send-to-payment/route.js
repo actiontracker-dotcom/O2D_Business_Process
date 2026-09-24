@@ -1,0 +1,62 @@
+export const dynamic = 'force-dynamic';
+
+import { NextResponse } from 'next/server';
+import { sendInvoiceToPayment } from '@/lib/invoices/invoicesService';
+import { createPayment } from '@/lib/payments/paymentsService';
+import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+
+/**
+ * POST /api/invoices/[invoiceId]/send-to-payment
+ *
+ * Invoice employee (or Admin) submits payment details entered on the Invoice form
+ * and hands the invoice to Accounts.
+ *
+ * Body (optional): { payment: { paymentAmount, paymentDate, paymentMode, transactionReference, bank, remark } }
+ *
+ * Steps:
+ * 1. Persist payment (existing createPayment service) when amount provided
+ * 2. Advance Order lifecycle Invoice → Payment
+ * Does NOT verify payment or move to Dispatch.
+ */
+export async function POST(request, { params }) {
+  const session = requireAuth(['Admin', 'Invoice']);
+  if (!session) return jsonError('Authentication required.', 401);
+
+  try {
+    const { invoiceId } = params;
+    if (!invoiceId) {
+      return jsonError('Invoice ID is required.', 400);
+    }
+
+    let payment = null;
+    try {
+      const body = await request.json();
+      payment = body?.payment || null;
+    } catch {
+      payment = null;
+    }
+
+    const user = session.sub || session.username || 'Admin';
+
+    let paymentResult = null;
+    if (payment && Number(payment.paymentAmount) > 0) {
+      paymentResult = await createPayment(invoiceId, payment, user);
+      if (!paymentResult.success) {
+        return jsonError(paymentResult.error, 400);
+      }
+    }
+
+    const result = await sendInvoiceToPayment(invoiceId, user);
+    if (!result.success) {
+      return jsonError(result.error, 400);
+    }
+
+    return NextResponse.json({
+      success: true,
+      ...result,
+      paymentId: paymentResult?.paymentId || null,
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

@@ -5,6 +5,8 @@ import { RefreshCw, Eye } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { roleCanAct } from '@/lib/orders/orderLifecycle';
 
 const STATUS_TABS = ['All', 'Pending', 'In Transit', 'Delivered', 'Verified', 'Completed', 'Cancelled'];
 
@@ -21,7 +23,25 @@ function statusBadgeClass(status) {
   return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
+const LIFECYCLE_BADGE = {
+  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
+  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
+  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
+  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
+  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
+};
+
+function lifecycleBadgeClass(status) {
+  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
 export default function DeliveryPageClient() {
+  const { role } = useSession();
   const [deliveries, setDeliveries] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -86,14 +106,30 @@ export default function DeliveryPageClient() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to update');
-      setUpdateMessage('Updated successfully');
+
+      // Refresh detail + list from backend so table shows persisted values.
       await loadDeliveryDetail(deliveryId);
+      await loadDeliveries();
+
+      if (updates['Delivery Status'] === 'Completed') {
+        const life = json.orderLifecycle;
+        setUpdateMessage(
+          life === 'Delivered'
+            ? 'Delivery completed — Order lifecycle set to Delivered.'
+            : `Delivery completed${life ? ` — Order lifecycle: ${life}` : ''}.`
+        );
+      } else {
+        setUpdateMessage('Updated successfully');
+      }
     } catch (err) {
       setUpdateMessage(`Error: ${err.message}`);
+      // Still refresh so a partial success (Delivery written, Order failed) is visible.
+      await loadDeliveryDetail(deliveryId).catch(() => {});
+      await loadDeliveries().catch(() => {});
     } finally {
       setUpdating(false);
     }
-  }, [loadDeliveryDetail]);
+  }, [loadDeliveryDetail, loadDeliveries]);
 
   const closeDetail = useCallback(() => {
     setSelectedDelivery(null);
@@ -108,7 +144,6 @@ export default function DeliveryPageClient() {
     setUpdateMessage('');
     try {
       const updates = {
-        'Delivery Status': formData.deliveryStatus,
         'Delivery Date': formData.deliveryDate,
         'Received By': formData.receivedBy,
         'Receiver Contact': formData.receiverContact,
@@ -122,8 +157,9 @@ export default function DeliveryPageClient() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to update');
+      await loadDeliveryDetail(selectedDelivery);
+      await loadDeliveries();
       setUpdateMessage('Updated successfully');
-      setDeliveryDetail(prev => ({ ...prev, ...formData }));
     } catch (err) {
       setUpdateMessage(`Error: ${err.message}`);
     } finally {
@@ -195,6 +231,7 @@ export default function DeliveryPageClient() {
                 <th className="px-4 py-3">Delivery Date</th>
                 <th className="px-4 py-3">Received By</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Order Lifecycle</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -210,6 +247,15 @@ export default function DeliveryPageClient() {
                     <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.deliveryStatus))}>
                       {d.deliveryStatus}
                     </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {d.orderLifecycle ? (
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(d.orderLifecycle))}>
+                        {d.orderLifecycle}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -238,6 +284,11 @@ export default function DeliveryPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Delivery: {deliveryDetail.deliveryId}</h3>
                 <p className="text-sm text-slate-500">Dispatch: {deliveryDetail.dispatchId || '—'} | Order: {deliveryDetail.orderId || '—'}</p>
+                {deliveryDetail.orderLifecycle && (
+                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(deliveryDetail.orderLifecycle))}>
+                    Lifecycle: {deliveryDetail.orderLifecycle}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -258,8 +309,7 @@ export default function DeliveryPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Delivery Status</label>
                       <select
                         value={formData.deliveryStatus}
-                        onChange={(e) => setFormData(prev => ({ ...prev, deliveryStatus: e.target.value }))}
-                        disabled={updating}
+                        disabled
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
                         <option value="Pending">Pending</option>
@@ -269,6 +319,7 @@ export default function DeliveryPageClient() {
                         <option value="Completed">Completed</option>
                         <option value="Cancelled">Cancelled</option>
                       </select>
+                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Complete Delivery only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Delivery Date</label>
@@ -335,7 +386,32 @@ export default function DeliveryPageClient() {
                     />
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-3">
+                    {/* ONE next action — Complete Delivery (Logistics only).
+                        Visible for any non-completed delivery so Complete can fix
+                        an out-of-sync Order lifecycle (e.g. still Processing). */}
+                    {deliveryDetail.deliveryStatus !== 'Cancelled'
+                      && deliveryDetail.deliveryStatus !== 'Completed'
+                      && roleCanAct('completeDelivery', role) && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateDelivery(selectedDelivery, { 'Delivery Status': 'Completed' })}
+                        disabled={updating}
+                        className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 transition-colors disabled:opacity-60"
+                      >
+                        {updating ? 'Saving...' : 'Complete Delivery'}
+                      </button>
+                    )}
+                    {deliveryDetail.deliveryStatus === 'Completed' && (
+                      <span className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                        Delivery Completed{deliveryDetail.orderLifecycle ? ` · Order ${deliveryDetail.orderLifecycle}` : ''}
+                      </span>
+                    )}
+                    {deliveryDetail.orderLifecycle && deliveryDetail.orderLifecycle !== 'Delivery' && deliveryDetail.deliveryStatus !== 'Completed' && (
+                      <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                        Lifecycle: {deliveryDetail.orderLifecycle}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={handleSaveDelivery}

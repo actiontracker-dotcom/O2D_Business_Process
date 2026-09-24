@@ -1,8 +1,10 @@
 import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
-import { parseNumber, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
+import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
+import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
+import { LIFECYCLE, normalizeLifecycle, isTerminal } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -11,10 +13,11 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializeDelivery(row) {
+function serializeDelivery(row, lifecycleMap) {
+  const orderId = parseText(row['Order ID']);
   return {
     deliveryId: parseText(row['Delivery ID']),
-    orderId: parseText(row['Order ID']),
+    orderId,
     dispatchId: parseText(row['Dispatch ID']),
     customerId: parseText(row['Customer ID']),
     deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
@@ -26,8 +29,24 @@ function serializeDelivery(row) {
     deliveryRemark: parseText(row['Delivery Remark']),
     verifiedBy: parseText(row['Verified By']),
     verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+    orderLifecycle: orderId ? (lifecycleMap?.get(orderId) || undefined) : undefined,
     __rowIndex: row.__rowIndex,
   };
+}
+
+async function buildLifecycleMap(orderIds) {
+  const map = new Map();
+  const ids = [...new Set((orderIds || []).filter(Boolean))];
+  if (ids.length === 0) return map;
+  try {
+    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const wanted = new Set(ids);
+    for (const r of rows) {
+      const oid = parseText(r['Order ID']);
+      if (oid && wanted.has(oid)) map.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+    }
+  } catch { /* omit */ }
+  return map;
 }
 
 function serializeDispatch(row) {
@@ -81,13 +100,16 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  return list.map(serializeDelivery);
+  const lifecycleMap = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
+  return list.map((row) => serializeDelivery(row, lifecycleMap));
 }
 
 export async function getDelivery(deliveryId) {
   const rows = await getRows(SHEET_NAMES.DELIVERY);
   const row = rows.find((r) => parseText(r['Delivery ID']) === deliveryId);
-  return row ? serializeDelivery(row) : null;
+  if (!row) return null;
+  const lifecycleMap = await buildLifecycleMap([parseText(row['Order ID'])]);
+  return serializeDelivery(row, lifecycleMap);
 }
 
 export async function checkDeliveryEligibility(dispatchId) {
@@ -108,6 +130,28 @@ export async function checkDeliveryEligibility(dispatchId) {
 
   if (dispatch.dispatchStatus.toLowerCase() === 'cancelled') {
     errors.push('Cannot create delivery for a cancelled Dispatch');
+  }
+
+  // Delivery requires the dispatch to be completed (workflow reached Delivery)
+  if (dispatch.dispatchStatus.toLowerCase() !== 'completed') {
+    errors.push('Dispatch must be Completed before Delivery can be created');
+  }
+
+  // Order lifecycle must be at Delivery (or later active batch stage)
+  const orderId = parseText(dispatchRow['Order ID']);
+  if (orderId) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
+      if (orderRow) {
+        const orderStatus = normalizeLifecycle(parseText(orderRow['Order Status']));
+        if (isTerminal(orderStatus)) {
+          errors.push(`Order is ${orderStatus}`);
+        } else if (orderStatus !== LIFECYCLE.DELIVERY) {
+          errors.push(`Order lifecycle is "${orderStatus}" — delivery is only available at the Delivery stage.`);
+        }
+      }
+    } catch { /* order check best-effort */ }
   }
 
   const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
@@ -265,7 +309,113 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     });
   }
 
-  const newStatus = safeUpdates['Delivery Status'] || '';
+  const newStatus = safeUpdates['Delivery Status'] || oldStatus || '';
+  const completing = ['completed', 'verified'].includes(String(newStatus).toLowerCase());
+  const wasCompleted = ['completed', 'verified'].includes(String(oldStatus).toLowerCase());
+  const wasCancelled = String(oldStatus).toLowerCase() === 'cancelled';
+
+  // Completing delivery: Delivery Status = Completed AND Order → Delivered.
+  // Both must persist; order failure is reported (no silent success).
+  if (completing && !wasCancelled) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[rowIndex][colIndex];
+    });
+    const orderId = parseText(rowObj['Order ID']);
+    const dispatchId = parseText(rowObj['Dispatch ID']);
+
+    // Credit delivered qty only on the first transition into Completed (idempotent).
+    if (!wasCompleted && orderId && dispatchId) {
+      try {
+        const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
+        const dRow = dispatchRows.find((r) => parseText(r['Dispatch ID']) === dispatchId);
+        const deliveryQty = dRow ? parseNumberOrZero(dRow['Dispatch Qty']) : 0;
+        if (deliveryQty > 0) {
+          const items = await getOrderItems(orderId);
+          let remaining = deliveryQty;
+          for (const item of items) {
+            if (remaining <= 0) break;
+            const ordered = item.requiredQty || item.orderedQty || 0;
+            const already = item.deliveredQty || 0;
+            const maxForItem = Math.max(ordered - already, 0);
+            const add = Math.min(remaining, maxForItem);
+            if (add > 0) {
+              await updateRow(SHEET_NAMES.ORDER_ITEMS, item.__rowIndex, {
+                'Delivered Qty': already + add,
+              }, { expectedIdColumn: 'Order Item ID', expectedId: item.orderItemId });
+              remaining -= add;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[delivery] Could not update Delivered Qty:', err.message);
+      }
+    }
+
+    if (orderId) {
+      let life;
+      try {
+        // force: Complete Delivery always finalizes Order → Delivered
+        // (handles out-of-sync lifecycle, e.g. still Processing).
+        life = await setOrderLifecycle(orderId, LIFECYCLE.DELIVERED, user, { force: true });
+      } catch (err) {
+        life = { success: false, error: err.message };
+      }
+
+      if (!life || !life.success) {
+        const reason = (life && life.error) || 'unknown error';
+        logActivity({
+          type: 'Delivery Completed',
+          user,
+          message: `Delivery ${deliveryId} set Completed, but Order ${orderId} lifecycle update FAILED: ${reason}`,
+          meta: {
+            entityType: 'Delivery',
+            department: 'Delivery',
+            entityId: deliveryId,
+            orderId,
+            oldStatus,
+            newStatus: String(newStatus),
+            error: reason,
+          },
+        });
+        return {
+          success: false,
+          error: `Delivery status was updated to ${newStatus}, but Order lifecycle update failed: ${reason}`,
+          deliveryId,
+          deliveryStatus: String(newStatus),
+          orderLifecycleFailed: true,
+        };
+      }
+
+      // Skip duplicate history when already Completed + already Delivered.
+      if (!(wasCompleted && life.changed === false)) {
+        logActivity({
+          type: 'Delivery Completed',
+          user,
+          message: `Delivery ${deliveryId} completed — Order ${orderId} → Delivered`,
+          meta: {
+            entityType: 'Delivery',
+            department: 'Delivery',
+            entityId: deliveryId,
+            orderId,
+            oldStatus,
+            newStatus: String(newStatus),
+            orderLifecycle: life.status,
+          },
+        });
+      }
+
+      return {
+        success: true,
+        deliveryId,
+        deliveryStatus: String(newStatus),
+        orderLifecycle: life.status,
+        orderId,
+        alreadyCompleted: wasCompleted,
+      };
+    }
+  }
+
   logActivity({
     type: 'Delivery Updated',
     user,
@@ -279,7 +429,7 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     },
   });
 
-  return { success: true, deliveryId };
+  return { success: true, deliveryId, deliveryStatus: newStatus || oldStatus };
 }
 
 export async function getDeliveryDocuments(deliveryId) {

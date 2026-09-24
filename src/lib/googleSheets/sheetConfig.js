@@ -69,6 +69,8 @@ export const TAB_SCHEMAS = {
     // Order-level arrangement + delivery details (appended additively — see ensureColumns)
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+    // MR form-completion flag (appended additively — NOT an approval status)
+    'Details Completed',
   ],
   [SHEET_NAMES.PURCHASE_ORDERS]: [
     'Purchase Order ID', 'PO Number', 'Material Request ID', 'Supplier ID',

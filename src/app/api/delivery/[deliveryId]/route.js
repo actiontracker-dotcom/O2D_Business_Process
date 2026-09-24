@@ -46,7 +46,12 @@ export async function PATCH(request, { params }) {
     const result = await updateDelivery(deliveryId, updates, session.sub || 'Admin');
 
     if (!result.success) {
-      return jsonError(result.error, 400);
+      // e.g. Delivery written but Order lifecycle failed — surface partial failure
+      return jsonError(result.error, 400, {
+        deliveryId: result.deliveryId,
+        deliveryStatus: result.deliveryStatus,
+        orderLifecycleFailed: !!result.orderLifecycleFailed,
+      });
     }
 
     return NextResponse.json({ success: true, ...result });

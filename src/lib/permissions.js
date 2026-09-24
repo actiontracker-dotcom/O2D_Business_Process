@@ -53,10 +53,12 @@ export const PAGE_PERMISSIONS = {
  */
 export const API_READ_PERMISSIONS = {
   Admin: ['*'],
-  Accounts: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard'],
-  Logistics: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/dispatch', '/api/delivery', '/api/inventory', '/api/otd-dashboard'],
-  Invoice: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard'],
-  Order: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/material-requests', '/api/inventory', '/api/otd-dashboard'],
+  Accounts: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  Logistics: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/dispatch', '/api/delivery', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  Invoice: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  // Order role reads invoices/dispatch/delivery ONLY to display the common
+  // lifecycle status + related IDs on their Order rows — no write access.
+  Order: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/material-requests', '/api/invoices', '/api/payments', '/api/dispatch', '/api/delivery', '/api/inventory', '/api/otd-dashboard'],
 };
 
 /**
@@ -75,10 +77,14 @@ export const API_WRITE_PERMISSIONS = {
   '/api/purchase-orders/*': ['Admin', 'Order'],
   '/api/oem-orders': ['Admin', 'Order'],
   '/api/oem-orders/*': ['Admin', 'Order'],
-  '/api/invoices': ['Admin', 'Accounts', 'Invoice'],
+  // Order role may CREATE an invoice from the Order workflow (stock available);
+  // full invoice edit remains Invoice/Accounts/Admin.
+  '/api/invoices': ['Admin', 'Accounts', 'Invoice', 'Order'],
   '/api/invoices/*': ['Admin', 'Accounts', 'Invoice'],
+  '/api/invoices/*/send-to-payment': ['Admin', 'Invoice'],
   '/api/payments': ['Admin', 'Accounts'],
   '/api/payments/*': ['Admin', 'Accounts'],
+  '/api/payments/*/verify': ['Admin', 'Accounts'],
   '/api/dispatch': ['Admin', 'Logistics'],
   '/api/dispatch/*': ['Admin', 'Logistics'],
   '/api/delivery': ['Admin', 'Logistics'],

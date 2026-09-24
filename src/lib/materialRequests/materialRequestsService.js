@@ -7,15 +7,24 @@ import { getOrderWithItems } from '@/lib/orders/ordersService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Additive columns for order-level arrangement + delivery details. Added lazily and
-// idempotently via ensureColumns — never reorders or rewrites existing columns.
+// Additive columns for order-level arrangement + delivery details and the
+// form-completion flag. Added lazily and idempotently via ensureColumns —
+// never reorders or rewrites existing columns.
 const MR_NEW_COLUMNS = [
   'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
   'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+  'Details Completed',
 ];
 const MR_ARRANGEMENT_FIELDS = MR_NEW_COLUMNS;
 const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date'];
 const MR_TEXT_FIELDS = ['Arranging From', 'Arrangement Order Number', 'Delivery Under', 'Tracking ID', 'Estimated Time Arrival'];
+// Legacy fallback: rows saved before the "Details Completed" flag existed can
+// only be judged by whether any form field the MR edit writes was ever filled in.
+const MR_COMPLETION_SOURCE_FIELDS = [
+  'Required By Date', 'Admin Remark',
+  'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
+  'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+];
 
 function todaySheetDate() {
   const d = new Date();
@@ -34,7 +43,21 @@ function rowToObject(rowArray, headerIndex) {
   return rowObj;
 }
 
-function serializeMaterialRequest(row, orderCustomerMap) {
+/**
+ * Completion state of the MR form/details (NOT an approval status).
+ * - Explicit "Details Completed" flag wins when present.
+ * - Legacy rows (flag empty/absent) fall back to: any previously-editable
+ *   form field non-empty => the form was saved at some point => completed.
+ *   Viewing never writes, so this can never flip state on its own.
+ */
+function isDetailsCompleted(row) {
+  const flag = parseText(row['Details Completed']).toLowerCase();
+  if (flag === 'yes' || flag === 'true' || flag === '1') return true;
+  if (flag === 'no' || flag === 'false' || flag === '0') return false;
+  return MR_COMPLETION_SOURCE_FIELDS.some((field) => parseText(row[field]) !== '');
+}
+
+function serializeMaterialRequest(row, orderCustomerMap, lifecycleMap) {
   const orderId = parseText(row['Order ID']);
   const orderItemId = parseText(row['Order Item ID']);
   const partNo = parseText(row['Part No']);
@@ -65,6 +88,10 @@ function serializeMaterialRequest(row, orderCustomerMap) {
     deliveryUnder: parseText(row['Delivery Under']),
     trackingId: parseText(row['Tracking ID']),
     estimatedTimeArrival: parseText(row['Estimated Time Arrival']),
+    // Form-completion state (drives red/green View) — never an approval status.
+    detailsCompleted: isDetailsCompleted(row),
+    // Common Order lifecycle resolved via Order ID — MR status is NOT the order lifecycle
+    orderLifecycle: (lifecycleMap && orderId) ? (lifecycleMap.get(orderId) || undefined) : undefined,
     // Order-level MRs carry no single part; legacy part-level rows do.
     isOrderLevel: !orderItemId && !partNo,
     __rowIndex: row.__rowIndex,
@@ -73,6 +100,7 @@ function serializeMaterialRequest(row, orderCustomerMap) {
 
 async function buildOrderCustomerMap() {
   const orderCustomerMap = new Map();
+  const lifecycleMap = new Map();
   try {
     const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
     for (const row of dataRows) {
@@ -80,9 +108,10 @@ async function buildOrderCustomerMap() {
       const oid = parseText(rowObj['Order ID']);
       const cname = parseText(rowObj['Customer Name']);
       if (oid && cname) orderCustomerMap.set(oid, cname);
+      if (oid) lifecycleMap.set(oid, parseText(rowObj['Order Status']) || 'Processing');
     }
   } catch (_) { /* ignore — customer name will show as — */ }
-  return orderCustomerMap;
+  return { orderCustomerMap, lifecycleMap };
 }
 
 export async function getMaterialRequests({ status } = {}) {
@@ -94,7 +123,7 @@ export async function getMaterialRequests({ status } = {}) {
     list = list.filter((r) => parseText(r['Status']).toLowerCase() === wanted);
   }
 
-  const orderCustomerMap = await buildOrderCustomerMap();
+  const { orderCustomerMap, lifecycleMap } = await buildOrderCustomerMap();
 
   list.sort((a, b) => {
     const dateA = normalizeExcelDate(a['Request Date']) || '';
@@ -102,7 +131,7 @@ export async function getMaterialRequests({ status } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  return list.map((row) => serializeMaterialRequest(row, orderCustomerMap));
+  return list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
 }
 
 /**
@@ -134,7 +163,11 @@ export async function getMaterialRequest(mrId) {
     } catch (_) { /* keep MR readable even if the order lookup fails */ }
   }
 
-  const serialized = serializeMaterialRequest(row, new Map(orderId ? [[orderId, customerName]] : []));
+  const serialized = serializeMaterialRequest(
+    row,
+    new Map(orderId ? [[orderId, customerName]] : []),
+    new Map(orderId && order ? [[orderId, order.orderStatus]] : [])
+  );
   return { ...serialized, customerName, order, items, summary };
 }
 
@@ -187,6 +220,11 @@ export async function createMaterialRequest(orderId, user = 'System') {
 
   const { order, items, summary } = orderData;
 
+  // Terminal-order protection — never raise MR on Cancelled/Delivered/Closed
+  if (['Cancelled', 'Delivered', 'Closed'].includes(order.orderStatus)) {
+    return { success: false, error: `Order is ${order.orderStatus} — cannot create a Material Request.` };
+  }
+
   if (!items || items.length === 0) {
     return { success: false, error: 'Order has no items. Nothing to request.' };
   }
@@ -238,6 +276,7 @@ export async function createMaterialRequest(orderId, user = 'System') {
     'Delivery Under': '',
     'Tracking ID': '',
     'Estimated Time Arrival': '',
+    'Details Completed': 'No',
   };
 
   await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, [mrRow]);
@@ -299,6 +338,7 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     'Required By Date', 'Admin Status', 'Admin Remark', 'Status',
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+    'Details Completed',
   ];
   const safeUpdates = {};
 
@@ -306,6 +346,13 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     if (allowedFields.includes(key)) {
       safeUpdates[key] = value;
     }
+  }
+
+  // Normalize the completion flag to a stable 'Yes' / 'No' cell value.
+  if ('Details Completed' in safeUpdates) {
+    const rawFlag = safeUpdates['Details Completed'];
+    const truthy = rawFlag === true || /^(yes|true|1)$/i.test(String(rawFlag ?? '').trim());
+    safeUpdates['Details Completed'] = truthy ? 'Yes' : 'No';
   }
 
   // Validate dates when provided (empty string = clear, allowed).

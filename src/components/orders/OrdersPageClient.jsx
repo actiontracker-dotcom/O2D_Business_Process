@@ -1,21 +1,43 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Truck, PackageCheck, Plus, Pencil, Trash2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { LIFECYCLE, normalizeLifecycle, roleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Ready', 'Completed', 'Cancelled'];
+const STATUS_TABS = [
+  'All Orders',
+  LIFECYCLE.PROCESSING,
+  LIFECYCLE.MATERIAL_REQUIRED,
+  LIFECYCLE.MATERIAL_AVAILABLE,
+  LIFECYCLE.INVOICE,
+  LIFECYCLE.PAYMENT,
+  LIFECYCLE.DISPATCH,
+  LIFECYCLE.DELIVERY,
+  LIFECYCLE.DELIVERED,
+  LIFECYCLE.CANCELLED,
+];
 
 const STATUS_BADGE = {
   Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  Won: 'bg-amber-50 text-amber-700 ring-amber-200',
   'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
+  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   Ready: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
+  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
+  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
   Completed: 'bg-slate-100 text-slate-700 ring-slate-300',
   Cancelled: 'bg-red-50 text-red-700 ring-red-200',
+  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
 };
 
 const FULFILLMENT_BADGE = {
@@ -50,10 +72,44 @@ function fulfillmentBadgeClass(type) {
 }
 
 function itemStatusBadgeClass(status) {
-  return ITEM_STATUS_BADGE[status] || 'bg-slate-50 text-slate-600 ring-slate-200';
+  return ITEM_STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
+/**
+ * Order-page next-action label only. Downstream work (Send to Payment, Verify
+ * Payment, Dispatch, Delivery) belongs to those department pages — never here.
+ */
+function orderPageNextAction(status) {
+  const s = normalizeLifecycle(status);
+  switch (s) {
+    case LIFECYCLE.PROCESSING:
+    case LIFECYCLE.WON:
+      return 'Create Invoice or Create MR';
+    case LIFECYCLE.MATERIAL_REQUIRED:
+      return 'Create MR or Invoice Available';
+    case LIFECYCLE.MATERIAL_AVAILABLE:
+      return 'Create Invoice';
+    case LIFECYCLE.INVOICE:
+      return 'Waiting for Invoice Department';
+    case LIFECYCLE.PAYMENT:
+      return 'Waiting for Accounts (Payment)';
+    case LIFECYCLE.DISPATCH:
+      return 'Waiting for Logistics (Dispatch)';
+    case LIFECYCLE.DELIVERY:
+      return 'Waiting for Logistics (Delivery)';
+    case LIFECYCLE.DELIVERED:
+      return 'Completed';
+    case LIFECYCLE.CANCELLED:
+      return 'Cancelled';
+    case LIFECYCLE.CLOSED:
+      return 'Closed';
+    default:
+      return '';
+  }
 }
 
 export default function OrdersPageClient() {
+  const { role } = useSession();
   const [orders, setOrders] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -72,12 +128,8 @@ export default function OrdersPageClient() {
   const [recheckMessage, setRecheckMessage] = useState('');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [invoiceMessage, setInvoiceMessage] = useState('');
-  const [creatingDispatch, setCreatingDispatch] = useState(false);
-  const [dispatchMessage, setDispatchMessage] = useState('');
-  const [orderDispatches, setOrderDispatches] = useState([]);
-  const [orderDeliveries, setOrderDeliveries] = useState([]);
-  const [creatingDelivery, setCreatingDelivery] = useState(false);
-  const [deliveryMessage, setDeliveryMessage] = useState('');
+  const [contextMenu, setContextMenu] = useState(null);
+  const contextMenuRef = useRef(null);
   const [closingOrder, setClosingOrder] = useState(false);
   const [closureMessage, setClosureMessage] = useState('');
   const [closureEligibility, setClosureEligibility] = useState(null);
@@ -145,8 +197,6 @@ export default function OrdersPageClient() {
     setClosureEligibility(null);
     setClosureMessage('');
     setInvoiceMessage('');
-    setDispatchMessage('');
-    setDeliveryMessage('');
     setOrderMR(null);
     setMrActionMessage('');
     try {
@@ -157,12 +207,6 @@ export default function OrdersPageClient() {
       setSelectedOrder(orderId);
       setDetailError(null);
       await loadOrderMR(orderId);
-      const [dispatchRes, deliveryRes] = await Promise.all([
-        fetch(`/api/dispatch?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
-        fetch(`/api/delivery?orderId=${orderId}`).then((r) => r.json()).catch(() => ({ data: [] })),
-      ]);
-      setOrderDispatches(dispatchRes.data || []);
-      setOrderDeliveries(deliveryRes.data || []);
 
       // Auto stock check if not yet checked (fallback for orders created before auto-check was added)
       const stockNotChecked = !(json.data?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== ''));
@@ -326,96 +370,6 @@ export default function OrdersPageClient() {
     }
   }, [loadOrderDetail]);
 
-  const handleCreateDispatch = useCallback(async (orderId) => {
-    if (!window.confirm('Create a dispatch for this order?')) {
-      return;
-    }
-    setCreatingDispatch(true);
-    setDispatchMessage('');
-    try {
-      const totalQty = orderDetail?.items?.reduce((sum, item) => sum + (item.orderedQty || item.requiredQty || 0), 0) || 0;
-      if (totalQty <= 0) {
-        throw new Error('Cannot dispatch: total quantity is 0');
-      }
-      const invoiceRes = await fetch(`/api/invoices?orderId=${orderId}`);
-      const invoiceJson = await invoiceRes.json();
-      const invoice = invoiceJson.data?.[0];
-      if (!invoice) throw new Error('No active invoice found for this order. Create an invoice first.');
-      if (invoice.invoiceStatus === 'Cancelled') throw new Error('Invoice is cancelled. Cannot dispatch against a cancelled invoice.');
-      const res = await fetch('/api/dispatch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, invoiceId: invoice.invoiceId, dispatchQty: totalQty }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'Failed to create dispatch');
-      }
-      setDispatchMessage(`Dispatch created: ${json.dispatchId}`);
-      await loadOrderDetail(orderId);
-    } catch (err) {
-      setDispatchMessage(`Error: ${err.message}`);
-    } finally {
-      setCreatingDispatch(false);
-    }
-  }, [loadOrderDetail, orderDetail]);
-
-  const handleCreateDelivery = useCallback(async (dispatchId) => {
-    if (!window.confirm('Mark this dispatch as delivered?')) {
-      return;
-    }
-    setCreatingDelivery(true);
-    setDeliveryMessage('');
-    try {
-      const res = await fetch('/api/delivery', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dispatchId }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'Failed to create delivery');
-      }
-      setDeliveryMessage(`Delivery created: ${json.deliveryId}`);
-      await loadOrderDetail(selectedOrder);
-    } catch (err) {
-      setDeliveryMessage(`Error: ${err.message}`);
-    } finally {
-      setCreatingDelivery(false);
-    }
-  }, [loadOrderDetail, selectedOrder]);
-
-  const handleUpdateDispatch = useCallback(async (dispatchId, updates) => {
-    try {
-      const res = await fetch(`/api/dispatch/${dispatchId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to update dispatch');
-      await loadOrderDetail(selectedOrder);
-    } catch (err) {
-      setDispatchMessage(`Error: ${err.message}`);
-    }
-  }, [loadOrderDetail, selectedOrder]);
-
-  const handleUpdateDelivery = useCallback(async (deliveryId, updates) => {
-    try {
-      const res = await fetch(`/api/delivery/${deliveryId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to update delivery');
-      setDeliveryMessage('Delivery updated');
-      await loadOrderDetail(selectedOrder);
-    } catch (err) {
-      setDeliveryMessage(`Error: ${err.message}`);
-    }
-  }, [loadOrderDetail, selectedOrder]);
-
   const checkClosureEligibility = useCallback(async (orderId) => {
     setCheckingClosure(true);
     setClosureMessage('');
@@ -468,13 +422,46 @@ export default function OrdersPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to cancel order');
       setCancelMessage('Order cancelled successfully');
-      await loadOrderDetail(orderId);
+      if (selectedOrder === orderId) {
+        await loadOrderDetail(orderId);
+      } else {
+        await loadOrders();
+      }
     } catch (err) {
       setCancelMessage(`Error: ${err.message}`);
     } finally {
       setCancellingOrder(false);
     }
-  }, [loadOrderDetail]);
+  }, [loadOrderDetail, loadOrders, selectedOrder]);
+
+  // Row right-click / ⋮ menu — Cancel Order only (no workflow buttons on Order page)
+  const openContextMenu = useCallback((event, orderId) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const MENU_WIDTH = 150;
+    const MENU_HEIGHT = 44;
+    const PAD = 8;
+    const x = Math.min(event.clientX, window.innerWidth - MENU_WIDTH - PAD);
+    const y = Math.min(event.clientY, window.innerHeight - MENU_HEIGHT - PAD);
+    setContextMenu({ orderId, x: Math.max(PAD, x), y: Math.max(PAD, y) });
+  }, []);
+
+  useEffect(() => {
+    if (!contextMenu) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    const onMouseDown = (e) => {
+      if (contextMenuRef.current && contextMenuRef.current.contains(e.target)) return;
+      setContextMenu(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [contextMenu]);
 
   const openAddItem = useCallback(() => {
     setEditingItem(null);
@@ -549,10 +536,6 @@ export default function OrdersPageClient() {
     setStockCheckMessage('');
     setRecheckMessage('');
     setInvoiceMessage('');
-    setDispatchMessage('');
-    setDeliveryMessage('');
-    setOrderDispatches([]);
-    setOrderDeliveries([]);
     setClosureMessage('');
     setClosureEligibility(null);
     setOrderMR(null);
@@ -597,7 +580,7 @@ export default function OrdersPageClient() {
     return () => { document.body.style.overflow = ''; };
   }, [selectedOrder]);
 
-  // Fix G: Check if stock was actually checked — fulfillmentType is only populated by checkOrderStock/recheckOrderStock
+  // Fix G: Check if stock was actually checked — fulfillmentType is only populated by checkOrderStock/recheckStock
   const hasStockBeenChecked = orderDetail?.summary?.stockChecked ?? (orderDetail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== '') ?? false);
   const allItemsFullyAvailable = orderDetail?.summary?.allItemsFullyAvailable ?? false;
   const stockStatusText = orderDetail?.summary?.hasShortage
@@ -608,10 +591,28 @@ export default function OrdersPageClient() {
         ? 'Partial Stock'
         : 'Pending Stock Check';
 
+  const lifecycleStatus = orderDetail?.order?.orderStatus || '';
+  const lifecycleTerminal = isTerminal(lifecycleStatus);
+  const invoiceableQty = orderDetail?.summary?.invoiceableQty ?? 0;
+  const canInvoiceStatus = INVOICEABLE_STATUSES.has(lifecycleStatus);
+  const canMRStatus = PRE_INVOICE_STATUSES.has(lifecycleStatus);
+  const nextAction = orderPageNextAction(lifecycleStatus);
+  const existingInvoice = orderDetail?.invoice || null;
+
+  const can = (action) => roleCanAct(action, role);
+  const showCreateInvoice = canInvoiceStatus && hasStockBeenChecked && invoiceableQty > 0 && can('createInvoice');
+  const showCreateMR = canMRStatus && orderDetail?.summary?.hasShortage && can('createMR');
+  const showInvoiceInfo = !!existingInvoice && (lifecycleStatus === LIFECYCLE.INVOICE || !!invoiceableQty || canInvoiceStatus);
+  const canCancelRow = can('cancelOrder');
+  const canEditItems = !lifecycleTerminal;
+
   // Fix ISSUE 2: Closure only relevant after stock has been checked and items are ready
   const canShowClosure = orderDetail?.order &&
-    orderDetail.order.orderStatus !== 'Closed' &&
-    orderDetail.order.orderStatus !== 'Cancelled' &&
+    !lifecycleTerminal &&
+    lifecycleStatus !== LIFECYCLE.INVOICE &&
+    lifecycleStatus !== LIFECYCLE.PAYMENT &&
+    lifecycleStatus !== LIFECYCLE.DISPATCH &&
+    lifecycleStatus !== LIFECYCLE.DELIVERY &&
     orderDetail.order.currentStage !== 'Order Received' &&
     orderDetail.order.currentStage !== 'Material Required';
 
@@ -660,13 +661,17 @@ export default function OrdersPageClient() {
         <ErrorState message={error} onRetry={() => loadOrders()} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={9} />
+          <TableSkeleton rows={8} cols={10} />
         </div>
       ) : !orders || orders.length === 0 ? (
         <div className="table-shell">
           <EmptyState
             title={activeTab === 'All Orders' ? 'No orders yet' : `No orders in "${activeTab}"`}
-            description="Orders are created automatically from Customers records with Order Status = Won."
+            description={
+              activeTab === 'Material Required'
+                ? 'Orders with material shortage appear here.'
+                : 'Orders are created automatically from Customers records with Order Status = Won.'
+            }
           />
         </div>
       ) : (
@@ -683,11 +688,17 @@ export default function OrdersPageClient() {
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Stage</th>
                 <th className="px-4 py-3">Expected Delivery</th>
+                <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {orders.map((order) => (
-                <tr key={order.orderId} className="hover:bg-slate-50 cursor-pointer" onClick={() => loadOrderDetail(order.orderId)}>
+                <tr
+                  key={order.orderId}
+                  className="hover:bg-slate-50 cursor-pointer"
+                  onClick={() => loadOrderDetail(order.orderId)}
+                  onContextMenu={(e) => openContextMenu(e, order.orderId)}
+                >
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{order.orderId}</td>
                   <td className="px-4 py-3 text-slate-700">{order.customerName || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{order.quotationNo || '—'}</td>
@@ -702,6 +713,27 @@ export default function OrdersPageClient() {
                   <td className="px-4 py-3 text-slate-600">{order.currentStage || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {order.expectedDeliveryDate ? formatDisplayDate(order.expectedDeliveryDate) : '—'}
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      aria-label="Row actions"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openContextMenu(
+                          {
+                            preventDefault: () => {},
+                            stopPropagation: () => {},
+                            clientX: rect.right,
+                            clientY: rect.bottom,
+                          },
+                          order.orderId
+                        );
+                      }}
+                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    >
+                      <MoreVertical size={16} />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -775,16 +807,38 @@ export default function OrdersPageClient() {
                     <p className="font-medium">{orderDetail.order.quotationNo || '—'}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-slate-500">Status</p>
+                    <p className="text-xs text-slate-500">Lifecycle Status</p>
                     <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(orderDetail.order.orderStatus))}>
                       {orderDetail.order.orderStatus}
                     </span>
                   </div>
                   <div>
-                    <p className="text-xs text-slate-500">Stage</p>
-                    <span className="font-medium text-slate-700">{orderDetail.order.currentStage || '—'}</span>
+                    <p className="text-xs text-slate-500">Next Action</p>
+                    <span className="font-medium text-slate-700">{nextAction || '—'}</span>
                   </div>
                 </div>
+
+                {/* Fulfillment progress (partial batches) */}
+                {orderDetail.summary && (
+                  <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-white grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                    <div className="text-center p-2 bg-blue-50 rounded-lg">
+                      <p className="text-[10px] text-blue-700">Invoiced</p>
+                      <p className="font-bold text-blue-900">{formatNumber(orderDetail.summary.totalInvoiced || 0)}</p>
+                    </div>
+                    <div className="text-center p-2 bg-indigo-50 rounded-lg">
+                      <p className="text-[10px] text-indigo-700">Dispatched</p>
+                      <p className="font-bold text-indigo-900">{formatNumber(orderDetail.summary.totalDispatched || 0)}</p>
+                    </div>
+                    <div className="text-center p-2 bg-teal-50 rounded-lg">
+                      <p className="text-[10px] text-teal-700">Delivered</p>
+                      <p className="font-bold text-teal-900">{formatNumber(orderDetail.summary.totalDelivered || 0)}</p>
+                    </div>
+                    <div className="text-center p-2 bg-amber-50 rounded-lg">
+                      <p className="text-[10px] text-amber-700">Invoiceable Now</p>
+                      <p className="font-bold text-amber-900">{formatNumber(invoiceableQty)}</p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Stock Summary */}
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-white grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-4 text-sm">
@@ -813,9 +867,7 @@ export default function OrdersPageClient() {
                 </div>
 
                 {/* Material Required — ONE order-level Create MR action */}
-                {(orderDetail.summary.hasShortage || orderMR) &&
-                  orderDetail.order.orderStatus !== 'Cancelled' &&
-                  orderDetail.order.orderStatus !== 'Closed' && (
+                {(showCreateMR || orderMR) && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-rose-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
@@ -854,12 +906,14 @@ export default function OrdersPageClient() {
                   </div>
                 )}
 
-                {/* Billing Action — Fix H: require all items fully available for billing readiness */}
-                {allItemsFullyAvailable && hasStockBeenChecked && orderDetail.items.length > 0 && orderDetail.order.currentStage !== 'Order Received' && (orderDetail.order.orderStatus === 'Processing' || orderDetail.order.orderStatus === 'Ready' || orderDetail.order.orderStatus === 'Won') && (
+                {/* Lifecycle next action — Create Invoice (full or partial available qty) */}
+                {showCreateInvoice && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-emerald-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
-                        <p className="text-sm font-medium text-emerald-800">All items are Ready for billing</p>
+                        <p className="text-sm font-medium text-emerald-800">
+                          {allItemsFullyAvailable ? 'All items are Ready for billing' : `Invoice available qty: ${formatNumber(invoiceableQty)} (partial fulfillment)`}
+                        </p>
                         <p className="text-xs text-emerald-600">Order value: {formatCurrency(orderDetail.order.totalOrderAmount)}</p>
                       </div>
                       <button
@@ -889,148 +943,26 @@ export default function OrdersPageClient() {
                   </div>
                 )}
 
-                {/* Dispatch Action — Fix I: check invoice exists */}
-                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && (
+                {/* Invoice created (read-only info) — no Send to Payment on Order page */}
+                {showInvoiceInfo && (
                   <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-blue-50">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                       <div>
-                        <p className="text-sm font-medium text-blue-800">Dispatch Management</p>
-                        <p className="text-xs text-blue-600 truncate">Order: {orderDetail.order.orderId} | Status: {orderDetail.order.orderStatus}</p>
+                        <p className="text-sm font-medium text-blue-800">
+                          Invoice Created / {existingInvoice?.invoiceNumber || existingInvoice?.invoiceId || ''}
+                        </p>
+                        <p className="text-xs text-blue-600">
+                          Status: {existingInvoice?.invoiceStatus || '—'}
+                          {' · '}
+                          Waiting for Invoice Department
+                          {invoiceableQty > 0 ? ` · Remaining invoiceable qty: ${formatNumber(invoiceableQty)}` : ''}
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCreateDispatch(selectedOrder)}
-                        disabled={creatingDispatch}
-                        className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-60"
-                      >
-                        {creatingDispatch ? (
-                          <>
-                            <Loader2 size={16} className="animate-spin" />
-                            Creating...
-                          </>
-                        ) : (
-                          <>
-                            <Truck size={16} />
-                            Create Dispatch
-                          </>
-                        )}
-                      </button>
                     </div>
-                    {dispatchMessage && (
-                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${dispatchMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
-                        {dispatchMessage}
+                    {invoiceMessage && (
+                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${invoiceMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {invoiceMessage}
                       </p>
-                    )}
-                    {orderDispatches.length > 0 && (
-                      <div className="mt-3 space-y-2">
-                        {orderDispatches.map((d) => (
-                          <div key={d.dispatchId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white p-3 ring-1 ring-inset ring-blue-200">
-                            <div className="text-xs space-y-1">
-                              <p className="font-medium text-blue-900">{d.dispatchNumber || d.dispatchId}</p>
-                              <p className="text-blue-700">Status: <span className="font-medium">{d.dispatchStatus}</span>{d.transporter ? ` | ${d.transporter}` : ''}{d.vehicleNumber ? ` | ${d.vehicleNumber}` : ''}</p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {d.dispatchStatus === 'Pending' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateDispatch(d.dispatchId, { 'Dispatch Status': 'Completed' })}
-                                  className="rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
-                                >
-                                  Mark Completed
-                                </button>
-                              )}
-                              {d.dispatchStatus === 'Completed' && (
-                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Completed</span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Delivery Action */}
-                {orderDetail.order.orderStatus !== 'Completed' && orderDetail.order.orderStatus !== 'Cancelled' && (
-                  <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-teal-50">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-teal-800">Delivery Management</p>
-                        <p className="text-xs text-teal-600">Track delivery status and proof of delivery</p>
-                      </div>
-                      {orderDispatches.some((d) => d.dispatchStatus === 'Completed') && !orderDeliveries.some((d) => d.deliveryStatus !== 'Cancelled') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const completedDispatch = orderDispatches.find((d) => d.dispatchStatus === 'Completed');
-                            if (completedDispatch) handleCreateDelivery(completedDispatch.dispatchId);
-                          }}
-                          disabled={creatingDelivery}
-                          className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 transition-colors disabled:opacity-60"
-                        >
-                          {creatingDelivery ? (
-                            <>
-                              <Loader2 size={16} className="animate-spin" />
-                              Creating...
-                            </>
-                          ) : (
-                            <>
-                              <PackageCheck size={16} />
-                              Create Delivery
-                            </>
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    {deliveryMessage && (
-                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${deliveryMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-teal-100 text-teal-700'}`}>
-                        {deliveryMessage}
-                      </p>
-                    )}
-                    {orderDeliveries.length > 0 && (
-                      <div className="mt-3 space-y-2">
-                        {orderDeliveries.map((dl) => (
-                          <div key={dl.deliveryId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white p-3 ring-1 ring-inset ring-teal-200">
-                            <div className="text-xs space-y-1">
-                              <p className="font-medium text-teal-900">{dl.deliveryId}</p>
-                              <p className="text-teal-700">Status: <span className="font-medium">{dl.deliveryStatus}</span>{dl.receivedBy ? ` | Received by: ${dl.receivedBy}` : ''}</p>
-                              {dl.podNumber && <p className="text-teal-600">POD: {dl.podNumber}</p>}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {dl.deliveryStatus === 'Pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Completed' })}
-                                    className="rounded bg-teal-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-teal-700"
-                                  >
-                                    Mark Completed
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Verified' })}
-                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
-                                  >
-                                    Verify
-                                  </button>
-                                </>
-                              )}
-                              {dl.deliveryStatus === 'Completed' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateDelivery(dl.deliveryId, { 'Delivery Status': 'Verified' })}
-                                  className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
-                                >
-                                  Verify
-                                </button>
-                              )}
-                              {dl.deliveryStatus === 'Verified' && (
-                                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Verified</span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
                     )}
                   </div>
                 )}
@@ -1102,43 +1034,12 @@ export default function OrdersPageClient() {
                   </div>
                 )}
 
-                {/* Cancel Order Action */}
-                {orderDetail.order.orderStatus !== 'Cancelled' && orderDetail.order.orderStatus !== 'Closed' && (
-                  <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-red-50">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-medium text-red-800">Cancel Order</p>
-                        <p className="text-xs text-red-600">This will stop sync from recreating this order</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCancelOrder(selectedOrder)}
-                        disabled={cancellingOrder}
-                        className="flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors disabled:opacity-60"
-                      >
-                        {cancellingOrder ? (
-                          <>
-                            <Loader2 size={16} className="animate-spin" />
-                            Cancelling...
-                          </>
-                        ) : (
-                          'Cancel Order'
-                        )}
-                      </button>
-                    </div>
-                    {cancelMessage && (
-                      <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-medium ${cancelMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                        {cancelMessage}
-                      </p>
-                    )}
-                  </div>
-                )}
-
                 {/* Items Table */}
                 <div className="px-4 sm:px-6 py-4">
                   {orderDetail.items.length === 0 ? (
                     <div className="text-center py-6">
                       <EmptyState title="No items" description="This order has no line items." />
+                      {canEditItems && (
                       <button
                         type="button"
                         onClick={openAddItem}
@@ -1147,12 +1048,14 @@ export default function OrdersPageClient() {
                         <Plus size={14} />
                         Add First Item
                       </button>
+                      )}
                     </div>
                   ) : (
                     <>
                       <div className="flex items-center justify-between mb-3">
                         <h4 className="font-medium text-slate-800">Order Items ({orderDetail.items.length})</h4>
                         <div className="flex items-center gap-2">
+                          {canEditItems && (
                           <button
                             type="button"
                             onClick={openAddItem}
@@ -1161,7 +1064,8 @@ export default function OrdersPageClient() {
                             <Plus size={14} />
                             Add Item
                           </button>
-                          {!hasStockBeenChecked ? (
+                          )}
+                          {canEditItems && (!hasStockBeenChecked ? (
                             <button
                               type="button"
                               onClick={() => handleCheckStock(selectedOrder)}
@@ -1200,7 +1104,7 @@ export default function OrdersPageClient() {
                                 </>
                               )}
                             </button>
-                          )}
+                          ))}
                         </div>
                       </div>
 
@@ -1269,6 +1173,7 @@ export default function OrdersPageClient() {
                                     )}
                                   </td>
                                   <td className="px-2 sm:px-4 py-3">
+                                    {canEditItems ? (
                                     <div className="flex items-center gap-1">
                                       <button
                                         type="button"
@@ -1292,6 +1197,9 @@ export default function OrdersPageClient() {
                                         )}
                                       </button>
                                     </div>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-400">View only</span>
+                                    )}
                                   </td>
                                 </tr>
                               );
@@ -1370,6 +1278,36 @@ export default function OrdersPageClient() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Row context menu — Cancel Order only (no workflow buttons on Order page) */}
+      {contextMenu && createPortal(
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          className="fixed z-[60] min-w-[9rem] rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {canCancelRow ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={cancellingOrder}
+              onClick={() => {
+                const orderId = contextMenu.orderId;
+                setContextMenu(null);
+                handleCancelOrder(orderId);
+              }}
+              className="flex w-full items-center px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 disabled:opacity-60"
+            >
+              {cancellingOrder ? 'Cancelling…' : 'Cancel Order'}
+            </button>
+          ) : (
+            <span className="block px-3 py-2 text-sm text-slate-400">No actions</span>
+          )}
+        </div>,
+        document.body
       )}
     </div>
   );

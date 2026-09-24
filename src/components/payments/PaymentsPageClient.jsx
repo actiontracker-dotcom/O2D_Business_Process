@@ -6,6 +6,8 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { roleCanAct } from '@/lib/orders/orderLifecycle';
 
 const STATUS_TABS = ['All', 'Pending', 'Verified', 'Cleared', 'Rejected'];
 
@@ -20,7 +22,25 @@ function statusBadgeClass(status) {
   return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
+const LIFECYCLE_BADGE = {
+  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
+  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
+  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
+  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
+  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
+};
+
+function lifecycleBadgeClass(status) {
+  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
 export default function PaymentsPageClient() {
+  const { role } = useSession();
   const [payments, setPayments] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -31,6 +51,7 @@ export default function PaymentsPageClient() {
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
   const [formData, setFormData] = useState(null);
+  const [verifying, setVerifying] = useState(false);
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
@@ -97,6 +118,49 @@ export default function PaymentsPageClient() {
     }
   }, [loadPaymentDetail]);
 
+  const handleVerifyPayment = useCallback(async (paymentId) => {
+    setVerifying(true);
+    setUpdateMessage('');
+    try {
+      const res = await fetch(`/api/payments/${paymentId}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to verify payment');
+
+      const lines = [];
+      if (json.alreadyVerified) {
+        lines.push('Payment is already verified.');
+      } else {
+        lines.push('Payment verified successfully.');
+      }
+      if (json.orderId) {
+        lines.push('Order moved to Dispatch.');
+      }
+      const d = json.dispatch;
+      if (d?.created && d.dispatchId) {
+        lines.push(`Dispatch record created: ${d.dispatchId}`);
+      } else if (d?.existing && d.dispatchId) {
+        lines.push(`Existing Dispatch: ${d.dispatchId}`);
+      } else if (d?.reason) {
+        lines.push(d.reason);
+      }
+      if (d?.failed) {
+        lines.push(`Dispatch creation failed: ${d.reason || 'unknown error'}`);
+      }
+      setUpdateMessage(lines.join(' '));
+
+      await loadPaymentDetail(paymentId);
+      await loadPayments();
+    } catch (err) {
+      setUpdateMessage(`Error: ${err.message}`);
+    } finally {
+      setVerifying(false);
+    }
+  }, [loadPaymentDetail, loadPayments]);
+
   const closeDetail = useCallback(() => {
     setSelectedPayment(null);
     setPaymentDetail(null);
@@ -110,14 +174,11 @@ export default function PaymentsPageClient() {
     setUpdateMessage('');
     try {
       const updates = {
-        'Payment Status': formData.paymentStatus,
         'Payment Amount': formData.paymentAmount,
         'Payment Date': formData.paymentDate,
         'Payment Mode': formData.paymentMode,
         'Transaction Reference': formData.transactionReference,
         'Bank': formData.bank,
-        'Verified By': formData.verifiedBy,
-        'Verification Date': formData.verificationDate,
         'Remark': formData.remark,
       };
       const res = await fetch(`/api/payments/${selectedPayment}`, {
@@ -200,6 +261,7 @@ export default function PaymentsPageClient() {
                 <th className="px-4 py-3 text-right">Amount</th>
                 <th className="px-4 py-3">Mode</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Order Lifecycle</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -217,6 +279,15 @@ export default function PaymentsPageClient() {
                     <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(p.paymentStatus))}>
                       {p.paymentStatus}
                     </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {p.orderLifecycle ? (
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(p.orderLifecycle))}>
+                        {p.orderLifecycle}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -265,8 +336,7 @@ export default function PaymentsPageClient() {
                       <label className="block text-xs text-slate-500 mb-1">Payment Status</label>
                       <select
                         value={formData.paymentStatus}
-                        onChange={(e) => setFormData(prev => ({ ...prev, paymentStatus: e.target.value }))}
-                        disabled={updating}
+                        disabled
                         className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
                       >
                         <option value="Pending">Pending</option>
@@ -274,6 +344,7 @@ export default function PaymentsPageClient() {
                         <option value="Cleared">Cleared</option>
                         <option value="Rejected">Rejected</option>
                       </select>
+                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Verify Payment only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Payment Amount</label>
@@ -372,7 +443,27 @@ export default function PaymentsPageClient() {
                     />
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-3">
+                    {paymentDetail.paymentStatus === 'Pending'
+                      && paymentDetail.orderLifecycle === 'Payment'
+                      && roleCanAct('verifyPayment', role) && (
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyPayment(selectedPayment)}
+                        disabled={verifying || updating}
+                        className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-700 transition-colors disabled:opacity-60"
+                      >
+                        {verifying ? 'Verifying...' : 'Verify Payment'}
+                      </button>
+                    )}
+                    {paymentDetail.paymentStatus !== 'Pending'
+                      || paymentDetail.orderLifecycle !== 'Payment' ? (
+                      <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                        {paymentDetail.orderLifecycle === 'Dispatch' || paymentDetail.orderLifecycle === 'Delivery' || paymentDetail.orderLifecycle === 'Delivered'
+                          ? 'Payment verified — next action on Dispatch page'
+                          : `Payment Status: ${paymentDetail.paymentStatus}`}
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={handleSavePayment}
@@ -384,7 +475,7 @@ export default function PaymentsPageClient() {
                   </div>
 
                   <div className="border-t border-slate-200 pt-4 text-sm">
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                       <div>
                         <p className="text-xs text-slate-500">Invoice Amount</p>
                         <p className="font-medium">{formatCurrency(paymentDetail.invoiceAmount)}</p>
@@ -392,6 +483,12 @@ export default function PaymentsPageClient() {
                       <div>
                         <p className="text-xs text-slate-500">Order ID</p>
                         <p className="font-medium">{paymentDetail.orderId || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Order Lifecycle</p>
+                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(paymentDetail.orderLifecycle))}>
+                          {paymentDetail.orderLifecycle || '—'}
+                        </span>
                       </div>
                       <div>
                         <p className="text-xs text-slate-500">Created Date</p>

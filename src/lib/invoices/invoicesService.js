@@ -1,11 +1,15 @@
-import { readSheet, getRows, appendRows, updateRow, ensureSheetExists } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, ensureSheetExists, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { calculateItemAmounts } from '@/lib/invoices/invoiceItemsService';
+import { setOrderLifecycle, getOrders } from '@/lib/orders/ordersService';
+import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const ORDER_ITEM_FULFILLMENT_COLUMNS = ['Invoiced Qty', 'Dispatched Qty', 'Delivered Qty'];
 
 function todaySheetDate() {
   const d = new Date();
@@ -17,11 +21,13 @@ function todayISODate() {
   return d.toISOString().slice(0, 10);
 }
 
-function serializeInvoice(row) {
+function serializeInvoice(row, lifecycleMap) {
+  const orderId = parseText(row['Order ID']);
+  const lifecycle = lifecycleMap?.get(orderId) || '';
   return {
     invoiceId: parseText(row['Invoice ID']),
     invoiceNumber: parseText(row['Invoice Number']),
-    orderId: parseText(row['Order ID']),
+    orderId,
     customerId: parseText(row['Customer ID']),
     invoiceDate: normalizeExcelDate(row['Invoice Date']) || parseText(row['Invoice Date']) || '',
     billingType: parseText(row['Billing Type']),
@@ -39,8 +45,27 @@ function serializeInvoice(row) {
     createdBy: parseText(row['Created By']),
     createdDate: normalizeExcelDate(row['Created Date']) || parseText(row['Created Date']) || '',
     remark: parseText(row['Remark']),
+    // Common Order lifecycle resolved via Order ID (single source of truth)
+    orderLifecycle: lifecycle || undefined,
     __rowIndex: row.__rowIndex,
   };
+}
+
+/** Builds OrderId → lifecycle status map for list/detail serialization. */
+async function buildLifecycleMap(orderIds) {
+  const map = new Map();
+  if (!orderIds || orderIds.length === 0) return map;
+  try {
+    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const wanted = new Set(orderIds);
+    for (const r of rows) {
+      const oid = parseText(r['Order ID']);
+      if (oid && wanted.has(oid)) {
+        map.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+      }
+    }
+  } catch { /* orders unavailable — lifecycle omitted */ }
+  return map;
 }
 
 function serializeOrder(row) {
@@ -56,7 +81,7 @@ function serializeOrder(row) {
     orderValue: parseNumber(row['Order Value']),
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'Processing',
+    orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
     currentStage: parseText(row['Current Stage']) || 'Order Received',
   };
 }
@@ -80,18 +105,53 @@ export async function getInvoices({ status, orderId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  return list.map(serializeInvoice);
+  const lifecycleMap = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+  return list.map((row) => serializeInvoice(row, lifecycleMap));
 }
 
 export async function getInvoice(invoiceId) {
   const rows = await getRows(SHEET_NAMES.INVOICES);
   const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
-  return row ? serializeInvoice(row) : null;
+  if (!row) return null;
+  const lifecycleMap = await buildLifecycleMap([parseText(row['Order ID'])].filter(Boolean));
+  return serializeInvoice(row, lifecycleMap);
 }
 
-export async function createInvoice(orderId, user = 'System') {
+async function getOrderItemsForInvoice(orderId) {
+  const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+  return rows
+    .filter((r) => parseText(r['Order ID']) === orderId)
+    .map((r) => ({
+      orderItemId: parseText(r['Order Item ID']),
+      partNo: parseText(r['Part No']),
+      description: parseText(r['Description']),
+      hsnCode: parseText(r['HSN Code']),
+      uom: parseText(r['UOM']),
+      orderedQty: parseNumberOrZero(r['Ordered Qty']),
+      requiredQty: parseNumberOrZero(r['Required Qty']) || parseNumberOrZero(r['Ordered Qty']),
+      availableQty: parseNumberOrZero(r['Available Qty']),
+      invoicedQty: parseNumberOrZero(r['Invoiced Qty']),
+      unitPrice: parseNumberOrZero(r['Unit Price']),
+      gstRate: parseNumberOrZero(r['GST Rate']),
+      basicAmount: parseNumberOrZero(r['Basic Amount']),
+      gstAmount: parseNumberOrZero(r['GST Amount']),
+      totalAmount: parseNumberOrZero(r['Total Amount']),
+      itemStatus: parseText(r['Item Status']),
+      __rowIndex: r.__rowIndex,
+    }));
+}
+
+/**
+ * Creates an invoice for the invoiceable quantity of an order.
+ *
+ * Partial fulfillment: only invoices min(remaining, available) per item —
+ * never invoices unavailable or already-invoiced quantity.
+ * Advances the common Order lifecycle → Invoice.
+ */
+export async function createInvoice(orderId, user = 'System', options = {}) {
   const today = todaySheetDate();
   const todayISO = todayISODate();
+  const forceFull = options.forceFull === true;
 
   const orderRows = await getRows(SHEET_NAMES.ORDERS);
   const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
@@ -102,8 +162,15 @@ export async function createInvoice(orderId, user = 'System') {
 
   const order = serializeOrder(orderRow);
 
-  if (order.orderStatus.toLowerCase() === 'cancelled') {
-    return { success: false, error: 'Cannot create invoice for cancelled Order' };
+  if (isTerminal(order.orderStatus)) {
+    return { success: false, error: `Cannot create invoice for ${order.orderStatus} Order` };
+  }
+
+  if (!INVOICEABLE_STATUSES.has(order.orderStatus)) {
+    return {
+      success: false,
+      error: `Order status is "${order.orderStatus}" — invoice can only be created before the Payment stage.`,
+    };
   }
 
   const existingInvoices = await getRows(SHEET_NAMES.INVOICES);
@@ -112,7 +179,19 @@ export async function createInvoice(orderId, user = 'System') {
     parseText(row['Invoice Status']).toLowerCase() !== 'cancelled'
   );
 
-  if (duplicateInvoice) {
+  const orderItemsPre = await getOrderItemsForInvoice(orderId);
+  if (orderItemsPre.length === 0) {
+    return { success: false, error: 'Order has no items to invoice.' };
+  }
+
+  // Partial fulfillment: a prior invoice may exist while qty remains uninvoiced.
+  // Block only when nothing is left to invoice (or forceFull not needed).
+  const anyPendingInvoice = orderItemsPre.some((oi) => {
+    const ordered = oi.requiredQty || oi.orderedQty || 0;
+    return ordered - (oi.invoicedQty || 0) > 0.0001;
+  });
+
+  if (duplicateInvoice && !anyPendingInvoice) {
     return {
       success: false,
       error: `Invoice already exists for this Order: ${parseText(duplicateInvoice['Invoice Number'])}`,
@@ -121,12 +200,44 @@ export async function createInvoice(orderId, user = 'System') {
     };
   }
 
-  const orderItems = await getOrderItemsForInvoice(orderId);
+  const orderItems = orderItemsPre;
+
+  // Compute invoiceable lines (partial fulfillment aware)
+  const invoiceLines = [];
+  for (const oi of orderItems) {
+    const ordered = oi.requiredQty || oi.orderedQty || 0;
+    const invoiced = oi.invoicedQty || 0;
+    const remaining = Math.max(ordered - invoiced, 0);
+    if (remaining <= 0) continue;
+
+    let qty;
+    if (forceFull) {
+      qty = remaining;
+    } else {
+      // Never invoice unavailable quantity
+      qty = Math.min(remaining, Math.max(oi.availableQty || 0, 0));
+    }
+    if (qty <= 0) continue;
+
+    const unitPrice = oi.unitPrice || 0;
+    const gstRate = oi.gstRate || 0;
+    const discount = 0;
+    const { basicAmount, gstAmount, totalAmount } = calculateItemAmounts(qty, unitPrice, discount, gstRate);
+    invoiceLines.push({ ...oi, invoiceQty: qty, unitPrice, gstRate, discount, basicAmount, gstAmount, totalAmount });
+  }
+
+  if (invoiceLines.length === 0) {
+    return {
+      success: false,
+      error: 'No invoiceable quantity. All items are fully invoiced or no stock is available.',
+    };
+  }
+
   let totalBasic = 0;
   let totalGst = 0;
-  for (const item of orderItems) {
-    totalBasic += parseNumberOrZero(item.basicAmount);
-    totalGst += parseNumberOrZero(item.gstAmount);
+  for (const line of invoiceLines) {
+    totalBasic += line.basicAmount;
+    totalGst += line.gstAmount;
   }
   const totalAmount = totalBasic + totalGst;
 
@@ -157,55 +268,86 @@ export async function createInvoice(orderId, user = 'System') {
 
   await appendRows(SHEET_NAMES.INVOICES, [invoiceRow]);
 
-  // Create Invoice_Items from Order_Items
-  if (orderItems.length > 0) {
-    await ensureSheetExists(SHEET_NAMES.INVOICE_ITEMS, [
-      'Invoice Item ID', 'Invoice ID', 'Part No', 'Description', 'HSN Code', 'UOM',
-      'Quantity', 'Unit Price', 'Discount', 'GST Rate',
-      'Basic Amount', 'GST Amount', 'Total Amount', 'Source',
-    ]);
+  // Create Invoice_Items from invoiceable lines
+  await ensureSheetExists(SHEET_NAMES.INVOICE_ITEMS, [
+    'Invoice Item ID', 'Invoice ID', 'Part No', 'Description', 'HSN Code', 'UOM',
+    'Quantity', 'Unit Price', 'Discount', 'GST Rate',
+    'Basic Amount', 'GST Amount', 'Total Amount', 'Source',
+  ]);
 
-    const existingItemIds = [];
-    try {
-      const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
-      existingItemIds.push(...iiRows.map((r) => parseText(r['Invoice Item ID'])).filter(Boolean));
-    } catch { /* first item */ }
+  const existingItemIds = [];
+  try {
+    const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
+    existingItemIds.push(...iiRows.map((r) => parseText(r['Invoice Item ID'])).filter(Boolean));
+  } catch { /* first item */ }
 
-    const invoiceItemRows = [];
-    for (const oi of orderItems) {
-      const itemId = await generateId(SHEET_NAMES.INVOICE_ITEMS, existingItemIds);
-      existingItemIds.push(itemId);
-      const qty = oi.orderedQty || 0;
-      const unitPrice = oi.unitPrice || 0;
-      const gstRate = oi.gstRate || 0;
-      const discount = 0;
-      const { basicAmount, gstAmount, totalAmount: itemTotal } = calculateItemAmounts(qty, unitPrice, discount, gstRate);
-      invoiceItemRows.push({
-        'Invoice Item ID': itemId,
-        'Invoice ID': invoiceId,
-        'Part No': oi.partNo || '',
-        'Description': oi.description || '',
-        'HSN Code': oi.hsnCode || '',
-        'UOM': oi.uom || '',
-        'Quantity': qty,
-        'Unit Price': unitPrice,
-        'Discount': discount,
-        'GST Rate': gstRate,
-        'Basic Amount': basicAmount,
-        'GST Amount': gstAmount,
-        'Total Amount': itemTotal,
-        'Source': 'Order Item',
-      });
+  const invoiceItemRows = [];
+  for (const line of invoiceLines) {
+    const itemId = await generateId(SHEET_NAMES.INVOICE_ITEMS, existingItemIds);
+    existingItemIds.push(itemId);
+    invoiceItemRows.push({
+      'Invoice Item ID': itemId,
+      'Invoice ID': invoiceId,
+      'Part No': line.partNo || '',
+      'Description': line.description || '',
+      'HSN Code': line.hsnCode || '',
+      'UOM': line.uom || '',
+      'Quantity': line.invoiceQty,
+      'Unit Price': line.unitPrice,
+      'Discount': line.discount,
+      'GST Rate': line.gstRate,
+      'Basic Amount': line.basicAmount,
+      'GST Amount': line.gstAmount,
+      'Total Amount': line.totalAmount,
+      'Source': 'Order Item',
+    });
+  }
+  if (invoiceItemRows.length > 0) {
+    await appendRows(SHEET_NAMES.INVOICE_ITEMS, invoiceItemRows);
+  }
+
+  // Persist Invoiced Qty on Order_Items (partial fulfillment tracking)
+  try {
+    await ensureColumns(SHEET_NAMES.ORDER_ITEMS, ORDER_ITEM_FULFILLMENT_COLUMNS);
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+    if (idCol) {
+      for (const line of invoiceLines) {
+        // Find fresh row by Order Item ID
+        for (let i = 0; i < dataRows.length; i++) {
+          const currentId = parseText(dataRows[i][idCol.colIndex] ?? '');
+          if (currentId && currentId === line.orderItemId) {
+            const prev = parseNumberOrZero(dataRows[i][
+              headerIndex.find((h) => h.baseNormalized === 'invoiced qty')?.colIndex
+            ]);
+            await updateRow(SHEET_NAMES.ORDER_ITEMS, i, {
+              'Invoiced Qty': prev + line.invoiceQty,
+            }, { expectedIdColumn: 'Order Item ID', expectedId: line.orderItemId });
+            break;
+          }
+        }
+      }
     }
-    if (invoiceItemRows.length > 0) {
-      await appendRows(SHEET_NAMES.INVOICE_ITEMS, invoiceItemRows);
+  } catch (err) {
+    console.warn('[invoices] Could not update Invoiced Qty:', err.message);
+  }
+
+  // Advance common lifecycle → Invoice
+  const transition = assertTransition(order.orderStatus, LIFECYCLE.INVOICE);
+  if (transition.ok) {
+    try {
+      await setOrderLifecycle(orderId, LIFECYCLE.INVOICE, user);
+    } catch (err) {
+      console.warn('[invoices] Lifecycle transition failed:', err.message);
     }
   }
+
+  const partial = invoiceLines.some((l) => l.invoiceQty < ((l.requiredQty || l.orderedQty || 0) - (l.invoicedQty || 0)));
 
   logActivity({
     type: 'Invoice Created',
     user,
-    message: `Invoice ${invoiceNumber} created for Order ${orderId}, Customer ${order.customerName}, Amount ${totalAmount}`,
+    message: `Invoice ${invoiceNumber} created for Order ${orderId}, Customer ${order.customerName}, Amount ${totalAmount}${partial ? ' (partial)' : ''}`,
     meta: { entityType: 'Invoices', department: 'Billing', entityId: invoiceId, orderId },
   });
 
@@ -216,6 +358,89 @@ export async function createInvoice(orderId, user = 'System') {
     orderId,
     customerName: order.customerName,
     totalAmount,
+    partial,
+    lines: invoiceLines.length,
+  };
+}
+
+/**
+ * Advances an invoice/order to the Payment stage ("Send to Payment").
+ * Common lifecycle: Invoice → Payment.
+ */
+export async function sendInvoiceToPayment(invoiceId, user = 'System') {
+  const rows = await getRows(SHEET_NAMES.INVOICES);
+  const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
+  if (!row) {
+    return { success: false, error: 'Invoice not found' };
+  }
+
+  const invoice = serializeInvoice(row);
+  if (invoice.invoiceStatus.toLowerCase() === 'cancelled') {
+    return { success: false, error: 'Cannot send a cancelled Invoice to Payment' };
+  }
+
+  const orderRows = await getRows(SHEET_NAMES.ORDERS);
+  const orderRow = orderRows.find((r) => parseText(r['Order ID']) === invoice.orderId);
+  if (!orderRow) {
+    return { success: false, error: 'Related Order not found' };
+  }
+  const orderStatus = normalizeLifecycle(parseText(orderRow['Order Status']));
+  if (isTerminal(orderStatus)) {
+    return { success: false, error: `Order is ${orderStatus}` };
+  }
+
+  const transition = assertTransition(orderStatus, LIFECYCLE.PAYMENT);
+  if (!transition.ok) {
+    return { success: false, error: transition.error };
+  }
+
+  // Mark invoice Sent (business wording preserved)
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES, { forceRefresh: true });
+  let rowIndex = -1;
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      rowObj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(rowObj['Invoice ID']) === invoiceId) {
+      rowIndex = i;
+      break;
+    }
+  }
+  if (rowIndex === -1) {
+    return { success: false, error: 'Invoice not found' };
+  }
+
+  await updateRow(SHEET_NAMES.INVOICES, rowIndex, {
+    'Invoice Status': 'Sent',
+    'Remark': parseText(row['Remark']) || '',
+  });
+
+  const life = await setOrderLifecycle(invoice.orderId, LIFECYCLE.PAYMENT, user);
+  if (!life.success) {
+    return { success: false, error: life.error };
+  }
+
+  logActivity({
+    type: 'Invoice Sent to Payment',
+    user,
+    message: `Invoice ${invoice.invoiceNumber} sent to Payment for Order ${invoice.orderId}`,
+    meta: {
+      entityType: 'Invoices',
+      department: 'Billing',
+      entityId: invoiceId,
+      orderId: invoice.orderId,
+      oldStatus: orderStatus,
+      newStatus: LIFECYCLE.PAYMENT,
+    },
+  });
+
+  return {
+    success: true,
+    invoiceId,
+    invoiceNumber: invoice.invoiceNumber,
+    orderId: invoice.orderId,
+    orderLifecycle: LIFECYCLE.PAYMENT,
   };
 }
 
@@ -272,24 +497,4 @@ export async function updateInvoice(invoiceId, updates, user = 'System') {
   });
 
   return { success: true, invoiceId };
-}
-
-async function getOrderItemsForInvoice(orderId) {
-  const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
-  return rows
-    .filter((r) => parseText(r['Order ID']) === orderId)
-    .map((r) => ({
-      orderItemId: parseText(r['Order Item ID']),
-      partNo: parseText(r['Part No']),
-      description: parseText(r['Description']),
-      hsnCode: parseText(r['HSN Code']),
-      uom: parseText(r['UOM']),
-      orderedQty: parseNumberOrZero(r['Ordered Qty']),
-      unitPrice: parseNumberOrZero(r['Unit Price']),
-      gstRate: parseNumberOrZero(r['GST Rate']),
-      basicAmount: parseNumberOrZero(r['Basic Amount']),
-      gstAmount: parseNumberOrZero(r['GST Amount']),
-      totalAmount: parseNumberOrZero(r['Total Amount']),
-      itemStatus: parseText(r['Item Status']),
-    }));
 }

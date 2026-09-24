@@ -6,6 +6,8 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/hooks/useSession';
+import { roleCanAct } from '@/lib/orders/orderLifecycle';
 
 const STATUS_TABS = ['All', 'Draft', 'Sent', 'Paid', 'Overdue', 'Cancelled'];
 
@@ -21,6 +23,24 @@ function statusBadgeClass(status) {
   return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
+const LIFECYCLE_BADGE = {
+  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
+  Won: 'bg-amber-50 text-amber-700 ring-amber-200',
+  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
+  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
+  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
+  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
+  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
+};
+
+function lifecycleBadgeClass(status) {
+  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+}
+
 function calcItemAmounts(qty, unitPrice, discount, gstRate) {
   const basicAmount = (qty || 0) * (unitPrice || 0) - (discount || 0);
   const gstAmount = basicAmount * ((gstRate || 0) / 100);
@@ -31,6 +51,7 @@ function calcItemAmounts(qty, unitPrice, discount, gstRate) {
 const EMPTY_ITEM = { partNo: '', description: '', hsnCode: '', uom: '', quantity: '', unitPrice: '', discount: '', gstRate: '', source: 'Manual' };
 
 export default function InvoicesPageClient() {
+  const { role } = useSession();
   const [invoices, setInvoices] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -41,9 +62,6 @@ export default function InvoicesPageClient() {
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
   const [paymentSummary, setPaymentSummary] = useState(null);
-  const [recordingPayment, setRecordingPayment] = useState(false);
-  const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentDate: '', paymentMode: '', transactionReference: '', bank: '', remark: '' });
-  const [paymentMessage, setPaymentMessage] = useState('');
   const [formData, setFormData] = useState(null);
   const [items, setItems] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
@@ -52,6 +70,16 @@ export default function InvoicesPageClient() {
   const [manualItem, setManualItem] = useState({ ...EMPTY_ITEM });
   const [selectedOrderItem, setSelectedOrderItem] = useState('');
   const [removingItemId, setRemovingItemId] = useState(null);
+  const [sendingToPayment, setSendingToPayment] = useState(false);
+  const [sendPaymentMessage, setSendPaymentMessage] = useState('');
+  const [paymentForm, setPaymentForm] = useState({
+    paymentAmount: '',
+    paymentDate: '',
+    paymentMode: '',
+    transactionReference: '',
+    bank: '',
+    remark: '',
+  });
 
   const loadInvoices = useCallback(async () => {
     setLoading(true);
@@ -74,9 +102,24 @@ export default function InvoicesPageClient() {
       const json = await res.json();
       if (res.ok && json.data) {
         setPaymentSummary(json.data);
+      } else {
+        setPaymentSummary({
+          invoiceId,
+          totalPaid: 0,
+          balance: 0,
+          paymentStatus: 'Unpaid',
+          payments: [],
+        });
       }
     } catch (err) {
       console.error('Failed to load payment summary:', err);
+      setPaymentSummary({
+        invoiceId,
+        totalPaid: 0,
+        balance: 0,
+        paymentStatus: 'Unpaid',
+        payments: [],
+      });
     }
   }, []);
 
@@ -126,42 +169,26 @@ export default function InvoicesPageClient() {
     }
   }, [loadPaymentSummary]);
 
-  const handleRecordPayment = useCallback(async (invoiceId) => {
-    setRecordingPayment(true);
-    setPaymentMessage('');
-    try {
-      const res = await fetch('/api/payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoiceId, ...paymentForm }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to record payment');
-      setPaymentMessage(`Payment recorded: ${json.paymentId}`);
-      setPaymentForm({ paymentAmount: '', paymentDate: '', paymentMode: '', transactionReference: '', bank: '', remark: '' });
-      await loadPaymentSummary(invoiceId);
-      await loadInvoiceDetail(invoiceId);
-    } catch (err) {
-      setPaymentMessage(`Error: ${err.message}`);
-    } finally {
-      setRecordingPayment(false);
-    }
-  }, [paymentForm, loadPaymentSummary, loadInvoiceDetail]);
-
   const closeDetail = useCallback(() => {
     setSelectedInvoice(null);
     setInvoiceDetail(null);
     setFormData(null);
     setUpdateMessage('');
     setPaymentSummary(null);
-    setPaymentMessage('');
-    setPaymentForm({ paymentAmount: '', paymentDate: '', paymentMode: '', transactionReference: '', bank: '', remark: '' });
+    setSendPaymentMessage('');
+    setPaymentForm({
+      paymentAmount: '',
+      paymentDate: '',
+      paymentMode: '',
+      transactionReference: '',
+      bank: '',
+      remark: '',
+    });
     setItems([]);
     setOrderItems([]);
     setShowAddPart(false);
   }, []);
 
-  // Calculate totals from items
   const calculatedTotals = items.reduce(
     (acc, item) => {
       const { basicAmount, gstAmount, totalAmount } = calcItemAmounts(
@@ -176,12 +203,9 @@ export default function InvoicesPageClient() {
     { basicAmount: 0, gstAmount: 0, totalAmount: 0 }
   );
 
-  const handleSaveInvoice = async () => {
-    if (!selectedInvoice || !formData) return;
-    setUpdating(true);
-    setUpdateMessage('');
+  const persistInvoiceChanges = async () => {
+    if (!selectedInvoice || !formData) return { ok: false, error: 'No invoice loaded' };
     try {
-      // Save invoice basic info (Invoice Status & Billing Type are read-only)
       const discountTotal = items.reduce((sum, item) => sum + (Number(item.discount) || 0), 0);
       const otherAmt = Number(invoiceDetail.otherAmount) || 0;
       const totalWithOther = calculatedTotals.totalAmount + otherAmt;
@@ -206,13 +230,11 @@ export default function InvoicesPageClient() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to update');
 
-      // Save invoice items
       const updatedItems = [...items];
       for (let i = 0; i < updatedItems.length; i++) {
         const item = updatedItems[i];
         if (item.invoiceItemId) {
-          // Update existing item
-          await fetch(`/api/invoices/${selectedInvoice}/items/${item.invoiceItemId}`, {
+          const itemRes = await fetch(`/api/invoices/${selectedInvoice}/items/${item.invoiceItemId}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -225,8 +247,9 @@ export default function InvoicesPageClient() {
               },
             }),
           });
+          const itemJson = await itemRes.json();
+          if (!itemRes.ok) throw new Error(itemJson.error || 'Failed to update item');
         } else {
-          // Create new item — capture the returned ID
           const createRes = await fetch(`/api/invoices/${selectedInvoice}/items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -235,19 +258,70 @@ export default function InvoicesPageClient() {
           const createJson = await createRes.json();
           if (createRes.ok && createJson.invoiceItemId) {
             updatedItems[i] = { ...item, invoiceItemId: createJson.invoiceItemId };
+          } else if (!createRes.ok) {
+            throw new Error(createJson.error || 'Failed to add item');
           }
         }
       }
       setItems(updatedItems);
-
-      setUpdateMessage('Saved successfully');
-      await loadInvoiceDetail(selectedInvoice);
+      return { ok: true };
     } catch (err) {
-      setUpdateMessage(`Error: ${err.message}`);
-    } finally {
-      setUpdating(false);
+      return { ok: false, error: err.message };
     }
   };
+
+  const handleSendToPayment = useCallback(async (invoiceId) => {
+    if (sendingToPayment) return;
+
+    const amount = Number(paymentForm.paymentAmount) || 0;
+    const invoiceAmount = calculatedTotals.totalAmount + (Number(invoiceDetail?.otherAmount) || 0);
+    const totalPaid = paymentSummary?.totalPaid || 0;
+    const balanceDue = Math.max(invoiceAmount - totalPaid, 0);
+
+    if (balanceDue > 0 && amount <= 0) {
+      setSendPaymentMessage('Error: Payment amount is required before Send to Payment.');
+      return;
+    }
+    if (amount > 0 && amount > balanceDue + 0.01) {
+      setSendPaymentMessage(`Error: Payment amount (${amount}) exceeds outstanding balance (${balanceDue}).`);
+      return;
+    }
+
+    if (!window.confirm('Save invoice and payment details, then send this invoice to Accounts?')) return;
+
+    setSendingToPayment(true);
+    setSendPaymentMessage('');
+    try {
+      const saved = await persistInvoiceChanges();
+      if (!saved.ok) throw new Error(saved.error);
+
+      const res = await fetch(`/api/invoices/${invoiceId}/send-to-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment: amount > 0 ? paymentForm : null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to send to payment');
+
+      setSendPaymentMessage('Sent to Accounts — waiting for payment verification.');
+      setPaymentForm({
+        paymentAmount: '',
+        paymentDate: '',
+        paymentMode: '',
+        transactionReference: '',
+        bank: '',
+        remark: '',
+      });
+      await loadInvoiceDetail(invoiceId);
+      await loadInvoices();
+    } catch (err) {
+      setSendPaymentMessage(`Error: ${err.message}`);
+    } finally {
+      setSendingToPayment(false);
+    }
+  }, [sendingToPayment, paymentForm, calculatedTotals, invoiceDetail, paymentSummary, loadInvoiceDetail, loadInvoices]);
 
   const handleAddOrderItem = async () => {
     if (!selectedOrderItem || !selectedInvoice) return;
@@ -313,6 +387,18 @@ export default function InvoicesPageClient() {
     return !items.some((invItem) => invItem.orderItemId && invItem.orderItemId === oi.orderItemId);
   });
 
+  const canSendToPayment = roleCanAct('sendToPayment', role);
+  const showSendToPayment = canSendToPayment
+    && invoiceDetail?.orderLifecycle === 'Invoice'
+    && invoiceDetail?.invoiceStatus !== 'Cancelled';
+  const showPaymentPending = invoiceDetail?.orderLifecycle === 'Payment'
+    && invoiceDetail?.invoiceStatus !== 'Cancelled';
+  const showPaymentDetails = showSendToPayment;
+  const invoiceAmount = calculatedTotals.totalAmount + (Number(invoiceDetail?.otherAmount) || 0);
+  const balanceDue = paymentSummary
+    ? Math.max(invoiceAmount - paymentSummary.totalPaid, 0)
+    : invoiceAmount;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -369,6 +455,7 @@ export default function InvoicesPageClient() {
                 <th className="px-4 py-3 text-right">GST Amount</th>
                 <th className="px-4 py-3 text-right">Total Amount</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Order Lifecycle</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -387,6 +474,15 @@ export default function InvoicesPageClient() {
                     <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(inv.invoiceStatus))}>
                       {inv.invoiceStatus}
                     </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {inv.orderLifecycle ? (
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(inv.orderLifecycle))}>
+                        {inv.orderLifecycle}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -441,6 +537,12 @@ export default function InvoicesPageClient() {
                         <label className="block text-xs text-slate-500 mb-1">Invoice Status</label>
                         <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(formData.invoiceStatus))}>
                           {formData.invoiceStatus || 'Draft'}
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-500 mb-1">Order Lifecycle</label>
+                        <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', lifecycleBadgeClass(invoiceDetail.orderLifecycle))}>
+                          {invoiceDetail.orderLifecycle || '—'}
                         </span>
                       </div>
                       <div>
@@ -662,7 +764,7 @@ export default function InvoicesPageClient() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
                       <div className="md:col-span-2">
                         <label className="block text-xs text-slate-500 mb-1">Remark</label>
-                        <textarea value={formData.remark} onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))} disabled={updating} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60" />
+                        <textarea value={formData.remark} onChange={(e) => setFormData(prev => ({ ...prev, remark: e.target.value }))} disabled={updating || sendingToPayment} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60" />
                       </div>
                       <div className="space-y-2 text-xs">
                         <div><span className="text-slate-500">Created By:</span> <span className="font-medium">{invoiceDetail.createdBy || '—'}</span></div>
@@ -698,52 +800,6 @@ export default function InvoicesPageClient() {
                         </div>
                       </div>
 
-                      {((calculatedTotals.totalAmount + (Number(invoiceDetail.otherAmount) || 0)) - paymentSummary.totalPaid) > 0 && (
-                        <div className="bg-slate-50 rounded-lg p-4 mt-3">
-                          <h5 className="text-xs font-medium text-slate-700 mb-3">Record Payment</h5>
-                          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                            <div>
-                              <label className="block text-xs text-slate-500 mb-1">Amount *</label>
-                              <input type="number" value={paymentForm.paymentAmount} onChange={(e) => setPaymentForm({ ...paymentForm, paymentAmount: e.target.value })} placeholder="0.00" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                            </div>
-                            <div>
-                              <label className="block text-xs text-slate-500 mb-1">Payment Date</label>
-                              <input type="date" value={paymentForm.paymentDate} onChange={(e) => setPaymentForm({ ...paymentForm, paymentDate: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                            </div>
-                            <div>
-                              <label className="block text-xs text-slate-500 mb-1">Payment Mode</label>
-                              <select value={paymentForm.paymentMode} onChange={(e) => setPaymentForm({ ...paymentForm, paymentMode: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-                                <option value="">Select...</option>
-                                <option value="Cash">Cash</option>
-                                <option value="Cheque">Cheque</option>
-                                <option value="NEFT">NEFT</option>
-                                <option value="RTGS">RTGS</option>
-                                <option value="UPI">UPI</option>
-                                <option value="Card">Card</option>
-                                <option value="Other">Other</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-xs text-slate-500 mb-1">Transaction Ref</label>
-                              <input type="text" value={paymentForm.transactionReference} onChange={(e) => setPaymentForm({ ...paymentForm, transactionReference: e.target.value })} placeholder="Optional" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                            </div>
-                            <div>
-                              <label className="block text-xs text-slate-500 mb-1">Bank</label>
-                              <input type="text" value={paymentForm.bank} onChange={(e) => setPaymentForm({ ...paymentForm, bank: e.target.value })} placeholder="Optional" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                            </div>
-                            <div className="flex items-end">
-                              <button type="button" onClick={() => handleRecordPayment(selectedInvoice)} disabled={!paymentForm.paymentAmount || recordingPayment} className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed">
-                                {recordingPayment ? 'Saving...' : 'Record Payment'}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="mt-3">
-                            <label className="block text-xs text-slate-500 mb-1">Remark</label>
-                            <input type="text" value={paymentForm.remark} onChange={(e) => setPaymentForm({ ...paymentForm, remark: e.target.value })} placeholder="Optional remark" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                          </div>
-                        </div>
-                      )}
-
                       {paymentSummary.payments && paymentSummary.payments.length > 0 && (
                         <div className="mt-3">
                           <h5 className="text-xs font-medium text-slate-700 mb-2">Payment History ({paymentSummary.payments.length})</h5>
@@ -769,7 +825,7 @@ export default function InvoicesPageClient() {
                                       <span className={cn('inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset', {
                                         'bg-amber-50 text-amber-700 ring-amber-200': pay.paymentStatus === 'Pending',
                                         'bg-blue-50 text-blue-700 ring-blue-200': pay.paymentStatus === 'Verified',
-                                        'bg-emerald-50 text-emerald-700 ring-emerald-200': pay.paymentStatus === 'Cleared',
+                                        'bg-emerald-50 text-emerald-200 ring-emerald-300': pay.paymentStatus === 'Cleared',
                                         'bg-rose-50 text-rose-700 ring-rose-200': pay.paymentStatus === 'Rejected',
                                       })}>
                                         {pay.paymentStatus}
@@ -785,6 +841,91 @@ export default function InvoicesPageClient() {
                     </div>
                   )}
 
+                  {/* Payment Details — fields only (no Record Payment button) */}
+                  {showPaymentDetails && (
+                    <div className="px-4 sm:px-6 py-4 border-b border-slate-200">
+                      <h4 className="text-sm font-medium text-slate-700 mb-3">Payment Details</h4>
+                      <div className="bg-slate-50 rounded-lg p-4">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Amount *</label>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              value={paymentForm.paymentAmount}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, paymentAmount: e.target.value })}
+                              placeholder="0.00"
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Payment Date</label>
+                            <input
+                              type="date"
+                              value={paymentForm.paymentDate}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, paymentDate: e.target.value })}
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Payment Mode</label>
+                            <select
+                              value={paymentForm.paymentMode}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, paymentMode: e.target.value })}
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            >
+                              <option value="">Select...</option>
+                              <option value="Cash">Cash</option>
+                              <option value="Cheque">Cheque</option>
+                              <option value="NEFT">NEFT</option>
+                              <option value="RTGS">RTGS</option>
+                              <option value="UPI">UPI</option>
+                              <option value="Card">Card</option>
+                              <option value="Other">Other</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Transaction Ref</label>
+                            <input
+                              type="text"
+                              value={paymentForm.transactionReference}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, transactionReference: e.target.value })}
+                              placeholder="Optional"
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Bank</label>
+                            <input
+                              type="text"
+                              value={paymentForm.bank}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, bank: e.target.value })}
+                              placeholder="Optional"
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-500 mb-1">Remark</label>
+                            <input
+                              type="text"
+                              value={paymentForm.remark}
+                              onChange={(e) => setPaymentForm({ ...paymentForm, remark: e.target.value })}
+                              placeholder="Optional remark"
+                              disabled={sendingToPayment}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Messages */}
                   <div className="px-4 sm:px-6 py-3 space-y-2">
                     {updateMessage && (
@@ -792,27 +933,45 @@ export default function InvoicesPageClient() {
                         {updateMessage}
                       </p>
                     )}
-                    {paymentMessage && (
-                      <p className={`rounded-lg px-3 py-2 text-xs font-medium ${paymentMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
-                        {paymentMessage}
-                      </p>
-                    )}
                   </div>
 
-                  {/* Save Button — fixed at bottom */}
-                  <div className="px-4 sm:px-6 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={handleSaveInvoice}
-                        disabled={updating}
-                        className="flex items-center gap-2 rounded-lg bg-navy-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-navy-800 transition-colors disabled:opacity-60"
-                      >
-                        {updating && <Loader2 size={14} className="animate-spin" />}
-                        Save Changes
-                      </button>
+                  {/* Final workflow action — ONLY button: Send to Payment (bottom of form) */}
+                  {showSendToPayment && (
+                    <div className="px-4 sm:px-6 py-5 border-t-2 border-slate-300 bg-blue-50">
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <p className="text-xs text-blue-700">
+                          Saves invoice + payment details and hands this invoice to Accounts. Lifecycle: Invoice → Payment.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleSendToPayment(selectedInvoice)}
+                          disabled={sendingToPayment}
+                          className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-8 py-3 text-sm font-semibold text-white hover:bg-blue-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                          {sendingToPayment && <Loader2 size={14} className="animate-spin" />}
+                          {sendingToPayment ? 'Sending...' : 'Send to Payment'}
+                        </button>
+                      </div>
+                      {sendPaymentMessage && (
+                        <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-medium ${sendPaymentMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {sendPaymentMessage}
+                        </p>
+                      )}
                     </div>
-                  </div>
+                  )}
+
+                  {/* After handoff — informational only, no workflow button */}
+                  {showPaymentPending && (
+                    <div className="px-4 sm:px-6 py-5 border-t-2 border-slate-300 bg-cyan-50">
+                      <p className="text-sm font-medium text-cyan-800">Payment</p>
+                      <p className="text-xs text-cyan-600">Sent to Accounts — Waiting for Payment Verification</p>
+                      {sendPaymentMessage && (
+                        <p className={`mt-3 rounded-lg px-3 py-2 text-xs font-medium ${sendPaymentMessage.startsWith('Error') ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {sendPaymentMessage}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <p className="text-sm text-slate-500 p-6">No data found.</p>

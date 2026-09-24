@@ -19,7 +19,9 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
+  // Order role may create an invoice from the Order workflow when stock is
+  // available; Invoice/Accounts/Admin retain full invoice module access.
+  const session = requireAuth(['Admin', 'Accounts', 'Invoice', 'Order']);
   if (!session) return jsonError('Authentication required.', 401);
 
   try {
