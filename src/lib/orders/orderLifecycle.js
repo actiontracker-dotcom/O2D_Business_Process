@@ -43,6 +43,84 @@ export const TERMINAL_STATUSES = new Set([
   LIFECYCLE.CLOSED,
 ]);
 
+/**
+ * Master Order Status = the ONLY status vocabulary the UI may show for an
+ * order, on every module page (Orders / Invoice / Payment / Dispatch /
+ * Delivery / Material Request / OTD).
+ *
+ * `Current Stage` is NOT a second lifecycle — it is derived from this same
+ * master status (see stageForStatus). Module record fields (Invoice Status,
+ * Payment Status, Dispatch Status, Delivery Status, MR Status) stay in the
+ * sheets for backend validation/gating only and are never rendered as the
+ * order's lifecycle.
+ */
+export const MASTER_STATUS_VALUES = Object.values(LIFECYCLE);
+
+/** Canonical tab/filter list — identical on every module page. */
+export const LIFECYCLE_TABS = [
+  LIFECYCLE.PROCESSING,
+  LIFECYCLE.MATERIAL_REQUIRED,
+  LIFECYCLE.MATERIAL_AVAILABLE,
+  LIFECYCLE.INVOICE,
+  LIFECYCLE.PAYMENT,
+  LIFECYCLE.DISPATCH,
+  LIFECYCLE.DELIVERY,
+  LIFECYCLE.DELIVERED,
+  LIFECYCLE.CANCELLED,
+  LIFECYCLE.CLOSED,
+];
+
+/** Single badge palette for the master status across all pages. */
+export const LIFECYCLE_BADGE_CLASS = {
+  [LIFECYCLE.PROCESSING]: 'bg-amber-50 text-amber-700 ring-amber-200',
+  [LIFECYCLE.WON]: 'bg-amber-50 text-amber-700 ring-amber-200',
+  [LIFECYCLE.MATERIAL_REQUIRED]: 'bg-violet-50 text-violet-700 ring-violet-200',
+  [LIFECYCLE.MATERIAL_AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  [LIFECYCLE.INVOICE]: 'bg-blue-50 text-blue-700 ring-blue-200',
+  [LIFECYCLE.PAYMENT]: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
+  [LIFECYCLE.DISPATCH]: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
+  [LIFECYCLE.DELIVERY]: 'bg-teal-50 text-teal-700 ring-teal-200',
+  [LIFECYCLE.DELIVERED]: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  [LIFECYCLE.CANCELLED]: 'bg-rose-50 text-rose-700 ring-rose-200',
+  [LIFECYCLE.CLOSED]: 'bg-slate-100 text-slate-600 ring-slate-300',
+};
+
+/**
+ * Display stage derived from the master status — one vocabulary only.
+ * Used for the `Current Stage` stored column (backward compatibility) and
+ * for any UI that wants a "stage" label.
+ */
+export function stageForStatus(status) {
+  return normalizeLifecycle(status);
+}
+
+/** True when a value is one of the master lifecycle statuses. */
+export function isMasterStatus(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (!v) return false;
+  return MASTER_STATUS_VALUES.some((s) => s.toLowerCase() === v);
+}
+
+/**
+ * Shared `?status=` filter for every module list endpoint.
+ * Master lifecycle values filter on the ORDER's lifecycle (resolved by the
+ * caller); any other value falls back to the module record's own status so
+ * legacy API callers keep working unchanged.
+ *
+ * @param {Array} list - records to filter
+ * @param {string} wanted - requested status
+ * @param {(row: any) => string} getLifecycle - resolves the master status
+ * @param {(row: any) => string} getModuleStatus - reads the module's own field
+ */
+export function filterByMasterOrLegacyStatus(list, wanted, getLifecycle, getModuleStatus) {
+  const w = String(wanted || '').trim().toLowerCase();
+  if (!w) return list;
+  if (isMasterStatus(w)) {
+    return list.filter((row) => String(getLifecycle(row) || '').trim().toLowerCase() === w);
+  }
+  return list.filter((row) => String(getModuleStatus(row) || '').trim().toLowerCase() === w);
+}
+
 /** Statuses where stock check / sync must never rewrite Order Status or stage. */
 export const STOCK_CHECK_PROTECTED_STATUSES = new Set([
   LIFECYCLE.DELIVERED,
@@ -61,7 +139,6 @@ export const INVOICEABLE_STATUSES = new Set([
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.MATERIAL_AVAILABLE,
   LIFECYCLE.WON,
-  LIFECYCLE.PROCESSING,
 ]);
 
 /** Statuses still on the Order/MR (pre-invoice) side of the workflow. */

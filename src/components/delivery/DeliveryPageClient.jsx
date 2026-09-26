@@ -6,38 +6,13 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct } from '@/lib/orders/orderLifecycle';
+import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Pending', 'In Transit', 'Delivered', 'Verified', 'Completed', 'Cancelled'];
-
-const STATUS_BADGE = {
-  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'In Transit': 'bg-blue-50 text-blue-700 ring-blue-200',
-  Delivered: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Verified: 'bg-violet-50 text-violet-700 ring-violet-200',
-  Completed: 'bg-slate-100 text-slate-700 ring-slate-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-};
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
-const LIFECYCLE_BADGE = {
-  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
-  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
-  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
-};
-
-function lifecycleBadgeClass(status) {
-  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 export default function DeliveryPageClient() {
@@ -115,8 +90,8 @@ export default function DeliveryPageClient() {
         const life = json.orderLifecycle;
         setUpdateMessage(
           life === 'Delivered'
-            ? 'Delivery completed — Order lifecycle set to Delivered.'
-            : `Delivery completed${life ? ` — Order lifecycle: ${life}` : ''}.`
+            ? 'Delivery completed — Order Status set to Delivered.'
+            : `Delivery completed${life ? ` — Order Status: ${life}` : ''}.`
         );
       } else {
         setUpdateMessage('Updated successfully');
@@ -173,7 +148,7 @@ export default function DeliveryPageClient() {
 
   const visibleDeliveries = deliveries?.filter((d) => {
     if (activeTab === 'All') return true;
-    return d.deliveryStatus === activeTab;
+    return d.orderLifecycle === activeTab;
   }) || [];
 
   return (
@@ -211,7 +186,7 @@ export default function DeliveryPageClient() {
         <ErrorState message={error} onRetry={loadDeliveries} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={8} />
         </div>
       ) : visibleDeliveries.length === 0 ? (
         <div className="table-shell">
@@ -228,10 +203,10 @@ export default function DeliveryPageClient() {
                 <th className="px-4 py-3">Delivery ID</th>
                 <th className="px-4 py-3">Dispatch ID</th>
                 <th className="px-4 py-3">Order ID</th>
+                <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Delivery Date</th>
                 <th className="px-4 py-3">Received By</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Order Lifecycle</th>
+                <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -241,16 +216,12 @@ export default function DeliveryPageClient() {
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{d.deliveryId}</td>
                   <td className="px-4 py-3 text-slate-600">{d.dispatchId || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.orderId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-700">{d.customerName || d.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{d.deliveryDate || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.receivedBy || '—'}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.deliveryStatus))}>
-                      {d.deliveryStatus}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
                     {d.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(d.orderLifecycle))}>
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.orderLifecycle))}>
                         {d.orderLifecycle}
                       </span>
                     ) : (
@@ -284,9 +255,10 @@ export default function DeliveryPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Delivery: {deliveryDetail.deliveryId}</h3>
                 <p className="text-sm text-slate-500">Dispatch: {deliveryDetail.dispatchId || '—'} | Order: {deliveryDetail.orderId || '—'}</p>
+                <p className="text-sm text-slate-600 font-medium">Customer: {deliveryDetail.customerName || deliveryDetail.customerId || '—'}</p>
                 {deliveryDetail.orderLifecycle && (
-                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(deliveryDetail.orderLifecycle))}>
-                    Lifecycle: {deliveryDetail.orderLifecycle}
+                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(deliveryDetail.orderLifecycle))}>
+                    Order Status: {deliveryDetail.orderLifecycle}
                   </span>
                 )}
               </div>
@@ -306,20 +278,11 @@ export default function DeliveryPageClient() {
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
-                      <label className="block text-xs text-slate-500 mb-1">Delivery Status</label>
-                      <select
-                        value={formData.deliveryStatus}
-                        disabled
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="In Transit">In Transit</option>
-                        <option value="Delivered">Delivered</option>
-                        <option value="Verified">Verified</option>
-                        <option value="Completed">Completed</option>
-                        <option value="Cancelled">Cancelled</option>
-                      </select>
-                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Complete Delivery only</p>
+                      <label className="block text-xs text-slate-500 mb-1">Order Status</label>
+                      <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(deliveryDetail?.orderLifecycle))}>
+                        {deliveryDetail?.orderLifecycle || '—'}
+                      </span>
+                      <p className="mt-1 text-[11px] text-slate-400">Advances via Complete Delivery only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Delivery Date</label>
@@ -402,14 +365,9 @@ export default function DeliveryPageClient() {
                         {updating ? 'Saving...' : 'Complete Delivery'}
                       </button>
                     )}
-                    {deliveryDetail.deliveryStatus === 'Completed' && (
-                      <span className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                        Delivery Completed{deliveryDetail.orderLifecycle ? ` · Order ${deliveryDetail.orderLifecycle}` : ''}
-                      </span>
-                    )}
-                    {deliveryDetail.orderLifecycle && deliveryDetail.orderLifecycle !== 'Delivery' && deliveryDetail.deliveryStatus !== 'Completed' && (
+                    {deliveryDetail.orderLifecycle && (
                       <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
-                        Lifecycle: {deliveryDetail.orderLifecycle}
+                        Order Status: {deliveryDetail.orderLifecycle}
                       </span>
                     )}
                     <button

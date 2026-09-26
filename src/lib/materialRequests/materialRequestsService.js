@@ -4,6 +4,7 @@ import { generateId } from '@/lib/ids';
 import { parseNumber, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { getOrderWithItems } from '@/lib/orders/ordersService';
+import { filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -124,8 +125,13 @@ export async function getMaterialRequests({ status } = {}) {
   let list = rows.filter((r) => String(r['Material Request ID'] || '').trim() !== '');
 
   if (status) {
-    const wanted = status.toLowerCase();
-    list = list.filter((r) => parseText(r['Status']).toLowerCase() === wanted);
+    const wanted = parseText(status).trim();
+    list = filterByMasterOrLegacyStatus(
+      list,
+      wanted,
+      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+      (row) => parseText(row['Status'])
+    );
   }
 
   list.sort((a, b) => {

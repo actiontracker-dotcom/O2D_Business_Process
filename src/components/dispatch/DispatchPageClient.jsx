@@ -7,35 +7,13 @@ import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct } from '@/lib/orders/orderLifecycle';
+import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Pending', 'Completed', 'Cancelled'];
-
-const STATUS_BADGE = {
-  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Completed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-};
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
-const LIFECYCLE_BADGE = {
-  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
-  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
-  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
-};
-
-function lifecycleBadgeClass(status) {
-  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 export default function DispatchPageClient() {
@@ -166,7 +144,7 @@ export default function DispatchPageClient() {
 
   const visibleDispatches = dispatches?.filter((d) => {
     if (activeTab === 'All') return true;
-    return d.dispatchStatus === activeTab;
+    return d.orderLifecycle === activeTab;
   }) || [];
 
   return (
@@ -204,7 +182,7 @@ export default function DispatchPageClient() {
         <ErrorState message={error} onRetry={loadDispatches} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={8} />
         </div>
       ) : visibleDispatches.length === 0 ? (
         <div className="table-shell">
@@ -223,8 +201,7 @@ export default function DispatchPageClient() {
                 <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Transporter</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Order Lifecycle</th>
+                <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -234,16 +211,11 @@ export default function DispatchPageClient() {
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{d.dispatchId}</td>
                   <td className="px-4 py-3 text-slate-600">{d.dispatchNumber || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.orderId || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.customerId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-700">{d.customerName || d.customerId || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.dispatchStatus))}>
-                      {d.dispatchStatus}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
                     {d.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(d.orderLifecycle))}>
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.orderLifecycle))}>
                         {d.orderLifecycle}
                       </span>
                     ) : (
@@ -277,9 +249,10 @@ export default function DispatchPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Dispatch: {dispatchDetail.dispatchId}</h3>
                 <p className="text-sm text-slate-500">Order: {dispatchDetail.orderId || '—'}</p>
+                <p className="text-sm text-slate-600 font-medium">Customer: {dispatchDetail.customerName || dispatchDetail.customerId || '—'}</p>
                 {dispatchDetail.orderLifecycle && (
-                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(dispatchDetail.orderLifecycle))}>
-                    Lifecycle: {dispatchDetail.orderLifecycle}
+                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(dispatchDetail.orderLifecycle))}>
+                    Order Status: {dispatchDetail.orderLifecycle}
                   </span>
                 )}
               </div>
@@ -299,17 +272,11 @@ export default function DispatchPageClient() {
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
-                      <label className="block text-xs text-slate-500 mb-1">Dispatch Status</label>
-                      <select
-                        value={formData.dispatchStatus}
-                        disabled
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Completed">Completed</option>
-                        <option value="Cancelled">Cancelled</option>
-                      </select>
-                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Complete Dispatch only</p>
+                      <label className="block text-xs text-slate-500 mb-1">Order Status</label>
+                      <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(dispatchDetail?.orderLifecycle))}>
+                        {dispatchDetail?.orderLifecycle || '—'}
+                      </span>
+                      <p className="mt-1 text-[11px] text-slate-400">Advances via Complete Dispatch only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Dispatch Number</label>
@@ -462,7 +429,7 @@ export default function DispatchPageClient() {
                       <div className="flex items-center justify-between">
                         <div>
                           <p className="text-sm font-medium text-slate-700">Complete Dispatch</p>
-                          <p className="text-xs text-slate-500">Advances Order lifecycle Dispatch → Delivery</p>
+                          <p className="text-xs text-slate-500">Advances Order Status Dispatch → Delivery</p>
                         </div>
                         <button
                           type="button"
@@ -479,7 +446,7 @@ export default function DispatchPageClient() {
                   {dispatchDetail.dispatchStatus === 'Pending' && dispatchDetail.orderLifecycle !== 'Dispatch' && dispatchDetail.orderLifecycle !== 'Delivery' && (
                     <div className="border-t border-slate-200 pt-4">
                       <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
-                        Order lifecycle is "{dispatchDetail.orderLifecycle || 'unknown'}" — complete payment verification first.
+                        Order Status is "{dispatchDetail.orderLifecycle || 'unknown'}" — complete payment verification first.
                       </p>
                     </div>
                   )}

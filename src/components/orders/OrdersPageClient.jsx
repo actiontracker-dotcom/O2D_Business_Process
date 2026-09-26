@@ -9,36 +9,10 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { LIFECYCLE, normalizeLifecycle, roleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, roleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = [
-  'All Orders',
-  LIFECYCLE.PROCESSING,
-  LIFECYCLE.MATERIAL_REQUIRED,
-  LIFECYCLE.MATERIAL_AVAILABLE,
-  LIFECYCLE.INVOICE,
-  LIFECYCLE.PAYMENT,
-  LIFECYCLE.DISPATCH,
-  LIFECYCLE.DELIVERY,
-  LIFECYCLE.DELIVERED,
-  LIFECYCLE.CANCELLED,
-];
-
-const STATUS_BADGE = {
-  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Won: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
-  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Ready: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
-  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Completed: 'bg-slate-100 text-slate-700 ring-slate-300',
-  Cancelled: 'bg-red-50 text-red-700 ring-red-200',
-  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
-};
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All Orders', ...LIFECYCLE_TABS];
 
 const FULFILLMENT_BADGE = {
   'Full Stock': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -53,18 +27,8 @@ const ITEM_STATUS_BADGE = {
   Pending: 'bg-slate-50 text-slate-600 ring-slate-200',
 };
 
-const MR_STATUS_BADGE = {
-  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Approved: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Cancelled: 'bg-slate-100 text-slate-700 ring-slate-300',
-};
-
-function mrStatusBadgeClass(status) {
-  return MR_STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 function fulfillmentBadgeClass(type) {
@@ -607,14 +571,15 @@ export default function OrdersPageClient() {
   const canEditItems = !lifecycleTerminal;
 
   // Fix ISSUE 2: Closure only relevant after stock has been checked and items are ready
+  // (gating now derives from stock state + master status, not the removed Stage column)
   const canShowClosure = orderDetail?.order &&
     !lifecycleTerminal &&
     lifecycleStatus !== LIFECYCLE.INVOICE &&
     lifecycleStatus !== LIFECYCLE.PAYMENT &&
     lifecycleStatus !== LIFECYCLE.DISPATCH &&
     lifecycleStatus !== LIFECYCLE.DELIVERY &&
-    orderDetail.order.currentStage !== 'Order Received' &&
-    orderDetail.order.currentStage !== 'Material Required';
+    hasStockBeenChecked &&
+    !orderDetail?.summary?.hasShortage;
 
   return (
     <div className="space-y-4">
@@ -686,7 +651,6 @@ export default function OrdersPageClient() {
                 <th className="px-4 py-3">Order Date</th>
                 <th className="px-4 py-3 text-right">Order Value</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Stage</th>
                 <th className="px-4 py-3">Expected Delivery</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
@@ -710,7 +674,6 @@ export default function OrdersPageClient() {
                       {order.orderStatus}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{order.currentStage || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {order.expectedDeliveryDate ? formatDisplayDate(order.expectedDeliveryDate) : '—'}
                   </td>
@@ -952,7 +915,7 @@ export default function OrdersPageClient() {
                           Invoice Created / {existingInvoice?.invoiceNumber || existingInvoice?.invoiceId || ''}
                         </p>
                         <p className="text-xs text-blue-600">
-                          Status: {existingInvoice?.invoiceStatus || '—'}
+                          Order Status: {lifecycleStatus || '—'}
                           {' · '}
                           Waiting for Invoice Department
                           {invoiceableQty > 0 ? ` · Remaining invoiceable qty: ${formatNumber(invoiceableQty)}` : ''}
@@ -1163,9 +1126,7 @@ export default function OrdersPageClient() {
                                   <td className="px-2 sm:px-4 py-3">
                                     {orderMR ? (
                                       <div className="flex items-center gap-1 sm:gap-2">
-                                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(orderMR.status))}>
-                                          {orderMR.status}
-                                        </span>
+                                        <span className="text-[10px] sm:text-[11px] font-medium text-slate-600">MR</span>
                                         <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{orderMR.mrId}</span>
                                       </div>
                                     ) : (

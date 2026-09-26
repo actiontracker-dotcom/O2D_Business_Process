@@ -8,7 +8,7 @@ import { logActivity } from '@/lib/activityLog';
 import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
 import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
-  assertTransition, lifecycleAfterDelivery,
+  assertTransition, lifecycleAfterDelivery, stageForStatus,
 } from '@/lib/orders/orderLifecycle';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
@@ -168,13 +168,14 @@ async function queryOrders({ status } = {}) {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
       });
-    } else if (wanted === 'completed' || wanted === 'delivered') {
+    } else if (wanted === 'completed') {
+      // Legacy 'Completed' value: any terminal order (Delivered / Closed)
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st === 'delivered' || st === 'closed' || st === 'completed';
       });
     } else {
-      list = list.filter((row) => parseText(row['Order Status']).toLowerCase() === wanted);
+      list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
   }
 
@@ -236,7 +237,8 @@ export function serializeOrder(row) {
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
     orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
-    currentStage: parseText(row['Current Stage']) || 'Order Received',
+    // Derived from the master status — never read as a second vocabulary.
+    currentStage: stageForStatus(parseText(row['Order Status'])),
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
     orderRemark: parseText(row['Order Remark']),
@@ -463,7 +465,7 @@ async function doSyncWonCustomerOrders() {
       // operational status starts as Processing. Material Required accepts
       // (Won OR Processing) + shortage during the transition.
       'Order Status': 'Processing',
-      'Current Stage': 'Order Received',
+      'Current Stage': stageForStatus('Processing'),
       'Priority': '',
       'Expected Delivery Date': '',
       'Order Remark': 'Created automatically from Customers (Order Status = Won)',
@@ -703,19 +705,17 @@ export async function checkOrderStock(orderId, user = 'System') {
   if (!isStockCheckProtected(currentStatus)) {
     if (!allItemsFullyAvailable) {
       newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
-      newCurrentStage = 'Material Required';
-    } else {
-      if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-        newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
-      }
-      newCurrentStage = 'Stock Available';
+    } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
     }
     // Won is a business status from the Customers pipeline — preserve it.
     if (currentStatus === LIFECYCLE.WON) {
       newOrderStatus = LIFECYCLE.WON;
     }
+    // Stage mirrors the master status — no separate vocabulary.
+    newCurrentStage = stageForStatus(newOrderStatus);
   } else if (currentStatus === LIFECYCLE.CLOSED) {
-    newCurrentStage = 'Order Closed';
+    newCurrentStage = stageForStatus(LIFECYCLE.CLOSED);
   }
 
   let statusChanged = false;
@@ -906,18 +906,16 @@ export async function recheckOrderStock(orderId, user = 'System') {
   if (!isStockCheckProtected(currentStatus)) {
     if (!allItemsFullyAvailable) {
       newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
-      newCurrentStage = 'Material Required';
-    } else {
-      if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-        newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
-      }
-      newCurrentStage = 'Stock Available';
+    } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
     }
     if (currentStatus === LIFECYCLE.WON) {
       newOrderStatus = LIFECYCLE.WON;
     }
+    // Stage mirrors the master status — no separate vocabulary.
+    newCurrentStage = stageForStatus(newOrderStatus);
   } else if (currentStatus === LIFECYCLE.CLOSED) {
-    newCurrentStage = 'Order Closed';
+    newCurrentStage = stageForStatus(LIFECYCLE.CLOSED);
   }
 
   let statusChanged = false;
@@ -1017,21 +1015,10 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
     }
   }
 
-  const stageByStatus = {
-    [LIFECYCLE.INVOICE]: 'Invoiced',
-    [LIFECYCLE.PAYMENT]: 'Awaiting Payment',
-    [LIFECYCLE.DISPATCH]: 'Ready to Dispatch',
-    [LIFECYCLE.DELIVERY]: 'Out for Delivery',
-    [LIFECYCLE.DELIVERED]: 'Delivered',
-    [LIFECYCLE.CANCELLED]: 'Cancelled',
-    [LIFECYCLE.MATERIAL_REQUIRED]: 'Material Required',
-    [LIFECYCLE.MATERIAL_AVAILABLE]: 'Stock Available',
-    [LIFECYCLE.PROCESSING]: 'Processing',
-  };
-
   await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
     'Order Status': target,
-    'Current Stage': stageByStatus[target] || currentStage || target,
+    // Stage is a mirror of the master status — one vocabulary only.
+    'Current Stage': stageForStatus(target),
     'Updated By': user,
     'Updated Date': today,
   });
@@ -1105,7 +1092,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
       }
       if (oldStatus !== LIFECYCLE.CANCELLED) {
         sanitizedUpdates['Order Status'] = LIFECYCLE.CANCELLED;
-        sanitizedUpdates['Current Stage'] = 'Cancelled';
+        sanitizedUpdates['Current Stage'] = stageForStatus(LIFECYCLE.CANCELLED);
         lifecycleChanged = true;
       }
     } else if (requested !== oldStatus) {
@@ -1364,7 +1351,7 @@ export async function checkOrderClosureEligibility(orderId) {
 
 /**
  * Closes an order after verifying all conditions are met.
- * Sets Order Status = Closed, Current Stage = Order Closed.
+ * Sets Order Status = Closed, Current Stage = Closed (mirrors the master status).
  */
 export async function closeOrder(orderId, user = 'System') {
   const today = todaySheetDate();
@@ -1398,7 +1385,7 @@ export async function closeOrder(orderId, user = 'System') {
 
   await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
     'Order Status': 'Closed',
-    'Current Stage': 'Order Closed',
+    'Current Stage': stageForStatus('Closed'),
     'Updated By': user,
     'Updated Date': today,
   });

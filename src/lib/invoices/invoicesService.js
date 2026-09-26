@@ -5,7 +5,7 @@ import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@
 import { logActivity } from '@/lib/activityLog';
 import { calculateItemAmounts } from '@/lib/invoices/invoiceItemsService';
 import { setOrderLifecycle, getOrders } from '@/lib/orders/ordersService';
-import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -21,7 +21,7 @@ function todayISODate() {
   return d.toISOString().slice(0, 10);
 }
 
-function serializeInvoice(row, lifecycleMap) {
+function serializeInvoice(row, lifecycleMap, customerMap) {
   const orderId = parseText(row['Order ID']);
   const lifecycle = lifecycleMap?.get(orderId) || '';
   return {
@@ -29,6 +29,7 @@ function serializeInvoice(row, lifecycleMap) {
     invoiceNumber: parseText(row['Invoice Number']),
     orderId,
     customerId: parseText(row['Customer ID']),
+    customerName: customerMap?.get(orderId) || '',
     invoiceDate: normalizeExcelDate(row['Invoice Date']) || parseText(row['Invoice Date']) || '',
     billingType: parseText(row['Billing Type']),
     billingAddress: parseText(row['Billing Address']),
@@ -51,21 +52,27 @@ function serializeInvoice(row, lifecycleMap) {
   };
 }
 
-/** Builds OrderId → lifecycle status map for list/detail serialization. */
+/**
+ * Builds OrderId → lifecycle status and OrderId → customer name maps for
+ * list/detail serialization (one read of the Orders sheet).
+ */
 async function buildLifecycleMap(orderIds) {
-  const map = new Map();
-  if (!orderIds || orderIds.length === 0) return map;
+  const lifecycleMap = new Map();
+  const customerMap = new Map();
+  if (!orderIds || orderIds.length === 0) return { lifecycleMap, customerMap };
   try {
     const rows = await getRows(SHEET_NAMES.ORDERS);
     const wanted = new Set(orderIds);
     for (const r of rows) {
       const oid = parseText(r['Order ID']);
       if (oid && wanted.has(oid)) {
-        map.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+        const cname = parseText(r['Customer Name']);
+        if (cname) customerMap.set(oid, cname);
       }
     }
-  } catch { /* orders unavailable — lifecycle omitted */ }
-  return map;
+  } catch { /* orders unavailable — lifecycle/customer omitted */ }
+  return { lifecycleMap, customerMap };
 }
 
 function serializeOrder(row) {
@@ -82,18 +89,13 @@ function serializeOrder(row) {
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount: parseNumber(row['Total Order Amount']),
     orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
-    currentStage: parseText(row['Current Stage']) || 'Order Received',
+    currentStage: stageForStatus(parseText(row['Order Status'])),
   };
 }
 
 export async function getInvoices({ status, orderId } = {}) {
   const rows = await getRows(SHEET_NAMES.INVOICES);
   let list = rows.filter((r) => String(r['Invoice ID'] || '').trim() !== '');
-
-  if (status) {
-    const wanted = status.toLowerCase();
-    list = list.filter((r) => parseText(r['Invoice Status']).toLowerCase() === wanted);
-  }
 
   if (orderId) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
@@ -105,16 +107,27 @@ export async function getInvoices({ status, orderId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const lifecycleMap = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-  return list.map((row) => serializeInvoice(row, lifecycleMap));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+
+  if (status) {
+    const wanted = parseText(status).trim();
+    list = filterByMasterOrLegacyStatus(
+      list,
+      wanted,
+      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+      (row) => parseText(row['Invoice Status'])
+    );
+  }
+
+  return list.map((row) => serializeInvoice(row, lifecycleMap, customerMap));
 }
 
 export async function getInvoice(invoiceId) {
   const rows = await getRows(SHEET_NAMES.INVOICES);
   const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
   if (!row) return null;
-  const lifecycleMap = await buildLifecycleMap([parseText(row['Order ID'])].filter(Boolean));
-  return serializeInvoice(row, lifecycleMap);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])].filter(Boolean));
+  return serializeInvoice(row, lifecycleMap, customerMap);
 }
 
 async function getOrderItemsForInvoice(orderId) {

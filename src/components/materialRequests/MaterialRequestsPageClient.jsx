@@ -7,14 +7,13 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
+import { LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Pending', 'Approved', 'Cancelled'];
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
-const MR_STATUS_BADGE = {
-  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Approved: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Cancelled: 'bg-slate-100 text-slate-700 ring-slate-300',
-};
+// Orders-side rule for the "Material Required" tab (pre-invoice stages).
+const MATERIAL_REQUIRED_TAB = new Set(['Processing', 'Material Required', 'Won']);
 
 const FULFILLMENT_BADGE = {
   'Full Stock': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -23,8 +22,8 @@ const FULFILLMENT_BADGE = {
   Pending: 'bg-slate-50 text-slate-600 ring-slate-200',
 };
 
-function mrStatusBadgeClass(status) {
-  return MR_STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+function statusBadgeClass(status) {
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 function fulfillmentBadgeClass(type) {
@@ -221,7 +220,12 @@ export default function MaterialRequestsPageClient() {
   const visibleMRs = useMemo(() => {
     if (!materialRequests) return [];
     if (activeTab === 'All') return materialRequests;
-    return materialRequests.filter((mr) => (mr.status || '').toLowerCase() === activeTab.toLowerCase());
+    // Mirrors the Orders "Material Required" tab: pre-invoice stages only
+    // (Material Available / later stages are no longer material-required).
+    if (activeTab === 'Material Required') {
+      return materialRequests.filter((mr) => MATERIAL_REQUIRED_TAB.has(mr.orderLifecycle));
+    }
+    return materialRequests.filter((mr) => (mr.orderLifecycle || '') === activeTab);
   }, [materialRequests, activeTab]);
 
   const mrItems = selectedMR?.items || [];
@@ -287,7 +291,7 @@ export default function MaterialRequestsPageClient() {
                 <th className="px-4 py-3">MR ID</th>
                 <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Request Date</th>
                 <th className="px-4 py-3">Requested By</th>
                 <th className="px-4 py-3">Actions</th>
@@ -304,9 +308,13 @@ export default function MaterialRequestsPageClient() {
                   <td className="px-4 py-3 text-slate-700">{mr.orderId || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{mr.customerName || '—'}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', mrStatusBadgeClass(mr.status))}>
-                      {mr.status}
-                    </span>
+                    {mr.orderLifecycle ? (
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.orderLifecycle))}>
+                        {mr.orderLifecycle}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {mr.requestDate ? formatDisplayDate(mr.requestDate) : '—'}
@@ -349,6 +357,11 @@ export default function MaterialRequestsPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Material Request: {selectedMR.mrId}</h3>
                 {selectedMR.orderId && <p className="text-sm text-slate-500">Order: {selectedMR.orderId}</p>}
+                {selectedMR.orderLifecycle && (
+                  <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(selectedMR.orderLifecycle))}>
+                    Order Status: {selectedMR.orderLifecycle}
+                  </span>
+                )}
               </div>
               <button
                 type="button"

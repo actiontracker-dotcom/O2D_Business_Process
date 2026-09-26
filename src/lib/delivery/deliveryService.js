@@ -4,7 +4,7 @@ import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
-import { LIFECYCLE, normalizeLifecycle, isTerminal } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, normalizeLifecycle, isTerminal, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -13,13 +13,14 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializeDelivery(row, lifecycleMap) {
+function serializeDelivery(row, lifecycleMap, customerMap) {
   const orderId = parseText(row['Order ID']);
   return {
     deliveryId: parseText(row['Delivery ID']),
     orderId,
     dispatchId: parseText(row['Dispatch ID']),
     customerId: parseText(row['Customer ID']),
+    customerName: orderId ? (customerMap?.get(orderId) || '') : '',
     deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
     receivedBy: parseText(row['Received By']),
     receiverContact: parseText(row['Receiver Contact']),
@@ -35,18 +36,23 @@ function serializeDelivery(row, lifecycleMap) {
 }
 
 async function buildLifecycleMap(orderIds) {
-  const map = new Map();
+  const lifecycleMap = new Map();
+  const customerMap = new Map();
   const ids = [...new Set((orderIds || []).filter(Boolean))];
-  if (ids.length === 0) return map;
+  if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
     const rows = await getRows(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
     for (const r of rows) {
       const oid = parseText(r['Order ID']);
-      if (oid && wanted.has(oid)) map.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+      if (oid && wanted.has(oid)) {
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+        const cname = parseText(r['Customer Name']);
+        if (cname) customerMap.set(oid, cname);
+      }
     }
   } catch { /* omit */ }
-  return map;
+  return { lifecycleMap, customerMap };
 }
 
 function serializeDispatch(row) {
@@ -81,11 +87,6 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
   const rows = await getRows(SHEET_NAMES.DELIVERY);
   let list = rows.filter((r) => String(r['Delivery ID'] || '').trim() !== '');
 
-  if (status) {
-    const wanted = status.toLowerCase();
-    list = list.filter((r) => parseText(r['Delivery Status']).toLowerCase() === wanted);
-  }
-
   if (orderId) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
   }
@@ -100,16 +101,27 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const lifecycleMap = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
-  return list.map((row) => serializeDelivery(row, lifecycleMap));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
+
+  if (status) {
+    const wanted = parseText(status).trim();
+    list = filterByMasterOrLegacyStatus(
+      list,
+      wanted,
+      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+      (row) => parseText(row['Delivery Status'])
+    );
+  }
+
+  return list.map((row) => serializeDelivery(row, lifecycleMap, customerMap));
 }
 
 export async function getDelivery(deliveryId) {
   const rows = await getRows(SHEET_NAMES.DELIVERY);
   const row = rows.find((r) => parseText(r['Delivery ID']) === deliveryId);
   if (!row) return null;
-  const lifecycleMap = await buildLifecycleMap([parseText(row['Order ID'])]);
-  return serializeDelivery(row, lifecycleMap);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])]);
+  return serializeDelivery(row, lifecycleMap, customerMap);
 }
 
 export async function checkDeliveryEligibility(dispatchId) {

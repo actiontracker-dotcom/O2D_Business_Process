@@ -1,8 +1,10 @@
 import { getRows } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
+import { stageForStatus } from '@/lib/orders/orderLifecycle';
 
 function serializeOrder(row) {
+  const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
     orderNumber: parseText(row['Order Number']),
@@ -13,8 +15,9 @@ function serializeOrder(row) {
     division: parseText(row['Division']),
     orderValue: parseNumberOrZero(row['Order Value']),
     totalOrderAmount: parseNumberOrZero(row['Total Order Amount']),
-    orderStatus: parseText(row['Order Status']) || 'Processing',
-    currentStage: parseText(row['Current Stage']) || 'Order Received',
+    orderStatus,
+    // Derived from the master status — not a second vocabulary.
+    currentStage: stageForStatus(orderStatus),
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
   };
@@ -89,10 +92,6 @@ function matchesFilters(order, filters) {
   }
 
   if (filters.orderStatus && order.orderStatus.toLowerCase() !== filters.orderStatus.toLowerCase()) {
-    return false;
-  }
-
-  if (filters.currentStage && order.currentStage.toLowerCase() !== filters.currentStage.toLowerCase()) {
     return false;
   }
 

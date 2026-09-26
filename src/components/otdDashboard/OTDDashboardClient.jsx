@@ -5,8 +5,10 @@ import { RefreshCw, Filter, X, Package, Truck, FileText, DollarSign, CheckCircle
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
+import { LIFECYCLE_TABS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Processing', 'Material Required', 'Ready', 'Closed', 'Cancelled'];
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
 function KPICard({ label, value, icon: Icon, color, subtext }) {
   return (
@@ -74,7 +76,6 @@ export default function OTDDashboardClient() {
     division: '',
     salesPerson: '',
     orderStatus: '',
-    currentStage: '',
     priority: '',
     dateFrom: '',
     dateTo: '',
@@ -117,7 +118,6 @@ export default function OTDDashboardClient() {
       division: '',
       salesPerson: '',
       orderStatus: '',
-      currentStage: '',
       priority: '',
       dateFrom: '',
       dateTo: '',
@@ -236,20 +236,6 @@ export default function OTDDashboardClient() {
                 {STATUS_TABS.filter((s) => s !== 'All').map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Current Stage</label>
-              <select
-                value={filters.currentStage}
-                onChange={(e) => handleFilterChange('currentStage', e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                <option value="">All Stages</option>
-                <option value="Order Received">Order Received</option>
-                <option value="Stock Available">Stock Available</option>
-                <option value="Material Required">Material Required</option>
-                <option value="Order Closed">Order Closed</option>
               </select>
             </div>
             <div>
@@ -395,15 +381,11 @@ export default function OTDDashboardClient() {
             />
           </div>
 
-          <SectionCard title="Workflow Summary" description="Distribution of current orders across status, stage and priority">
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <SectionCard title="Workflow Summary" description="Distribution of current orders across status and priority">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
               <div>
                 <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Status</h4>
                 <StatusList items={data.workflowSummary.ordersByStatus} />
-              </div>
-              <div>
-                <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Stage</h4>
-                <StatusList items={data.workflowSummary.ordersByStage} />
               </div>
               <div>
                 <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Priority</h4>
@@ -417,9 +399,9 @@ export default function OTDDashboardClient() {
               {[
                 { label: 'Orders', value: data.kpis.totalOrders, color: 'bg-blue-500' },
                 { label: 'Processing', value: data.kpis.pendingOrders - data.kpis.ordersReadyForBilling, color: 'bg-amber-500' },
-                { label: 'Ready', value: data.kpis.ordersReadyForBilling, color: 'bg-emerald-500' },
+                { label: 'Material Available', value: data.kpis.ordersReadyForBilling, color: 'bg-emerald-500' },
                 { label: 'MRs', value: data.kpis.pendingMRs, color: 'bg-violet-500' },
-                { label: 'Invoiced', value: data.kpis.pendingInvoices, color: 'bg-blue-500' },
+                { label: 'Invoice', value: data.kpis.pendingInvoices, color: 'bg-blue-500' },
                 { label: 'Dispatch', value: data.kpis.readyForDispatch + data.kpis.dispatchedOrders, color: 'bg-cyan-500' },
                 { label: 'Delivered', value: data.kpis.deliveredOrders, color: 'bg-emerald-500' },
                 { label: 'Closed', value: data.kpis.closedOrders, color: 'bg-slate-500' },

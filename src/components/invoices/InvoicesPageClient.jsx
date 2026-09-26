@@ -7,38 +7,13 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct } from '@/lib/orders/orderLifecycle';
+import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Draft', 'Sent', 'Paid', 'Overdue', 'Cancelled'];
-
-const STATUS_BADGE = {
-  Draft: 'bg-slate-100 text-slate-700 ring-slate-300',
-  Sent: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Paid: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Overdue: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-};
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
-const LIFECYCLE_BADGE = {
-  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Won: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
-  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
-  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
-};
-
-function lifecycleBadgeClass(status) {
-  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 function calcItemAmounts(qty, unitPrice, discount, gstRate) {
@@ -379,7 +354,7 @@ export default function InvoicesPageClient() {
 
   const visibleInvoices = invoices?.filter((inv) => {
     if (activeTab === 'All') return true;
-    return inv.invoiceStatus === activeTab;
+    return inv.orderLifecycle === activeTab;
   }) || [];
 
   // Items not yet in invoice (for order item picker) — match by orderItemId for accurate dedup
@@ -434,7 +409,7 @@ export default function InvoicesPageClient() {
         <ErrorState message={error} onRetry={loadInvoices} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={9} />
         </div>
       ) : visibleInvoices.length === 0 ? (
         <div className="table-shell">
@@ -450,12 +425,12 @@ export default function InvoicesPageClient() {
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Invoice Number</th>
                 <th className="px-4 py-3">Order ID</th>
+                <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Invoice Date</th>
                 <th className="px-4 py-3 text-right">Basic Amount</th>
                 <th className="px-4 py-3 text-right">GST Amount</th>
                 <th className="px-4 py-3 text-right">Total Amount</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Order Lifecycle</th>
+                <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -464,6 +439,7 @@ export default function InvoicesPageClient() {
                 <tr key={inv.invoiceId} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{inv.invoiceNumber}</td>
                   <td className="px-4 py-3 text-slate-600">{inv.orderId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-700">{inv.customerName || inv.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}
                   </td>
@@ -471,13 +447,8 @@ export default function InvoicesPageClient() {
                   <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatCurrency(inv.gstAmount)}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(inv.totalInvoiceAmount)}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(inv.invoiceStatus))}>
-                      {inv.invoiceStatus}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
                     {inv.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(inv.orderLifecycle))}>
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(inv.orderLifecycle))}>
                         {inv.orderLifecycle}
                       </span>
                     ) : (
@@ -534,14 +505,8 @@ export default function InvoicesPageClient() {
                     <h4 className="text-sm font-medium text-slate-700 mb-3">Basic Information</h4>
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                       <div>
-                        <label className="block text-xs text-slate-500 mb-1">Invoice Status</label>
-                        <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(formData.invoiceStatus))}>
-                          {formData.invoiceStatus || 'Draft'}
-                        </span>
-                      </div>
-                      <div>
-                        <label className="block text-xs text-slate-500 mb-1">Order Lifecycle</label>
-                        <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', lifecycleBadgeClass(invoiceDetail.orderLifecycle))}>
+                        <label className="block text-xs text-slate-500 mb-1">Order Status</label>
+                        <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(invoiceDetail.orderLifecycle))}>
                           {invoiceDetail.orderLifecycle || '—'}
                         </span>
                       </div>
@@ -811,7 +776,6 @@ export default function InvoicesPageClient() {
                                   <th className="px-3 py-2 text-left font-medium text-slate-500">Date</th>
                                   <th className="px-3 py-2 text-right font-medium text-slate-500">Amount</th>
                                   <th className="px-3 py-2 text-left font-medium text-slate-500">Mode</th>
-                                  <th className="px-3 py-2 text-left font-medium text-slate-500">Status</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 bg-white">
@@ -821,16 +785,6 @@ export default function InvoicesPageClient() {
                                     <td className="px-3 py-2 text-slate-600">{pay.paymentDate || '—'}</td>
                                     <td className="px-3 py-2 text-right font-medium text-slate-800">{formatCurrency(pay.paymentAmount)}</td>
                                     <td className="px-3 py-2 text-slate-600">{pay.paymentMode || '—'}</td>
-                                    <td className="px-3 py-2">
-                                      <span className={cn('inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset', {
-                                        'bg-amber-50 text-amber-700 ring-amber-200': pay.paymentStatus === 'Pending',
-                                        'bg-blue-50 text-blue-700 ring-blue-200': pay.paymentStatus === 'Verified',
-                                        'bg-emerald-50 text-emerald-200 ring-emerald-300': pay.paymentStatus === 'Cleared',
-                                        'bg-rose-50 text-rose-700 ring-rose-200': pay.paymentStatus === 'Rejected',
-                                      })}>
-                                        {pay.paymentStatus}
-                                      </span>
-                                    </td>
                                   </tr>
                                 ))}
                               </tbody>

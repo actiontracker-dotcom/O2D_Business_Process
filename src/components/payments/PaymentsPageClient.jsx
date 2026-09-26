@@ -7,36 +7,13 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct } from '@/lib/orders/orderLifecycle';
+import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All', 'Pending', 'Verified', 'Cleared', 'Rejected'];
-
-const STATUS_BADGE = {
-  Pending: 'bg-amber-50 text-amber-700 ring-amber-200',
-  Verified: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Cleared: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Rejected: 'bg-rose-50 text-rose-700 ring-rose-200',
-};
+// Single master Order Lifecycle Status — identical on every module page.
+const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
-}
-
-const LIFECYCLE_BADGE = {
-  Processing: 'bg-amber-50 text-amber-700 ring-amber-200',
-  'Material Required': 'bg-violet-50 text-violet-700 ring-violet-200',
-  'Material Available': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Invoice: 'bg-blue-50 text-blue-700 ring-blue-200',
-  Payment: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
-  Dispatch: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
-  Delivery: 'bg-teal-50 text-teal-700 ring-teal-200',
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-  Closed: 'bg-slate-100 text-slate-600 ring-slate-300',
-};
-
-function lifecycleBadgeClass(status) {
-  return LIFECYCLE_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 export default function PaymentsPageClient() {
@@ -203,7 +180,7 @@ export default function PaymentsPageClient() {
 
   const visiblePayments = payments?.filter((p) => {
     if (activeTab === 'All') return true;
-    return p.paymentStatus === activeTab;
+    return p.orderLifecycle === activeTab;
   }) || [];
 
   return (
@@ -241,7 +218,7 @@ export default function PaymentsPageClient() {
         <ErrorState message={error} onRetry={loadPayments} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={8} />
         </div>
       ) : visiblePayments.length === 0 ? (
         <div className="table-shell">
@@ -257,11 +234,11 @@ export default function PaymentsPageClient() {
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Payment ID</th>
                 <th className="px-4 py-3">Invoice ID</th>
+                <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Payment Date</th>
                 <th className="px-4 py-3 text-right">Amount</th>
                 <th className="px-4 py-3">Mode</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Order Lifecycle</th>
+                <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -270,19 +247,15 @@ export default function PaymentsPageClient() {
                 <tr key={p.paymentId} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{p.paymentId}</td>
                   <td className="px-4 py-3 text-slate-600">{p.invoiceId || '—'}</td>
+                  <td className="px-4 py-3 text-slate-700">{p.customerName || p.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(p.paymentAmount)}</td>
                   <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
                   <td className="px-4 py-3">
-                    <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(p.paymentStatus))}>
-                      {p.paymentStatus}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
                     {p.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(p.orderLifecycle))}>
+                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(p.orderLifecycle))}>
                         {p.orderLifecycle}
                       </span>
                     ) : (
@@ -316,6 +289,7 @@ export default function PaymentsPageClient() {
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">Payment: {paymentDetail.paymentId}</h3>
                 <p className="text-sm text-slate-500">Invoice: {paymentDetail.invoiceId || '—'}</p>
+                <p className="text-sm text-slate-600 font-medium">Customer: {paymentDetail.customerName || paymentDetail.customerId || '—'}</p>
               </div>
               <button
                 type="button"
@@ -333,18 +307,11 @@ export default function PaymentsPageClient() {
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
                     <div>
-                      <label className="block text-xs text-slate-500 mb-1">Payment Status</label>
-                      <select
-                        value={formData.paymentStatus}
-                        disabled
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Verified">Verified</option>
-                        <option value="Cleared">Cleared</option>
-                        <option value="Rejected">Rejected</option>
-                      </select>
-                      <p className="mt-1 text-[11px] text-slate-400">Status advances via Verify Payment only</p>
+                      <label className="block text-xs text-slate-500 mb-1">Order Status</label>
+                      <span className={cn('inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset', statusBadgeClass(paymentDetail?.orderLifecycle))}>
+                        {paymentDetail?.orderLifecycle || '—'}
+                      </span>
+                      <p className="mt-1 text-[11px] text-slate-400">Advances via Verify Payment only</p>
                     </div>
                     <div>
                       <label className="block text-xs text-slate-500 mb-1">Payment Amount</label>
@@ -461,7 +428,7 @@ export default function PaymentsPageClient() {
                       <span className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
                         {paymentDetail.orderLifecycle === 'Dispatch' || paymentDetail.orderLifecycle === 'Delivery' || paymentDetail.orderLifecycle === 'Delivered'
                           ? 'Payment verified — next action on Dispatch page'
-                          : `Payment Status: ${paymentDetail.paymentStatus}`}
+                          : `Order Status: ${paymentDetail.orderLifecycle || '—'}`}
                       </span>
                     ) : null}
                     <button
@@ -485,8 +452,8 @@ export default function PaymentsPageClient() {
                         <p className="font-medium">{paymentDetail.orderId || '—'}</p>
                       </div>
                       <div>
-                        <p className="text-xs text-slate-500">Order Lifecycle</p>
-                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', lifecycleBadgeClass(paymentDetail.orderLifecycle))}>
+                        <p className="text-xs text-slate-500">Order Status</p>
+                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(paymentDetail.orderLifecycle))}>
                           {paymentDetail.orderLifecycle || '—'}
                         </span>
                       </div>

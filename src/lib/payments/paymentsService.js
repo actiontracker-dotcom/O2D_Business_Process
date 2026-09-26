@@ -5,7 +5,7 @@ import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@
 import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
 import { createDispatch, getDispatches } from '@/lib/dispatch/dispatchService';
-import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -14,13 +14,14 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializePayment(row, lifecycleMap) {
+function serializePayment(row, lifecycleMap, customerMap) {
   const orderId = parseText(row['Order ID']);
   return {
     paymentId: parseText(row['Payment ID']),
     invoiceId: parseText(row['Invoice ID']),
     orderId,
     customerId: parseText(row['Customer ID']),
+    customerName: orderId ? (customerMap?.get(orderId) || '') : '',
     invoiceAmount: parseNumber(row['Invoice Amount']),
     paymentAmount: parseNumber(row['Payment Amount']),
     paymentDate: normalizeExcelDate(row['Payment Date']) || parseText(row['Payment Date']) || '',
@@ -38,18 +39,23 @@ function serializePayment(row, lifecycleMap) {
 }
 
 async function buildLifecycleMap(orderIds) {
-  const map = new Map();
+  const lifecycleMap = new Map();
+  const customerMap = new Map();
   const ids = [...new Set((orderIds || []).filter(Boolean))];
-  if (ids.length === 0) return map;
+  if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
     const rows = await getRows(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
     for (const r of rows) {
       const oid = parseText(r['Order ID']);
-      if (oid && wanted.has(oid)) map.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+      if (oid && wanted.has(oid)) {
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
+        const cname = parseText(r['Customer Name']);
+        if (cname) customerMap.set(oid, cname);
+      }
     }
   } catch { /* omit */ }
-  return map;
+  return { lifecycleMap, customerMap };
 }
 
 function serializeInvoice(row) {
@@ -95,27 +101,33 @@ export async function getPayments({ invoiceId, status } = {}) {
     list = list.filter((r) => parseText(r['Invoice ID']) === invoiceId);
   }
 
-  if (status) {
-    const wanted = status.toLowerCase();
-    list = list.filter((r) => parseText(r['Payment Status']).toLowerCase() === wanted);
-  }
-
   list.sort((a, b) => {
     const dateA = parseText(a['Payment Date'] || a['Created Date'] || '');
     const dateB = parseText(b['Payment Date'] || b['Created Date'] || '');
     return dateB.localeCompare(dateA);
   });
 
-  const lifecycleMap = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
-  return list.map((row) => serializePayment(row, lifecycleMap));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
+
+  if (status) {
+    const wanted = parseText(status).trim();
+    list = filterByMasterOrLegacyStatus(
+      list,
+      wanted,
+      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+      (row) => parseText(row['Payment Status'])
+    );
+  }
+
+  return list.map((row) => serializePayment(row, lifecycleMap, customerMap));
 }
 
 export async function getPayment(paymentId) {
   const rows = await getRows(SHEET_NAMES.PAYMENTS);
   const row = rows.find((r) => parseText(r['Payment ID']) === paymentId);
   if (!row) return null;
-  const lifecycleMap = await buildLifecycleMap([parseText(row['Order ID'])]);
-  return serializePayment(row, lifecycleMap);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])]);
+  return serializePayment(row, lifecycleMap, customerMap);
 }
 
 /**
@@ -135,7 +147,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
     invoicePayments
   );
 
-  const lifecycleMap = await buildLifecycleMap([invoice.orderId]);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([invoice.orderId]);
   return {
     invoiceId: invoice.invoiceId,
     invoiceNumber: invoice.invoiceNumber,
@@ -145,7 +157,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
     balance,
     paymentStatus,
     orderLifecycle: lifecycleMap.get(invoice.orderId) || undefined,
-    payments: invoicePayments.map((row) => serializePayment(row, lifecycleMap)),
+    payments: invoicePayments.map((row) => serializePayment(row, lifecycleMap, customerMap)),
   };
 }
 

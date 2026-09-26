@@ -304,7 +304,7 @@ async function createOrder(orderId, data) {
     // status starts as Processing. Material Required accepts
     // (Won OR Processing) + shortage during the transition.
     'Order Status': 'Processing',
-    'Current Stage': 'Order Received',
+    'Current Stage': 'Processing',
     'Created By': data.createdBy,
     'Created Date': now,
     'Updated By': data.createdBy,

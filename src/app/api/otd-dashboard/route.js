@@ -15,7 +15,6 @@ export async function GET(request) {
     if (searchParams.get('division')) filters.division = searchParams.get('division');
     if (searchParams.get('salesPerson')) filters.salesPerson = searchParams.get('salesPerson');
     if (searchParams.get('orderStatus')) filters.orderStatus = searchParams.get('orderStatus');
-    if (searchParams.get('currentStage')) filters.currentStage = searchParams.get('currentStage');
     if (searchParams.get('priority')) filters.priority = searchParams.get('priority');
     if (searchParams.get('dateFrom')) filters.dateFrom = searchParams.get('dateFrom');
     if (searchParams.get('dateTo')) filters.dateTo = searchParams.get('dateTo');
