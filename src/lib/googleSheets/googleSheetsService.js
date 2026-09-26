@@ -1,7 +1,11 @@
 import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient';
 import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers';
 
-const CACHE_TTL_MS = 30 * 1000; // avoid hammering the Sheets API on every request
+// Read cache TTL for Google Sheets grids. Read-heavy OTD data (Orders,
+// Material Requests, Invoices, ...) is safe to serve for a few minutes;
+// every write path still calls invalidateSheetCache()/invalidateAllSheetsCache()
+// immediately after mutating, so mutations are never hidden by this TTL.
+const CACHE_TTL_MS = 5 * 60 * 1000;
 const gridCache = new Map(); // sheetName -> { rows, loadedAt }
 
 // Small in-process mutex so concurrent writes to the same spreadsheet are

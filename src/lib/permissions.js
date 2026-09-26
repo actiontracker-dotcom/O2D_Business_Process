@@ -8,8 +8,6 @@
 
 export const ALL_ROLES = ['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order'];
 
-export const INVENTORY_PREFIXES = ['/inventory', '/locations', '/purchase', '/reports', '/masters', '/admin'];
-
 /**
  * Page-level access: which path prefixes each role can access.
  * An empty array means the role has no access to that section.
@@ -17,32 +15,32 @@ export const INVENTORY_PREFIXES = ['/inventory', '/locations', '/purchase', '/re
 export const PAGE_PERMISSIONS = {
   Admin: [
     '/dashboard', '/otd-dashboard',
-    '/orders', '/purchase-orders', '/oem-orders',
+    '/orders',
     '/invoices', '/payments', '/dispatch', '/delivery',
     '/inventory', '/locations', '/purchase', '/reports', '/masters',
     '/admin',
   ],
   Accounts: [
     '/dashboard', '/otd-dashboard',
-    '/orders', '/purchase-orders', '/oem-orders',
+    '/orders',
     '/invoices', '/payments',
     '/inventory', '/locations', '/reports', '/masters',
   ],
   Logistics: [
     '/dashboard', '/otd-dashboard',
-    '/orders', '/purchase-orders', '/oem-orders',
+    '/orders',
     '/dispatch', '/delivery',
     '/inventory', '/locations', '/reports', '/masters',
   ],
   Invoice: [
     '/dashboard', '/otd-dashboard',
-    '/orders', '/purchase-orders', '/oem-orders',
+    '/orders',
     '/invoices', '/payments',
     '/inventory', '/locations', '/reports', '/masters',
   ],
   Order: [
     '/dashboard', '/otd-dashboard',
-    '/orders', '/purchase-orders', '/oem-orders',
+    '/orders',
     '/inventory', '/locations', '/reports', '/masters',
   ],
 };
@@ -53,12 +51,12 @@ export const PAGE_PERMISSIONS = {
  */
 export const API_READ_PERMISSIONS = {
   Admin: ['*'],
-  Accounts: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
-  Logistics: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/dispatch', '/api/delivery', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
-  Invoice: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  Accounts: ['/api/orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  Logistics: ['/api/orders', '/api/dispatch', '/api/delivery', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
+  Invoice: ['/api/orders', '/api/invoices', '/api/payments', '/api/inventory', '/api/otd-dashboard', '/api/material-requests'],
   // Order role reads invoices/dispatch/delivery ONLY to display the common
   // lifecycle status + related IDs on their Order rows — no write access.
-  Order: ['/api/orders', '/api/purchase-orders', '/api/oem-orders', '/api/material-requests', '/api/invoices', '/api/payments', '/api/dispatch', '/api/delivery', '/api/inventory', '/api/otd-dashboard'],
+  Order: ['/api/orders', '/api/material-requests', '/api/invoices', '/api/payments', '/api/dispatch', '/api/delivery', '/api/inventory', '/api/otd-dashboard'],
 };
 
 /**
@@ -73,10 +71,6 @@ export const API_WRITE_PERMISSIONS = {
   '/api/orders/*/close': ['Admin', 'Order'],
   '/api/material-requests': ['Admin', 'Order'],
   '/api/material-requests/*': ['Admin', 'Order'],
-  '/api/purchase-orders': ['Admin', 'Order'],
-  '/api/purchase-orders/*': ['Admin', 'Order'],
-  '/api/oem-orders': ['Admin', 'Order'],
-  '/api/oem-orders/*': ['Admin', 'Order'],
   // Order role may CREATE an invoice from the Order workflow (stock available);
   // full invoice edit remains Invoice/Accounts/Admin.
   '/api/invoices': ['Admin', 'Accounts', 'Invoice', 'Order'],
@@ -106,16 +100,9 @@ export const MODULE_SECTIONS = [
   {
     title: 'OTD',
     items: [
-      { label: 'OTD Dashboard', href: '/otd-dashboard', icon: 'LayoutDashboard' },
+      { label: 'OTD Dashboard', href: '/dashboard', icon: 'LayoutDashboard' },
       { label: 'Orders', href: '/orders', icon: 'ShoppingBag' },
       { label: 'Material Requests', href: '/orders/material-requests', icon: 'ClipboardList', roles: ['Admin', 'Order'] },
-    ],
-  },
-  {
-    title: 'PROCUREMENT',
-    items: [
-      { label: 'Purchase Orders', href: '/purchase-orders', icon: 'ShoppingCart' },
-      { label: 'OEM Orders', href: '/oem-orders', icon: 'FileStack' },
     ],
   },
   {
@@ -130,68 +117,10 @@ export const MODULE_SECTIONS = [
   {
     title: 'INVENTORY',
     items: [
-      { label: 'Inventory', href: '/inventory/dashboard', icon: 'Boxes' },
-    ],
-  },
-];
-
-export const INVENTORY_SECTIONS = [
-  {
-    title: 'INVENTORY',
-    items: [
-      { label: 'Dashboard', href: '/inventory/dashboard', icon: 'LayoutDashboard' },
-      { label: 'All Stock', href: '/inventory', icon: 'Boxes', excludes: ['/inventory/dashboard'] },
-      { label: 'In Stock', href: '/inventory/in-stock', icon: 'CheckCircle2' },
-      { label: 'Low Stock', href: '/inventory/low-stock', icon: 'AlertTriangle' },
-      { label: 'Out of Stock', href: '/inventory/out-of-stock', icon: 'XCircle' },
-      { label: 'Need to Order', href: '/inventory/need-to-order', icon: 'ShoppingCart' },
-    ],
-  },
-  {
-    title: 'LOCATIONS',
-    items: [
-      { label: 'A - Raipur', href: '/locations/A', icon: 'MapPin' },
-      { label: 'B - Raigarh', href: '/locations/B', icon: 'MapPin' },
-      { label: 'C - Ambikapur', href: '/locations/C', icon: 'MapPin' },
-      { label: 'D - Satna', href: '/locations/D', icon: 'MapPin' },
-    ],
-  },
-  {
-    title: 'PURCHASE',
-    items: [
-      { label: 'Pending Orders (HO)', href: '/purchase/pending-orders', icon: 'Clock' },
-      { label: 'Reorder Required', href: '/purchase/reorder', icon: 'ShoppingCart' },
-      { label: 'Purchase History', href: '/purchase/history', icon: 'History' },
-    ],
-  },
-  {
-    title: 'REPORTS',
-    items: [
-      { label: 'Stock Report', href: '/reports/stock', icon: 'FileBarChart' },
-      { label: 'Location Report', href: '/reports/location', icon: 'MapPinned' },
-      { label: 'Stock Value Report', href: '/reports/value', icon: 'FileBarChart' },
-      { label: 'Group Report', href: '/reports/group', icon: 'FileText' },
-      { label: 'HSN Report', href: '/reports/hsn', icon: 'Hash' },
-      { label: 'Aging Report', href: '/reports/aging', icon: 'Clock' },
-    ],
-  },
-  {
-    title: 'MASTERS',
-    items: [
-      { label: 'Groups', href: '/masters/groups', icon: 'Tags' },
-      { label: 'Sub Groups', href: '/masters/subgroups', icon: 'Tags' },
-      { label: 'Locations', href: '/masters/locations', icon: 'MapPinned' },
-      { label: 'HSN Codes', href: '/masters/hsn', icon: 'Hash' },
-    ],
-  },
-  {
-    title: 'ADMIN',
-    items: [
-      { label: 'Import Data', href: '/admin/import', icon: 'Upload', roles: ['Admin'] },
-      { label: 'Export Data', href: '/admin/export', icon: 'Download', roles: ['Admin'] },
-      { label: 'User Management', href: '/admin/users', icon: 'Users', roles: ['Admin'] },
-      { label: 'Settings', href: '/admin/settings', icon: 'Settings', roles: ['Admin'] },
-      { label: 'Activity Logs', href: '/admin/activity-logs', icon: 'ScrollText', roles: ['Admin'] },
+      // Single entry point into the Inventory application. Clicking it opens the
+      // Inventory Dashboard; `activePrefixes` keeps it highlighted on every
+      // /inventory/* route without adding Inventory sub-navigation to this menu.
+      { label: 'Inventory', href: '/inventory/dashboard', icon: 'Boxes', activePrefixes: ['/inventory'] },
     ],
   },
 ];

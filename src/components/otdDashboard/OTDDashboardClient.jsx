@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Filter, X, TrendingUp, TrendingDown, Package, Truck, FileText, DollarSign, CheckCircle, Clock, AlertCircle, ShoppingCart } from 'lucide-react';
+import { RefreshCw, Filter, X, Package, Truck, FileText, DollarSign, CheckCircle, Clock, AlertCircle, ShoppingCart, ChevronRight, LayoutGrid } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
@@ -10,15 +10,56 @@ const STATUS_TABS = ['All', 'Processing', 'Material Required', 'Ready', 'Closed'
 
 function KPICard({ label, value, icon: Icon, color, subtext }) {
   return (
-    <div className="card flex items-start gap-3 p-4">
-      <div className={cn('flex h-10 w-10 items-center justify-center rounded-lg', color)}>
-        <Icon size={20} />
+    <div className="card group relative overflow-hidden p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+      <div className={cn('absolute inset-y-0 left-0 w-[3px]', color?.split(' ')[0]?.replace('bg-', 'bg-') || 'bg-slate-200')} />
+      <div className="flex items-start gap-3 pl-1.5">
+        <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105', color)}>
+          <Icon size={19} />
+        </div>
+        <div className="min-w-0">
+          <p className="text-2xl font-bold leading-tight tracking-tight text-slate-900">
+            {typeof value === 'number' ? formatNumber(value) : value}
+          </p>
+          <p className="mt-0.5 truncate text-xs font-medium text-slate-500">{label}</p>
+          {subtext && <p className="mt-1 truncate text-[10px] text-slate-400">{subtext}</p>}
+        </div>
       </div>
-      <div>
-        <p className="text-2xl font-bold text-slate-900">{typeof value === 'number' ? formatNumber(value) : value}</p>
-        <p className="text-xs font-medium text-slate-500">{label}</p>
-        {subtext && <p className="text-[10px] text-slate-400 mt-0.5">{subtext}</p>}
+    </div>
+  );
+}
+
+function SectionCard({ title, description, children, className }) {
+  return (
+    <div className={cn('card p-5', className)}>
+      <div className="mb-4">
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+        {description && <p className="mt-0.5 text-xs text-slate-400">{description}</p>}
       </div>
+      {children}
+    </div>
+  );
+}
+
+function StatusList({ items }) {
+  const total = Object.values(items).reduce((sum, v) => sum + v, 0) || 1;
+  return (
+    <div className="space-y-2.5">
+      {Object.entries(items)
+        .sort(([, a], [, b]) => b - a)
+        .map(([label, count]) => (
+          <div key={label}>
+            <div className="mb-1 flex items-center justify-between text-xs">
+              <span className="text-slate-600">{label}</span>
+              <span className="font-semibold text-slate-800">{count}</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-[#2F6FEB]/70 transition-all duration-500"
+                style={{ width: `${Math.max((count / total) * 100, 3)}%` }}
+              />
+            </div>
+          </div>
+        ))}
     </div>
   );
 }
@@ -84,13 +125,19 @@ export default function OTDDashboardClient() {
   };
 
   const hasActiveFilters = Object.values(filters).some((v) => v);
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-800">Business Overview</h2>
-          <p className="text-xs text-slate-500">Real-time KPIs from OTD workflow data</p>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0A1128] text-[#7FA8FF]">
+            <LayoutGrid size={18} />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">OTD Dashboard</h2>
+            <p className="text-xs text-slate-500">Real-time overview of your order-to-delivery operations</p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
@@ -98,53 +145,53 @@ export default function OTDDashboardClient() {
             type="button"
             onClick={() => setShowFilters(!showFilters)}
             className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+              'flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors',
               showFilters || hasActiveFilters
-                ? 'bg-blue-600 text-white'
+                ? 'bg-[#2F6FEB] text-white hover:bg-[#2560cf]'
                 : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
             )}
           >
             <Filter size={14} />
             Filters
             {hasActiveFilters && (
-              <span className="ml-1 rounded-full bg-white/20 px-1.5 py-0.5 text-[10px]">
-                {Object.values(filters).filter(Boolean).length}
+              <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white/25 px-1 text-[10px] font-semibold">
+                {activeFilterCount}
               </span>
             )}
           </button>
           <button
             type="button"
             onClick={loadDashboard}
-            className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
+            className="flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-slate-50"
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             Refresh
           </button>
         </div>
       </div>
 
       {showFilters && (
-        <div className="card p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-medium text-slate-700">Filter Dashboard</h3>
+        <div className="card p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-medium text-slate-700">Filter dashboard</h3>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={clearFilters}
-                className="flex items-center gap-1 text-xs text-rose-600 hover:text-rose-700"
+                className="flex items-center gap-1 text-xs font-medium text-rose-600 transition-colors hover:text-rose-700"
               >
                 <X size={12} />
                 Clear all
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Customer</label>
+              <label className="mb-1 block text-xs text-slate-500">Customer</label>
               <select
                 value={filters.customer}
                 onChange={(e) => handleFilterChange('customer', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Customers</option>
                 {data?.filterOptions?.customers?.map((c) => (
@@ -153,11 +200,11 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Division</label>
+              <label className="mb-1 block text-xs text-slate-500">Division</label>
               <select
                 value={filters.division}
                 onChange={(e) => handleFilterChange('division', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Divisions</option>
                 {data?.filterOptions?.divisions?.map((d) => (
@@ -166,11 +213,11 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Sales Person</label>
+              <label className="mb-1 block text-xs text-slate-500">Sales Person</label>
               <select
                 value={filters.salesPerson}
                 onChange={(e) => handleFilterChange('salesPerson', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Sales Persons</option>
                 {data?.filterOptions?.salesPersons?.map((s) => (
@@ -179,11 +226,11 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Order Status</label>
+              <label className="mb-1 block text-xs text-slate-500">Order Status</label>
               <select
                 value={filters.orderStatus}
                 onChange={(e) => handleFilterChange('orderStatus', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Statuses</option>
                 {STATUS_TABS.filter((s) => s !== 'All').map((s) => (
@@ -192,11 +239,11 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Current Stage</label>
+              <label className="mb-1 block text-xs text-slate-500">Current Stage</label>
               <select
                 value={filters.currentStage}
                 onChange={(e) => handleFilterChange('currentStage', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Stages</option>
                 <option value="Order Received">Order Received</option>
@@ -206,11 +253,11 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Priority</label>
+              <label className="mb-1 block text-xs text-slate-500">Priority</label>
               <select
                 value={filters.priority}
                 onChange={(e) => handleFilterChange('priority', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               >
                 <option value="">All Priorities</option>
                 {data?.filterOptions?.priorities?.map((p) => (
@@ -219,21 +266,21 @@ export default function OTDDashboardClient() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Date From</label>
+              <label className="mb-1 block text-xs text-slate-500">Date From</label>
               <input
                 type="date"
                 value={filters.dateFrom}
                 onChange={(e) => handleFilterChange('dateFrom', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">Date To</label>
+              <label className="mb-1 block text-xs text-slate-500">Date To</label>
               <input
                 type="date"
                 value={filters.dateTo}
                 onChange={(e) => handleFilterChange('dateTo', e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
               />
             </div>
           </div>
@@ -244,11 +291,11 @@ export default function OTDDashboardClient() {
         <ErrorState message={error} onRetry={loadDashboard} />
       ) : loading ? (
         <div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div key={i} className="card animate-pulse p-4">
-                <div className="h-8 bg-slate-200 rounded w-20 mb-2"></div>
-                <div className="h-3 bg-slate-200 rounded w-32"></div>
+                <div className="mb-2 h-8 w-20 rounded bg-slate-200"></div>
+                <div className="h-3 w-32 rounded bg-slate-200"></div>
               </div>
             ))}
           </div>
@@ -256,7 +303,7 @@ export default function OTDDashboardClient() {
         </div>
       ) : data ? (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             <KPICard
               label="Total Orders"
               value={data.kpis.totalOrders}
@@ -283,22 +330,10 @@ export default function OTDDashboardClient() {
             />
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             <KPICard
               label="Pending MRs"
               value={data.kpis.pendingMRs}
-              icon={ShoppingCart}
-              color="bg-violet-50 text-violet-600"
-            />
-            <KPICard
-              label="Pending POs"
-              value={data.kpis.pendingPOs}
-              icon={ShoppingCart}
-              color="bg-violet-50 text-violet-600"
-            />
-            <KPICard
-              label="Pending OEM Orders"
-              value={data.kpis.pendingOEMs}
               icon={ShoppingCart}
               color="bg-violet-50 text-violet-600"
             />
@@ -310,7 +345,7 @@ export default function OTDDashboardClient() {
             />
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
             <KPICard
               label="Outstanding Payments"
               value={formatCurrency(data.kpis.outstandingPayments)}
@@ -338,7 +373,7 @@ export default function OTDDashboardClient() {
             />
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
             <KPICard
               label="Pending Deliveries"
               value={data.kpis.pendingDeliveries}
@@ -360,80 +395,53 @@ export default function OTDDashboardClient() {
             />
           </div>
 
-          <div className="card p-5">
-            <h3 className="text-sm font-semibold text-slate-800 mb-4">Workflow Summary</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <SectionCard title="Workflow Summary" description="Distribution of current orders across status, stage and priority">
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
               <div>
-                <h4 className="text-xs font-medium text-slate-500 mb-2">Orders by Status</h4>
-                <div className="space-y-1.5">
-                  {Object.entries(data.workflowSummary.ordersByStatus)
-                    .sort(([, a], [, b]) => b - a)
-                    .map(([status, count]) => (
-                      <div key={status} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-600">{status}</span>
-                        <span className="font-medium text-slate-800">{count}</span>
-                      </div>
-                    ))}
-                </div>
+                <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Status</h4>
+                <StatusList items={data.workflowSummary.ordersByStatus} />
               </div>
               <div>
-                <h4 className="text-xs font-medium text-slate-500 mb-2">Orders by Stage</h4>
-                <div className="space-y-1.5">
-                  {Object.entries(data.workflowSummary.ordersByStage)
-                    .sort(([, a], [, b]) => b - a)
-                    .map(([stage, count]) => (
-                      <div key={stage} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-600">{stage}</span>
-                        <span className="font-medium text-slate-800">{count}</span>
-                      </div>
-                    ))}
-                </div>
+                <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Stage</h4>
+                <StatusList items={data.workflowSummary.ordersByStage} />
               </div>
               <div>
-                <h4 className="text-xs font-medium text-slate-500 mb-2">Orders by Priority</h4>
-                <div className="space-y-1.5">
-                  {Object.entries(data.workflowSummary.ordersByPriority)
-                    .sort(([, a], [, b]) => b - a)
-                    .map(([priority, count]) => (
-                      <div key={priority} className="flex items-center justify-between text-xs">
-                        <span className="text-slate-600">{priority}</span>
-                        <span className="font-medium text-slate-800">{count}</span>
-                      </div>
-                    ))}
-                </div>
+                <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Priority</h4>
+                <StatusList items={data.workflowSummary.ordersByPriority} />
               </div>
             </div>
-          </div>
+          </SectionCard>
 
-          <div className="card p-5">
-            <h3 className="text-sm font-semibold text-slate-800 mb-4">Workflow Pipeline</h3>
-            <div className="flex items-center gap-2 overflow-x-auto pb-2">
+          <SectionCard title="Workflow Pipeline" description="Orders as they move from placement through delivery">
+            <div className="flex items-stretch gap-1 overflow-x-auto pb-2">
               {[
                 { label: 'Orders', value: data.kpis.totalOrders, color: 'bg-blue-500' },
                 { label: 'Processing', value: data.kpis.pendingOrders - data.kpis.ordersReadyForBilling, color: 'bg-amber-500' },
                 { label: 'Ready', value: data.kpis.ordersReadyForBilling, color: 'bg-emerald-500' },
                 { label: 'MRs', value: data.kpis.pendingMRs, color: 'bg-violet-500' },
-                { label: 'POs', value: data.kpis.pendingPOs, color: 'bg-violet-500' },
                 { label: 'Invoiced', value: data.kpis.pendingInvoices, color: 'bg-blue-500' },
                 { label: 'Dispatch', value: data.kpis.readyForDispatch + data.kpis.dispatchedOrders, color: 'bg-cyan-500' },
                 { label: 'Delivered', value: data.kpis.deliveredOrders, color: 'bg-emerald-500' },
                 { label: 'Closed', value: data.kpis.closedOrders, color: 'bg-slate-500' },
-              ].map((step, idx) => (
-                <div key={step.label} className="flex items-center gap-2">
-                  <div className="text-center min-w-[70px]">
-                    <div className={cn('h-2 rounded-full mb-1', step.color)} style={{ width: `${Math.max((step.value / Math.max(data.kpis.totalOrders, 1)) * 60, 8)}px` }}></div>
-                    <p className="text-[10px] text-slate-500">{step.label}</p>
-                    <p className="text-xs font-bold text-slate-800">{step.value}</p>
+              ].map((step, idx, arr) => (
+                <div key={step.label} className="flex items-center">
+                  <div className="min-w-[74px] rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-2 text-center transition-colors hover:bg-slate-50">
+                    <p className="text-sm font-bold text-slate-800">{step.value}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-500">{step.label}</p>
+                    <div className="mx-auto mt-1.5 h-1 w-8 overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={cn('h-full rounded-full', step.color)}
+                        style={{ width: `${Math.max((step.value / Math.max(data.kpis.totalOrders, 1)) * 100, 6)}%` }}
+                      />
+                    </div>
                   </div>
-                  {idx < 8 && (
-                    <svg className="w-4 h-4 text-slate-300 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                    </svg>
+                  {idx < arr.length - 1 && (
+                    <ChevronRight size={14} className="mx-0.5 shrink-0 text-slate-300" />
                   )}
                 </div>
               ))}
             </div>
-          </div>
+          </SectionCard>
         </>
       ) : (
         <EmptyState title="No data" description="Unable to load dashboard data." />

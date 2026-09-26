@@ -6,12 +6,12 @@ import {
   LayoutDashboard, Boxes, ShoppingBag, ShoppingCart, Truck, PackageCheck,
   CheckCircle2, AlertTriangle, XCircle, MapPin, Clock, History,
   FileBarChart, FileText, MapPinned, Tags, Hash,
-  Upload, Download, Settings, ScrollText, ArrowLeft, ClipboardList,
+  Upload, Download, Settings, ScrollText, ClipboardList,
   CreditCard, FileStack, Users,
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { MODULE_SECTIONS, INVENTORY_SECTIONS, INVENTORY_PREFIXES, filterSectionsByRole } from '@/lib/permissions';
+import { MODULE_SECTIONS, filterSectionsByRole } from '@/lib/permissions';
 
 const ICON_MAP = {
   LayoutDashboard, Boxes, ShoppingBag, ShoppingCart, Truck, PackageCheck,
@@ -25,16 +25,21 @@ export default function Sidebar({ mobileOpen, onClose }) {
   const pathname = usePathname();
   const { role } = useSession();
 
-  const inventoryContext = INVENTORY_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname?.startsWith(`${prefix}/`)
-  );
-  const rawSections = inventoryContext ? INVENTORY_SECTIONS : MODULE_SECTIONS;
-  const sections = filterSectionsByRole(rawSections, role);
+  const sections = filterSectionsByRole(MODULE_SECTIONS, role);
+
+  // Every explicit sidebar destination (role-independent). A parent item such as
+  // /orders must not stay active on a nested route that another item owns, e.g.
+  // /orders/material-requests — the more specific destination wins.
+  const allHrefs = MODULE_SECTIONS.flatMap((s) => s.items.map((i) => i.href));
 
   const isActive = (item) => {
     if (!pathname) return false;
     if (item.excludes?.includes(pathname)) return false;
-    return pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`));
+    if (item.activePrefixes?.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return true;
+    if (pathname === item.href) return true;
+    if (item.href === '/dashboard') return false; // exact match only (pre-existing rule)
+    if (!pathname.startsWith(`${item.href}/`)) return false;
+    return !allHrefs.includes(pathname);
   };
 
   return (
@@ -59,19 +64,6 @@ export default function Sidebar({ mobileOpen, onClose }) {
             </div>
           </div>
         </div>
-
-        {inventoryContext && (
-          <div className="border-b border-white/10 px-3 pt-3">
-            <Link
-              href="/dashboard"
-              onClick={onClose}
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
-            >
-              <ArrowLeft size={16} className="text-slate-400" />
-              Back to Dashboard
-            </Link>
-          </div>
-        )}
 
         <nav className="px-3 py-4">
           {sections.map((section, i) => (

@@ -38,22 +38,6 @@ function serializeMR(row) {
   };
 }
 
-function serializePO(row) {
-  return {
-    poId: parseText(row['Purchase Order ID']),
-    mrId: parseText(row['Material Request ID']),
-    poStatus: parseText(row['PO Status']) || 'Draft',
-  };
-}
-
-function serializeOEM(row) {
-  return {
-    oemId: parseText(row['OEM Order ID']),
-    orderId: parseText(row['Order ID']),
-    oemStatus: parseText(row['OEM Status']) || 'Pending',
-  };
-}
-
 function serializeInvoice(row) {
   return {
     invoiceId: parseText(row['Invoice ID']),
@@ -132,8 +116,6 @@ export async function getOTDDashboard(filters = {}) {
     orderRows,
     itemRows,
     mrRows,
-    poRows,
-    oemRows,
     invoiceRows,
     paymentRows,
     dispatchRows,
@@ -142,8 +124,6 @@ export async function getOTDDashboard(filters = {}) {
     getRows(SHEET_NAMES.ORDERS),
     getRows(SHEET_NAMES.ORDER_ITEMS),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS),
-    getRows(SHEET_NAMES.PURCHASE_ORDERS),
-    getRows(SHEET_NAMES.OEM_ORDERS),
     getRows(SHEET_NAMES.INVOICES),
     getRows(SHEET_NAMES.PAYMENTS),
     getRows(SHEET_NAMES.DISPATCH),
@@ -168,21 +148,6 @@ export async function getOTDDashboard(filters = {}) {
     .map(serializeMR);
 
   const filteredMRs = mrs.filter((m) => filteredOrderIds.has(m.orderId));
-
-  const pos = poRows
-    .filter((r) => String(r['Purchase Order ID'] || '').trim() !== '')
-    .map(serializePO);
-
-  const filteredPOs = pos.filter((p) => {
-    const mr = mrs.find((m) => m.mrId === p.mrId);
-    return mr && filteredOrderIds.has(mr.orderId);
-  });
-
-  const oems = oemRows
-    .filter((r) => String(r['OEM Order ID'] || '').trim() !== '')
-    .map(serializeOEM);
-
-  const filteredOEMs = oems.filter((o) => filteredOrderIds.has(o.orderId));
 
   const invoices = invoiceRows
     .filter((r) => String(r['Invoice ID'] || '').trim() !== '')
@@ -231,14 +196,6 @@ export async function getOTDDashboard(filters = {}) {
     m.status !== 'Completed' && m.status !== 'Cancelled'
   ).length;
 
-  const pendingPOs = filteredPOs.filter((p) =>
-    p.poStatus !== 'Completed' && p.poStatus !== 'Cancelled'
-  ).length;
-
-  const pendingOEMs = filteredOEMs.filter((o) =>
-    o.oemStatus !== 'Completed' && o.oemStatus !== 'Cancelled'
-  ).length;
-
   const pendingInvoices = filteredInvoices.filter((i) =>
     i.invoiceStatus !== 'Paid' && i.invoiceStatus !== 'Cancelled'
   ).length;
@@ -279,8 +236,6 @@ export async function getOTDDashboard(filters = {}) {
     ordersReadyForBilling,
     materialRequired,
     pendingMRs,
-    pendingPOs,
-    pendingOEMs,
     pendingInvoices,
     outstandingPayments,
     readyForDispatch,

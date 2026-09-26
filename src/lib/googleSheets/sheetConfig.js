@@ -6,9 +6,6 @@ export const SHEET_NAMES = {
   ORDERS: 'Orders',
   ORDER_ITEMS: 'Order_Items',
   MATERIAL_REQUESTS: 'Material_Requests',
-  PURCHASE_ORDERS: 'Purchase_Orders',
-  PURCHASE_ORDER_ITEMS: 'Purchase_Order_Items',
-  OEM_ORDERS: 'OEM_Orders',
   INVOICES: 'Invoices',
   INVOICE_ITEMS: 'Invoice_Items',
   PAYMENTS: 'Payments',
@@ -16,7 +13,6 @@ export const SHEET_NAMES = {
   DELIVERY: 'Delivery',
   DOCUMENTS: 'Documents',
   ACTIVITY_LOG: 'Activity_Log',
-  MASTERS: 'Masters',
   USERS: 'Users',
 };
 
@@ -72,24 +68,6 @@ export const TAB_SCHEMAS = {
     // MR form-completion flag (appended additively — NOT an approval status)
     'Details Completed',
   ],
-  [SHEET_NAMES.PURCHASE_ORDERS]: [
-    'Purchase Order ID', 'PO Number', 'Material Request ID', 'Supplier ID',
-    'Supplier Name', 'PO Date', 'Expected Delivery Date', 'Payment Terms',
-    'Delivery Terms', 'Total Basic Amount', 'GST Amount', 'Total Amount',
-    'PO Status', 'Created By', 'Approved By', 'Approval Date', 'Remark',
-  ],
-  [SHEET_NAMES.PURCHASE_ORDER_ITEMS]: [
-    'PO Item ID', 'Purchase Order ID', 'Material Request ID', 'Order ID',
-    'Order Item ID', 'Part No', 'Description', 'Ordered Qty', 'Received Qty',
-    'Pending Qty', 'Purchase Rate', 'GST Rate', 'Basic Amount', 'GST Amount',
-    'Total Amount', 'Expected Date', 'Item Status', 'Remark',
-  ],
-  [SHEET_NAMES.OEM_ORDERS]: [
-    'OEM Order ID', 'Order ID', 'Order Item ID', 'OEM Name', 'Part No',
-    'Required Qty', 'OEM Rate', 'OEM Order Date', 'Expected Date',
-    'OEM Order Number', 'OEM Status', 'OEM Invoice No', 'OEM Invoice Date',
-    'Material Received Date', 'Remark',
-  ],
   [SHEET_NAMES.INVOICES]: [
     'Invoice ID', 'Invoice Number', 'Order ID', 'Customer ID', 'Invoice Date',
     'Billing Type', 'Billing Address', 'Shipping Address', 'GST No', 'Basic Amount',
@@ -125,7 +103,6 @@ export const TAB_SCHEMAS = {
     'Activity ID', 'Entity Type', 'Entity ID', 'Order ID', 'Action', 'Old Status',
     'New Status', 'Performed By', 'Department', 'Timestamp', 'Remark',
   ],
-  [SHEET_NAMES.MASTERS]: ['Master Type', 'Value', 'Code', 'Description', 'Active'],
   [SHEET_NAMES.USERS]: [
     'User ID', 'Username', 'Password Hash', 'Full Name', 'Email',
     'Role', 'Status', 'Department',
@@ -140,9 +117,6 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.ORDERS]: 'Order ID',
   [SHEET_NAMES.ORDER_ITEMS]: 'Order Item ID',
   [SHEET_NAMES.MATERIAL_REQUESTS]: 'Material Request ID',
-  [SHEET_NAMES.PURCHASE_ORDERS]: 'Purchase Order ID',
-  [SHEET_NAMES.PURCHASE_ORDER_ITEMS]: 'PO Item ID',
-  [SHEET_NAMES.OEM_ORDERS]: 'OEM Order ID',
   [SHEET_NAMES.INVOICES]: 'Invoice ID',
   [SHEET_NAMES.INVOICE_ITEMS]: 'Invoice Item ID',
   [SHEET_NAMES.PAYMENTS]: 'Payment ID',
@@ -150,23 +124,19 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.DELIVERY]: 'Delivery ID',
   [SHEET_NAMES.DOCUMENTS]: 'Document ID',
   [SHEET_NAMES.ACTIVITY_LOG]: 'Activity ID',
-  [SHEET_NAMES.MASTERS]: 'Code',
   [SHEET_NAMES.USERS]: 'User ID',
 };
 
 // ID prefixes used by the stable unique ID generator (see src/lib/ids.js).
 // The generated format is e.g. ORD-20260905-0001 for Orders. Trade tables that
-// predate the generator / carry their own IDs (customers, inventory, masters)
-// are intentionally left alone.
+// predate the generator / carry their own IDs (customers, inventory) are
+// intentionally left alone.
 export const ID_PREFIXES = {
   [SHEET_NAMES.CUSTOMERS]: 'CUST',
   [SHEET_NAMES.INVENTORY]: null,
   [SHEET_NAMES.ORDERS]: 'ORD',
   [SHEET_NAMES.ORDER_ITEMS]: 'ITEM',
   [SHEET_NAMES.MATERIAL_REQUESTS]: 'MR',
-  [SHEET_NAMES.PURCHASE_ORDERS]: 'PO',
-  [SHEET_NAMES.PURCHASE_ORDER_ITEMS]: 'POITEM',
-  [SHEET_NAMES.OEM_ORDERS]: 'OEM',
   [SHEET_NAMES.INVOICES]: 'INV',
   [SHEET_NAMES.INVOICE_ITEMS]: 'INVITEM',
   [SHEET_NAMES.PAYMENTS]: 'PAY',
@@ -174,7 +144,6 @@ export const ID_PREFIXES = {
   [SHEET_NAMES.DELIVERY]: 'DLV',
   [SHEET_NAMES.DOCUMENTS]: 'DOC',
   [SHEET_NAMES.ACTIVITY_LOG]: 'ACT',
-  [SHEET_NAMES.MASTERS]: null,
   [SHEET_NAMES.USERS]: 'USR',
 };
 

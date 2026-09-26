@@ -134,13 +134,16 @@ export async function getOrdersPage({ status, page, limit } = {}) {
 }
 
 async function queryOrders({ status } = {}) {
-  const rows = await getRows(SHEET_NAMES.ORDERS);
+  // Independent reads: Orders and Order_Items are separate sheets and neither
+  // result is needed to issue the other read.
+  const [rows, itemSums] = await Promise.all([
+    getRows(SHEET_NAMES.ORDERS),
+    getAllOrderItemsGrouped(),
+  ]);
   let list = rows.filter((r) => String(r['Order ID'] || '').trim() !== '');
 
-  // Single Order_Items read: used for value back-fill AND shortage totals
+  // itemSums (Order_Items) is used for value back-fill AND shortage totals
   // (totalShort drives the Material Required filter on /orders).
-  const itemSums = await getAllOrderItemsGrouped();
-
   const totalShortFor = (row) => {
     const data = itemSums.get(parseText(row['Order ID']));
     if (!data) return 0;
@@ -506,10 +509,17 @@ async function doSyncWonCustomerOrders() {
 }
 
 /**
- * Gets all order items for a given order ID using fresh data.
+ * Gets all order items for a given order ID.
+ * @param {boolean} fresh - true (default) bypasses the read cache and forces a
+ *   Google Sheets re-read. Callers that are about to WRITE use the default so
+ *   they never act on stale rows; pure read paths pass { fresh: false } to be
+ *   served from the existing read cache (see googleSheetsService).
  */
-export async function getOrderItems(orderId) {
-  const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+export async function getOrderItems(orderId, { fresh = true } = {}) {
+  const { headerRow, headerIndex, dataRows } = await readSheet(
+    SHEET_NAMES.ORDER_ITEMS,
+    { forceRefresh: fresh }
+  );
   const results = [];
   dataRows.forEach((rowArray, idx) => {
     const obj = { __rowIndex: idx };
@@ -1149,13 +1159,24 @@ function assertItemsEditable(order) {
  * Gets order details with items and stock info for the order detail view.
  * Also includes partial-fulfillment totals and related module references
  * (invoice / MR) so the UI can show one lifecycle + one next action.
+ *
+ * @param {boolean} fresh - forwarded to getOrderItems. Read paths (order detail,
+ *   Material Request detail) pass { fresh: false } to be served from the read
+ *   cache; mutation paths keep the default (forced re-read) behavior.
  */
-export async function getOrderWithItems(orderId) {
+export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   const orders = await getOrders();
   const order = orders.find((o) => o.orderId === orderId);
   if (!order) return null;
 
-  const items = await getOrderItems(orderId);
+  // Independent reads: Order_Items / Invoices / Material_Requests are separate
+  // sheets and none of them is derived from another. Failures stay isolated
+  // per sheet exactly as before (.catch -> null mirrors the old try/catch).
+  const [items, invoiceRows, mrRows] = await Promise.all([
+    getOrderItems(orderId, { fresh }),
+    getRows(SHEET_NAMES.INVOICES).catch(() => null),
+    getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => null),
+  ]);
 
   // Calculate summary from items (authoritative source)
   const summary = items.reduce(
@@ -1197,8 +1218,7 @@ export async function getOrderWithItems(orderId) {
   // Related module references (resolved via Order ID — status stays on Orders)
   let invoice = null;
   let materialRequest = null;
-  try {
-    const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
+  if (invoiceRows) {
     const active = invoiceRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Invoice ID']))
       .filter((r) => parseText(r['Invoice Status']).toLowerCase() !== 'cancelled');
@@ -1211,10 +1231,9 @@ export async function getOrderWithItems(orderId) {
         totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
       };
     }
-  } catch { /* invoices sheet unavailable */ }
+  } /* else: invoices sheet unavailable */
 
-  try {
-    const mrRows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
+  if (mrRows) {
     const activeMr = mrRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Material Request ID']))
       .filter((r) => parseText(r['Status']).toLowerCase() !== 'cancelled');
@@ -1226,7 +1245,7 @@ export async function getOrderWithItems(orderId) {
         shortQty: parseNumber(row['Short Qty']) || 0,
       };
     }
-  } catch { /* MR sheet unavailable */ }
+  } /* else: MR sheet unavailable */
 
   return { order, items, summary, invoice, materialRequest };
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, Loader2, Eye, ShoppingCart } from 'lucide-react';
+import { RefreshCw, Eye } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -72,8 +72,6 @@ export default function MaterialRequestsPageClient() {
   const [detailError, setDetailError] = useState('');
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
-  const [creatingPO, setCreatingPO] = useState(false);
-  const [poMessage, setPOMessage] = useState('');
   const [formData, setFormData] = useState(null);
   // 'view' = read-only detail card; 'edit' = existing editable MR form.
   const [modalMode, setModalMode] = useState('view');
@@ -125,42 +123,11 @@ export default function MaterialRequestsPageClient() {
     }
   }, []);
 
-  const handleCreatePO = useCallback(async (mrId) => {
-    if (!window.confirm('Create a Purchase Order for this Material Request?')) {
-      return;
-    }
-    setCreatingPO(true);
-    setPOMessage('');
-    try {
-      const res = await fetch('/api/purchase-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ materialRequestId: mrId }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        if (json.existingPOId) {
-          setPOMessage(`PO already exists: ${json.existingPONumber || json.existingPOId}`);
-        } else {
-          throw new Error(json.error || 'Failed to create purchase order');
-        }
-      } else {
-        setPOMessage(`Purchase Order created: ${json.poNumber}`);
-        await loadMaterialRequests();
-      }
-    } catch (err) {
-      setPOMessage(`Error: ${err.message}`);
-    } finally {
-      setCreatingPO(false);
-    }
-  }, [loadMaterialRequests]);
-
   const closeDetail = useCallback(() => {
     setSelectedMR(null);
     setFormData(null);
     setModalMode('view');
     setUpdateMessage('');
-    setPOMessage('');
     setDetailError('');
   }, []);
 
@@ -267,11 +234,6 @@ export default function MaterialRequestsPageClient() {
     }),
     { required: 0, available: 0, reserved: 0, short: 0 }
   );
-  // Legacy part-level MRs keep their PO action; order-level MRs use Arrangement Details.
-  const canCreatePO = selectedMR &&
-    selectedMR.status !== 'Cancelled' &&
-    !!selectedMR.partNo &&
-    (selectedMR.shortQty || 0) > 0;
 
   return (
     <div className="space-y-4">
@@ -368,17 +330,6 @@ export default function MaterialRequestsPageClient() {
                         <Eye size={14} />
                         <span>View</span>
                       </button>
-                      {mr.status !== 'Cancelled' && (mr.shortQty || 0) > 0 && !!mr.partNo && (
-                        <button
-                          type="button"
-                          onClick={() => handleCreatePO(mr.mrId)}
-                          disabled={creatingPO}
-                          className="flex items-center gap-1 px-2 py-1 text-xs text-blue-600 hover:text-blue-900 hover:bg-blue-50 rounded transition-colors disabled:opacity-60"
-                          title="Create Purchase Order"
-                        >
-                          {creatingPO ? <Loader2 size={14} className="animate-spin" /> : <ShoppingCart size={14} />}
-                        </button>
-                      )}
                     </div>
                   </td>
                 </tr>
@@ -657,27 +608,6 @@ export default function MaterialRequestsPageClient() {
                       </button>
                     )}
                   </div>
-
-                  {canCreatePO && (
-                    <div className="border-t border-slate-200 pt-4">
-                      <button
-                        type="button"
-                        onClick={() => handleCreatePO(selectedMR.mrId)}
-                        disabled={creatingPO}
-                        className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors disabled:opacity-60"
-                      >
-                        {creatingPO ? <Loader2 size={16} className="animate-spin" /> : <ShoppingCart size={16} />}
-                        {creatingPO ? 'Creating PO...' : 'Create Purchase Order'}
-                      </button>
-                      <p className="mt-1.5 text-[11px] text-slate-400">Legacy part-level Material Requests only.</p>
-                    </div>
-                  )}
-
-                  {poMessage && (
-                    <p className={`rounded-lg px-3 py-2 text-xs font-medium ${poMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>
-                      {poMessage}
-                    </p>
-                  )}
 
                   {updateMessage && (
                     <p className={`rounded-lg px-3 py-2 text-xs font-medium ${updateMessage.startsWith('Error') ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200' : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200'}`}>

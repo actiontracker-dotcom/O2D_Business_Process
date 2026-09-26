@@ -102,7 +102,7 @@ async function buildOrderCustomerMap() {
   const orderCustomerMap = new Map();
   const lifecycleMap = new Map();
   try {
-    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
     for (const row of dataRows) {
       const rowObj = rowToObject(row, headerIndex);
       const oid = parseText(rowObj['Order ID']);
@@ -115,15 +115,18 @@ async function buildOrderCustomerMap() {
 }
 
 export async function getMaterialRequests({ status } = {}) {
-  const rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
+  // Independent reads: Material_Requests and Orders touch different sheets and
+  // neither depends on the other's result, so they are fetched concurrently.
+  const [rows, { orderCustomerMap, lifecycleMap }] = await Promise.all([
+    getRows(SHEET_NAMES.MATERIAL_REQUESTS),
+    buildOrderCustomerMap(),
+  ]);
   let list = rows.filter((r) => String(r['Material Request ID'] || '').trim() !== '');
 
   if (status) {
     const wanted = status.toLowerCase();
     list = list.filter((r) => parseText(r['Status']).toLowerCase() === wanted);
   }
-
-  const { orderCustomerMap, lifecycleMap } = await buildOrderCustomerMap();
 
   list.sort((a, b) => {
     const dateA = normalizeExcelDate(a['Request Date']) || '';
@@ -153,7 +156,9 @@ export async function getMaterialRequest(mrId) {
 
   if (orderId) {
     try {
-      const orderData = await getOrderWithItems(orderId);
+      // Read-only MR detail view: use the existing read cache instead of
+      // forcing a Google Sheets refresh on every page load.
+      const orderData = await getOrderWithItems(orderId, { fresh: false });
       if (orderData) {
         order = orderData.order;
         items = orderData.items || [];
