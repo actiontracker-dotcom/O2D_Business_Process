@@ -16,8 +16,75 @@ function normalizeUser(row) {
     role: row['Role'] || '',
     status: row['Status'] || '',
     department: row['Department'] || '',
+    // Module Access - single field for all permissions
+    moduleAccess: parseModuleAccess(row['Module Access']),
     __rowIndex: row.__rowIndex,
   };
+}
+
+const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd'];
+
+// Legacy role to module keys mapping (for backward compatibility with existing sheet data)
+// Only used when the ENTIRE module access value is a single legacy role name
+const LEGACY_ROLE_TO_MODULES = {
+  'order': ['order', 'inventory', 'otd'],
+  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd'],
+  'logistics': ['order', 'dispatch', 'delivery', 'inventory', 'otd'],
+  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd'],
+};
+
+function parseModuleAccess(value) {
+  if (!value || String(value).trim() === '') return [];
+  const v = String(value).trim();
+
+  // Handle special values first (case-insensitive)
+  const lower = v.toLowerCase();
+  if (lower === 'all') return 'all';
+  if (lower === 'all+user') return 'all+user';
+  if (lower === 'user') return 'user';
+
+  // Check if the ENTIRE value is a legacy role name (not a comma-separated list or JSON)
+  // Only expand legacy roles for single values, not for lists
+  if (LEGACY_ROLE_TO_MODULES[lower] && !v.includes(',')) {
+    return LEGACY_ROLE_TO_MODULES[lower];
+  }
+
+  // Try JSON array
+  try {
+    const parsed = JSON.parse(v);
+    if (Array.isArray(parsed)) {
+      return normalizeModuleArray(parsed, false); // false = don't expand legacy roles for list items
+    }
+  } catch {}
+
+  // Fallback: comma-separated string - treat each part as a module key, NOT a legacy role
+  const parts = v.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  return normalizeModuleArray(parts, false); // false = don't expand legacy roles for list items
+}
+
+function normalizeModuleArray(arr, expandLegacyRoles = true) {
+  const seen = new Set();
+  const result = [];
+  for (const item of arr) {
+    const lower = String(item).trim().toLowerCase();
+    if (!lower) continue;
+    // Handle legacy role names only if explicitly allowed (for single-value legacy role input)
+    if (expandLegacyRoles && LEGACY_ROLE_TO_MODULES[lower]) {
+      for (const mod of LEGACY_ROLE_TO_MODULES[lower]) {
+        if (!seen.has(mod)) {
+          seen.add(mod);
+          result.push(mod);
+        }
+      }
+    } else if (VALID_MODULE_KEYS.includes(lower)) {
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        result.push(lower);
+      }
+    }
+    // Unknown/invalid module keys are silently ignored
+  }
+  return result;
 }
 
 function toSafeUser(user) {
@@ -70,7 +137,7 @@ export async function findUserById(userId) {
   return normalizeUser(row);
 }
 
-export async function createUser({ username, password, fullName, email, role, status = 'Active', department = '' }) {
+export async function createUser({ username, password, fullName, email, role, status = 'Active', department = '', moduleAccess = [] }) {
   const id = await generateId(SHEET);
   const passwordHash = await hashPassword(password);
   const row = {
@@ -82,9 +149,21 @@ export async function createUser({ username, password, fullName, email, role, st
     'Role': role,
     'Status': status,
     'Department': department,
+    'Module Access': formatModuleAccessForSheet(moduleAccess),
   };
   await appendRow(SHEET, row);
   return toSafeUser(normalizeUser({ ...row, __rowIndex: -1 }));
+}
+
+function formatModuleAccessForSheet(moduleAccess) {
+  if (!moduleAccess || (Array.isArray(moduleAccess) && moduleAccess.length === 0)) return '';
+  if (moduleAccess === 'all' || moduleAccess === 'all+user' || moduleAccess === 'user') {
+    return moduleAccess;
+  }
+  if (Array.isArray(moduleAccess)) {
+    return JSON.stringify(moduleAccess);
+  }
+  return String(moduleAccess);
 }
 
 export async function updateUser(userId, updates) {
@@ -100,6 +179,10 @@ export async function updateUser(userId, updates) {
   if (updates.username !== undefined) sheetUpdates['Username'] = updates.username;
   if (updates.password !== undefined && updates.password !== '') {
     sheetUpdates['Password Hash'] = await hashPassword(updates.password);
+  }
+  // Module Access - single field
+  if (updates.moduleAccess !== undefined) {
+    sheetUpdates['Module Access'] = formatModuleAccessForSheet(updates.moduleAccess);
   }
 
   if (Object.keys(sheetUpdates).length === 0) return toSafeUser(existing);

@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getPayment, updatePayment } from '@/lib/payments/paymentsService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('payment');
+  if (!session) return jsonError('Payment module access required.', 403);
   try {
     const { paymentId } = params;
     if (!paymentId) {
@@ -25,8 +25,8 @@ export async function GET(request, { params }) {
 }
 
 export async function PATCH(request, { params }) {
-  const session = requireAuth(['Admin', 'Accounts']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('payment');
+  if (!session) return jsonError('Payment module access required.', 403);
 
   try {
     const { paymentId } = params;

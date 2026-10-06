@@ -7,7 +7,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -17,7 +17,8 @@ function statusBadgeClass(status) {
 }
 
 export default function PaymentsPageClient() {
-  const { role } = useSession();
+  const { role, moduleAccess } = useSession();
+  const user = { role, moduleAccess };
   const [payments, setPayments] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -413,7 +414,7 @@ export default function PaymentsPageClient() {
                   <div className="flex justify-end gap-3">
                     {paymentDetail.paymentStatus === 'Pending'
                       && paymentDetail.orderLifecycle === 'Payment'
-                      && roleCanAct('verifyPayment', role) && (
+                      && moduleCanAct('verifyPayment', user) && (
                       <button
                         type="button"
                         onClick={() => handleVerifyPayment(selectedPayment)}

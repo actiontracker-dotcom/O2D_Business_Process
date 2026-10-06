@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getOrderItems, addOrderItem } from '@/lib/orders/ordersService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
   try {
     const { orderId } = params;
     if (!orderId) return jsonError('Order ID is required.', 400);
@@ -18,8 +18,8 @@ export async function GET(request, { params }) {
 }
 
 export async function POST(request, { params }) {
-  const session = requireAuth(['Admin', 'Order']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
   try {
     const { orderId } = params;
     if (!orderId) return jsonError('Order ID is required.', 400);

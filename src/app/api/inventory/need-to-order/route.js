@@ -3,11 +3,11 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { queryInventory } from '@/lib/inventory/inventoryService';
 import { serializeRecords } from '@/lib/inventory/serializeRecord';
-import { handleApiError, parseIntSafe, requireAuth, jsonError } from '@/lib/apiHelpers';
+import { handleApiError, parseIntSafe, requireModuleAccess, jsonError } from '@/lib/apiHelpers';
 
 export async function GET(request) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('inventory');
+  if (!session) return jsonError('Inventory module access required.', 403);
   try {
     const { searchParams } = new URL(request.url);
     const page = parseIntSafe(searchParams.get('page'), 1);

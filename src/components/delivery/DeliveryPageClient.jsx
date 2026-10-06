@@ -6,7 +6,7 @@ import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -16,7 +16,8 @@ function statusBadgeClass(status) {
 }
 
 export default function DeliveryPageClient() {
-  const { role } = useSession();
+  const { role, moduleAccess } = useSession();
+  const user = { role, moduleAccess };
   const [deliveries, setDeliveries] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -355,7 +356,7 @@ export default function DeliveryPageClient() {
                         an out-of-sync Order lifecycle (e.g. still Processing). */}
                     {deliveryDetail.deliveryStatus !== 'Cancelled'
                       && deliveryDetail.deliveryStatus !== 'Completed'
-                      && roleCanAct('completeDelivery', role) && (
+                      && moduleCanAct('completeDelivery', user) && (
                       <button
                         type="button"
                         onClick={() => handleUpdateDelivery(selectedDelivery, { 'Delivery Status': 'Completed' })}

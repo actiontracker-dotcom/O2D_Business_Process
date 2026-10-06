@@ -21,6 +21,8 @@
  * Any non-terminal active state → Cancelled (cancellation only).
  */
 
+import { hasModuleAccess } from '@/lib/permissions';
+
 export const LIFECYCLE = {
   PROCESSING: 'Processing',
   MATERIAL_REQUIRED: 'Material Required',
@@ -317,7 +319,7 @@ export function nextActionForStatus(status) {
   }
 }
 
-/** Roles allowed to perform the primary next action for a status. */
+/** Roles allowed to perform the primary next action for a status (legacy). */
 export const ACTION_ROLES = {
   createInvoice: ['Admin', 'Order'],
   createMR: ['Admin', 'Order'],
@@ -329,8 +331,36 @@ export const ACTION_ROLES = {
   cancelOrder: ['Admin', 'Order'],
 };
 
+/** Module access required for each action (new module-based permission system). */
+export const ACTION_MODULES = {
+  createInvoice: 'invoice',
+  createMR: 'order',
+  sendToPayment: 'invoice',
+  verifyPayment: 'payment',
+  completeDispatch: 'dispatch',
+  createDispatch: 'dispatch',
+  completeDelivery: 'delivery',
+  cancelOrder: 'order',
+};
+
 export function roleCanAct(action, role) {
   const allowed = ACTION_ROLES[action];
   if (!allowed) return false;
   return allowed.includes(role);
+}
+
+/**
+ * Checks if a user can perform an action based on their module access.
+ * @param {string} action - Action key (e.g., 'createInvoice', 'verifyPayment')
+ * @param {Object} user - User object with moduleAccess property
+ * @returns {boolean}
+ */
+export function moduleCanAct(action, user) {
+  if (!user) return false;
+  // Admin (role === 'Admin') has full access
+  if (user.role === 'Admin') return true;
+  // Check module access
+  const requiredModule = ACTION_MODULES[action];
+  if (!requiredModule) return false;
+  return hasModuleAccess(user, requiredModule);
 }

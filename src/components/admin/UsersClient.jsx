@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Users, Plus, Pencil, X, Save, Loader2, AlertTriangle } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
+import { MODULES, getDefaultModulesForRole } from '@/lib/permissions';
 
 const ROLES = ['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order'];
 const STATUSES = ['Active', 'Inactive'];
@@ -15,6 +16,8 @@ const ROLE_COLORS = {
   Order: 'bg-cyan-50 text-cyan-700',
 };
 
+const MODULE_KEYS = Object.keys(MODULES);
+
 const emptyForm = {
   username: '',
   password: '',
@@ -23,10 +26,20 @@ const emptyForm = {
   role: 'Order',
   status: 'Active',
   department: '',
+  // Module Access - single field
+  moduleAccess: [],
+  allModules: false,
+  allModulesPlusUser: false,
 };
 
+function getInitialModuleAccess(role) {
+  const defaults = getDefaultModulesForRole(role);
+  if (defaults === 'all') return { allModules: true, moduleAccess: [] };
+  return { allModules: false, moduleAccess: defaults };
+}
+
 export default function UsersClient() {
-  const { isAdmin } = useSession();
+  const { isAdmin, moduleAccess } = useSession();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -36,7 +49,11 @@ export default function UsersClient() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
 
+  // Check if current user has User Management access
+  const canManageUsers = hasUserManagementAccess({ moduleAccess });
+
   const fetchUsers = useCallback(async () => {
+    if (!canManageUsers) return;
     setLoading(true);
     setError(null);
     try {
@@ -49,21 +66,28 @@ export default function UsersClient() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canManageUsers]);
 
   useEffect(() => {
     fetchUsers();
   }, [fetchUsers]);
 
   const openCreate = () => {
+    if (!canManageUsers) return;
     setEditingUser(null);
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      ...getInitialModuleAccess('Order'),
+      role: 'Order',
+    });
     setSaveError(null);
     setShowModal(true);
   };
 
   const openEdit = (user) => {
+    if (!canManageUsers) return;
     setEditingUser(user);
+    const modAccess = user.moduleAccess || [];
     setForm({
       username: user.username,
       password: '',
@@ -72,18 +96,67 @@ export default function UsersClient() {
       role: user.role,
       status: user.status,
       department: user.department || '',
+      moduleAccess: modAccess === 'all' || modAccess === 'all+user' ? [] : (Array.isArray(modAccess) ? modAccess : []),
+      allModules: modAccess === 'all',
+      allModulesPlusUser: modAccess === 'all+user',
     });
     setSaveError(null);
     setShowModal(true);
   };
 
+  const handleModuleChange = (moduleKey) => {
+    setForm(prev => {
+      if (prev.allModules || prev.allModulesPlusUser) return prev;
+      const newAccess = prev.moduleAccess.includes(moduleKey)
+        ? prev.moduleAccess.filter(m => m !== moduleKey)
+        : [...prev.moduleAccess, moduleKey];
+      return { ...prev, moduleAccess: newAccess };
+    });
+  };
+
+  const handleAllModulesChange = () => {
+    setForm(prev => {
+      if (prev.allModules) {
+        // all -> all+user
+        return { ...prev, allModules: false, allModulesPlusUser: true, moduleAccess: [] };
+      }
+      if (prev.allModulesPlusUser) {
+        // all+user -> none
+        return { ...prev, allModulesPlusUser: false, moduleAccess: [] };
+      }
+      // none -> all
+      return { ...prev, allModules: true, moduleAccess: [] };
+    });
+  };
+
+  const handleRoleChange = (newRole) => {
+    setForm(prev => {
+      const modAccess = getInitialModuleAccess(newRole);
+      return { ...prev, role: newRole, ...modAccess };
+    });
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!canManageUsers) return;
+
     setSaving(true);
     setSaveError(null);
     try {
+      const body = { ...form };
+      // Prepare module access
+      if (form.allModules) {
+        body.moduleAccess = 'all';
+      } else if (form.allModulesPlusUser) {
+        body.moduleAccess = 'all+user';
+      } else {
+        body.moduleAccess = form.moduleAccess;
+      }
+      // Remove UI-only fields
+      delete body.allModules;
+      delete body.allModulesPlusUser;
+
       if (editingUser) {
-        const body = { ...form };
         if (!body.password) delete body.password;
         const res = await fetch(`/api/admin/users/${editingUser.userId}`, {
           method: 'PATCH',
@@ -93,7 +166,7 @@ export default function UsersClient() {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Failed to update user');
       } else {
-        if (!form.password) {
+        if (!body.password) {
           setSaveError('Password is required for new users.');
           setSaving(false);
           return;
@@ -101,7 +174,7 @@ export default function UsersClient() {
         const res = await fetch('/api/admin/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(form),
+          body: JSON.stringify(body),
         });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Failed to create user');
@@ -116,6 +189,7 @@ export default function UsersClient() {
   };
 
   const handleToggleStatus = async (user) => {
+    if (!canManageUsers) return;
     const newStatus = user.status === 'Active' ? 'Inactive' : 'Active';
     try {
       const res = await fetch(`/api/admin/users/${user.userId}`, {
@@ -133,27 +207,68 @@ export default function UsersClient() {
     }
   };
 
-  if (!isAdmin) {
+  if (!canManageUsers) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <AlertTriangle size={40} className="mb-4 text-amber-500" />
-        <h2 className="text-lg font-semibold text-slate-800">Admin Access Required</h2>
+        <h2 className="text-lg font-semibold text-slate-800">Access Denied</h2>
         <p className="mt-1 text-sm text-slate-500">You do not have permission to manage users.</p>
       </div>
     );
   }
 
+  // Helper function for rendering module access display
+  const renderModuleAccess = (modAccess) => {
+    if (!modAccess) return <span className="text-slate-400">—</span>;
+    if (modAccess === 'all') {
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 rounded">All Modules</span>;
+    }
+    if (modAccess === 'all+user') {
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 rounded">All Modules + User Mgmt</span>;
+    }
+    if (modAccess === 'user') {
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-purple-50 text-purple-700 rounded">User Management</span>;
+    }
+    if (Array.isArray(modAccess) && modAccess.length > 0) {
+      return (
+        <span className="inline-flex flex-wrap gap-1">
+          {modAccess.map(m => (
+            <span key={m} className="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 rounded">
+              {MODULES[m]?.label || m}
+            </span>
+          ))}
+        </span>
+      );
+    }
+    return <span className="text-slate-400">—</span>;
+  };
+
+  // Helper for the allModules toggle display
+  const getAllModulesLabel = () => {
+    if (form.allModulesPlusUser) return 'All Modules + User Mgmt';
+    if (form.allModules) return 'All Modules';
+    return 'All Modules';
+  };
+
+  const getAllModulesDescription = () => {
+    if (form.allModulesPlusUser) return 'Grants access to all business modules and User Management';
+    if (form.allModules) return 'Grants access to all business modules';
+    return 'Grants access to all business modules';
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <p className="text-sm text-slate-500">{users.length} user(s)</p>
-        <button
-          onClick={openCreate}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          <Plus size={16} />
-          Add User
-        </button>
+        {canManageUsers && (
+          <button
+            onClick={openCreate}
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            <Plus size={16} />
+            Add User
+          </button>
+        )}
       </div>
 
       {error && (
@@ -174,6 +289,7 @@ export default function UsersClient() {
                 <th className="px-4 py-3">Email</th>
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Department</th>
+                <th className="px-4 py-3">Module Access</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -190,6 +306,9 @@ export default function UsersClient() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-slate-600">{user.department || '-'}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {renderModuleAccess(user.moduleAccess)}
+                  </td>
                   <td className="px-4 py-3">
                     <button
                       onClick={() => handleToggleStatus(user)}
@@ -215,7 +334,7 @@ export default function UsersClient() {
               ))}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-400">
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">
                     No users found. Create one to get started.
                   </td>
                 </tr>
@@ -227,8 +346,8 @@ export default function UsersClient() {
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div className="w-full max-w-2xl rounded-xl bg-white shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 sticky top-0 bg-white z-10">
               <h2 className="text-base font-semibold text-slate-800">
                 {editingUser ? 'Edit User' : 'Create User'}
               </h2>
@@ -289,7 +408,7 @@ export default function UsersClient() {
                   <label className="mb-1 block text-xs font-medium text-slate-600">Role *</label>
                   <select
                     value={form.role}
-                    onChange={(e) => setForm({ ...form, role: e.target.value })}
+                    onChange={(e) => handleRoleChange(e.target.value)}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   >
                     {ROLES.map((r) => (
@@ -320,6 +439,57 @@ export default function UsersClient() {
                 </div>
               </div>
 
+              {/* Module Access Section - Single field */}
+              <fieldset className="border border-slate-200 rounded-lg p-4 space-y-3">
+                <legend className="text-sm font-medium text-slate-800">Module Access</legend>
+                
+                {/* All Modules toggle - three states: none -> all -> all+user -> none */}
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-2 cursor-pointer flex-1">
+                    <input
+                      type="checkbox"
+                      checked={form.allModules || form.allModulesPlusUser}
+                      onChange={handleAllModulesChange}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm font-medium text-slate-700">{getAllModulesLabel()}</span>
+                  </label>
+                  {(form.allModules || form.allModulesPlusUser) && (
+                    <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">{getAllModulesDescription()}</span>
+                  )}
+                </div>
+                
+                {!form.allModules && !form.allModulesPlusUser && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 ml-6">
+                    {MODULE_KEYS.map((key) => {
+                      const mod = MODULES[key];
+                      const checked = form.moduleAccess.includes(key);
+                      return (
+                        <label key={key} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleModuleChange(key)}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-sm text-slate-700">{mod.label}</span>
+                        </label>
+                      );
+                    })}
+                    {/* User Management as a module option */}
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.moduleAccess.includes('user')}
+                        onChange={() => handleModuleChange('user')}
+                        className="w-4 h-4 rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                      />
+                      <span className="text-sm text-slate-700">User Management</span>
+                    </label>
+                  </div>
+                )}
+              </fieldset>
+
               {saveError && <p className="text-xs text-rose-600">{saveError}</p>}
 
               <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
@@ -345,4 +515,14 @@ export default function UsersClient() {
       )}
     </div>
   );
+}
+
+// Helper to check User Management access from moduleAccess
+function hasUserManagementAccess(user) {
+  if (!user || !user.moduleAccess) return false;
+  const access = user.moduleAccess;
+  if (access === 'all+user') return true;
+  if (access === 'user') return true;
+  if (Array.isArray(access)) return access.includes('user');
+  return false;
 }

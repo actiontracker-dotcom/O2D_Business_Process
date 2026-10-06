@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { invalidateCache, loadInventory } from '@/lib/inventory/inventoryService';
-import { handleApiError, requireAuth, jsonError } from '@/lib/apiHelpers';
+import { handleApiError, requireModuleAccess, jsonError } from '@/lib/apiHelpers';
 
 /**
  * POST /api/inventory/refresh
@@ -17,8 +17,8 @@ import { handleApiError, requireAuth, jsonError } from '@/lib/apiHelpers';
  * cache so the next read fetches the latest sheet data.
  */
 export async function POST() {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('inventory');
+  if (!session) return jsonError('Inventory module access required.', 403);
   try {
     invalidateCache();
     const { records } = await loadInventory({ forceRefresh: true });

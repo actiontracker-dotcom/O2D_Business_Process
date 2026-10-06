@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, jsonError, handleApiError } from '@/lib/apiHelpers';
+import { requireUserManagementAccess, jsonError, handleApiError } from '@/lib/apiHelpers';
 import { listUsers, createUser } from '@/lib/users/usersService';
 import { logActivity } from '@/lib/activityLog';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Admin access required.', 403);
+  const session = requireUserManagementAccess();
+  if (!session) return jsonError('User Management access required.', 403);
 
   try {
     const users = await listUsers();
@@ -18,11 +18,14 @@ export async function GET() {
 }
 
 export async function POST(request) {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Admin access required.', 403);
+  const session = requireUserManagementAccess();
+  if (!session) return jsonError('User Management access required.', 403);
 
   const body = await request.json().catch(() => ({}));
-  const { username, password, fullName, email, role, status, department } = body;
+  const { 
+    username, password, fullName, email, role, status, department,
+    moduleAccess
+  } = body;
 
   if (!username || !password || !fullName || !email || !role) {
     return jsonError('Username, password, full name, email, and role are required.', 400);
@@ -42,6 +45,7 @@ export async function POST(request) {
       role,
       status: status || 'Active',
       department: department || '',
+      moduleAccess,
     });
 
     logActivity({

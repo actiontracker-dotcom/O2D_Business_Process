@@ -7,7 +7,7 @@ import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -17,7 +17,8 @@ function statusBadgeClass(status) {
 }
 
 export default function DispatchPageClient() {
-  const { role } = useSession();
+  const { role, moduleAccess } = useSession();
+  const user = { role, moduleAccess };
   const [dispatches, setDispatches] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -424,7 +425,7 @@ export default function DispatchPageClient() {
                   {/* ONE next action — Complete Dispatch (Logistics only). No Create Delivery here. */}
                   {dispatchDetail.dispatchStatus !== 'Cancelled'
                     && dispatchDetail.orderLifecycle === 'Dispatch'
-                    && roleCanAct('completeDispatch', role) && (
+                    && moduleCanAct('completeDispatch', user) && (
                     <div className="border-t border-slate-200 pt-4">
                       <div className="flex items-center justify-between">
                         <div>

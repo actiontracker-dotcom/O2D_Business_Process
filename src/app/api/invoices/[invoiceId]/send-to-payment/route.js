@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { sendInvoiceToPayment } from '@/lib/invoices/invoicesService';
 import { createPayment } from '@/lib/payments/paymentsService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 /**
  * POST /api/invoices/[invoiceId]/send-to-payment
@@ -19,8 +19,8 @@ import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
  * Does NOT verify payment or move to Dispatch.
  */
 export async function POST(request, { params }) {
-  const session = requireAuth(['Admin', 'Invoice']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('invoice');
+  if (!session) return jsonError('Invoice module access required.', 403);
 
   try {
     const { invoiceId } = params;

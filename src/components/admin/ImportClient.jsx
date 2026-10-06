@@ -3,9 +3,10 @@
 import { useState, useCallback, useRef } from 'react';
 import { UploadCloud, FileSpreadsheet, CheckCircle2, XCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
+import { hasUserManagementAccess } from '@/lib/permissions';
 
 export default function ImportClient() {
-  const { isAdmin, loading: sessionLoading } = useSession();
+  const { moduleAccess, loading: sessionLoading } = useSession();
   const [file, setFile] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -13,6 +14,8 @@ export default function ImportClient() {
   const [error, setError] = useState(null);
   const [confirmed, setConfirmed] = useState(false);
   const inputRef = useRef(null);
+
+  const canAccess = hasUserManagementAccess({ moduleAccess });
 
   const handleFile = (selected) => {
     if (!selected) return;
@@ -69,12 +72,12 @@ export default function ImportClient() {
 
   if (sessionLoading) return null;
 
-  if (!isAdmin) {
+  if (!canAccess) {
     return (
       <div className="card flex flex-col items-center gap-2 p-12 text-center">
         <AlertTriangle className="text-amber-500" size={24} />
-        <h3 className="text-sm font-medium text-slate-700">Admin access required</h3>
-        <p className="text-xs text-slate-500">Please log in as an administrator to import inventory data.</p>
+        <h3 className="text-sm font-medium text-slate-700">User Management access required</h3>
+        <p className="text-xs text-slate-500">Please log in with User Management access to import inventory data.</p>
       </div>
     );
   }

@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ShieldCheck, Lock, User, Package, Cog, Truck, PackageCheck, AlertCircle, Loader2 } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
+import { getDefaultLandingPage } from '@/lib/permissions';
 
 function LoginForm() {
   const router = useRouter();
@@ -14,11 +15,14 @@ function LoginForm() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const redirectTo = searchParams.get('redirect') || '/dashboard';
+  const redirectTo = searchParams.get('redirect');
 
   useEffect(() => {
     if (!sessionLoading && user) {
-      router.replace(redirectTo);
+      // If there's an explicit redirect parameter, use it
+      // Otherwise, determine the default landing page based on user's module access
+      const destination = redirectTo || getDefaultLandingPage(user);
+      router.replace(destination);
     }
   }, [user, sessionLoading, router, redirectTo]);
 
@@ -37,8 +41,11 @@ function LoginForm() {
       // Populate the shared session cache before navigating so the first paint
       // of the destination page is already authenticated (no empty-sidebar
       // flash while the session request is still in flight).
-      await refresh();
-      router.push(redirectTo);
+      const refreshedUser = await refresh();
+      // Use the explicitly requested redirect, or determine the default landing
+      // page based on the user's module access.
+      const destination = redirectTo || getDefaultLandingPage(refreshedUser);
+      router.push(destination);
       router.refresh();
     } catch (err) {
       setError(err.message);

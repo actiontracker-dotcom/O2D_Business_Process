@@ -10,6 +10,7 @@ export async function GET() {
       username: session.username,
       fullName: session.fullName,
       role: session.role,
+      moduleAccess: session.moduleAccess,
     },
   });
 }

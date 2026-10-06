@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, ScrollText } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
 import { ErrorState } from '@/components/ui/States';
+import { hasUserManagementAccess } from '@/lib/permissions';
 
 const TYPE_COLOR = {
   'Excel Imported': 'bg-blue-50 text-blue-700 ring-blue-200',
@@ -16,10 +17,12 @@ const TYPE_COLOR = {
 };
 
 export default function ActivityLogsClient() {
-  const { isAdmin, loading: sessionLoading } = useSession();
+  const { moduleAccess, loading: sessionLoading } = useSession();
   const [logs, setLogs] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  const canAccess = hasUserManagementAccess({ moduleAccess });
 
   const load = () => {
     setLoading(true);
@@ -36,17 +39,17 @@ export default function ActivityLogsClient() {
   };
 
   useEffect(() => {
-    if (isAdmin) load();
-  }, [isAdmin]);
+    if (canAccess) load();
+  }, [canAccess]);
 
   if (sessionLoading) return null;
 
-  if (!isAdmin) {
+  if (!canAccess) {
     return (
       <div className="card flex flex-col items-center gap-2 p-12 text-center">
         <AlertTriangle className="text-amber-500" size={24} />
-        <h3 className="text-sm font-medium text-slate-700">Admin access required</h3>
-        <p className="text-xs text-slate-500">Please log in as an administrator to view activity logs.</p>
+        <h3 className="text-sm font-medium text-slate-700">User Management access required</h3>
+        <p className="text-xs text-slate-500">Please log in with User Management access to view activity logs.</p>
       </div>
     );
   }

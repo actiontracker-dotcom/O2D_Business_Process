@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getMaterialRequests, createMaterialRequest } from '@/lib/materialRequests/materialRequestsService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
@@ -18,8 +18,8 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const session = requireAuth(['Admin', 'Order']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
 
   try {
     const body = await request.json();

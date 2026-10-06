@@ -7,7 +7,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { roleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -357,12 +357,15 @@ export default function InvoicesPageClient() {
     return inv.orderLifecycle === activeTab;
   }) || [];
 
+  const { moduleAccess } = useSession();
+  const user = { role, moduleAccess };
+
   // Items not yet in invoice (for order item picker) — match by orderItemId for accurate dedup
   const availableOrderItems = orderItems.filter((oi) => {
     return !items.some((invItem) => invItem.orderItemId && invItem.orderItemId === oi.orderItemId);
   });
 
-  const canSendToPayment = roleCanAct('sendToPayment', role);
+  const canSendToPayment = moduleCanAct('sendToPayment', user);
   const showSendToPayment = canSendToPayment
     && invoiceDetail?.orderLifecycle === 'Invoice'
     && invoiceDetail?.invoiceStatus !== 'Cancelled';

@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getDispatch, updateDispatch, checkDispatchEligibility } from '@/lib/dispatch/dispatchService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('dispatch');
+  if (!session) return jsonError('Dispatch module access required.', 403);
   try {
     const { dispatchId } = params;
     if (!dispatchId) {
@@ -25,8 +25,8 @@ export async function GET(request, { params }) {
 }
 
 export async function PATCH(request, { params }) {
-  const session = requireAuth(['Admin', 'Logistics']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('dispatch');
+  if (!session) return jsonError('Dispatch module access required.', 403);
 
   try {
     const { dispatchId } = params;

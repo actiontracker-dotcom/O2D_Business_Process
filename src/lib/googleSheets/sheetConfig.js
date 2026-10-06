@@ -106,6 +106,8 @@ export const TAB_SCHEMAS = {
   [SHEET_NAMES.USERS]: [
     'User ID', 'Username', 'Password Hash', 'Full Name', 'Email',
     'Role', 'Status', 'Department',
+    // Module Access (single field for all permissions)
+    'Module Access',
   ],
 };
 

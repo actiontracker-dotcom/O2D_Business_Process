@@ -2,18 +2,20 @@
 
 import { Download, FileSpreadsheet, FileText, AlertTriangle } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
+import { hasUserManagementAccess } from '@/lib/permissions';
 
 export default function ExportClient() {
-  const { isAdmin, loading } = useSession();
+  const { moduleAccess, loading } = useSession();
+  const canAccess = hasUserManagementAccess({ moduleAccess });
 
   if (loading) return null;
 
-  if (!isAdmin) {
+  if (!canAccess) {
     return (
       <div className="card flex flex-col items-center gap-2 p-12 text-center">
         <AlertTriangle className="text-amber-500" size={24} />
-        <h3 className="text-sm font-medium text-slate-700">Admin access required</h3>
-        <p className="text-xs text-slate-500">Please log in as an administrator to export inventory data.</p>
+        <h3 className="text-sm font-medium text-slate-700">User Management access required</h3>
+        <p className="text-xs text-slate-500">Please log in with User Management access to export inventory data.</p>
       </div>
     );
   }

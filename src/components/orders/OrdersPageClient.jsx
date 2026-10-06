@@ -9,7 +9,8 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { LIFECYCLE, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, roleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
+import TrackerTimeline from './TrackerTimeline';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All Orders', ...LIFECYCLE_TABS];
@@ -109,6 +110,9 @@ export default function OrdersPageClient() {
   const [itemSaving, setItemSaving] = useState(false);
   const [itemError, setItemError] = useState('');
   const [deletingItemId, setDeletingItemId] = useState(null);
+  const [timeline, setTimeline] = useState(null);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineError, setTimelineError] = useState(null);
   const modalRef = useRef(null);
   const pageRef = useRef(1);
   const tabRef = useRef('All Orders');
@@ -153,6 +157,22 @@ export default function OrdersPageClient() {
     }
   }, []);
 
+  const loadTimeline = useCallback(async (orderId) => {
+    setTimelineLoading(true);
+    setTimelineError(null);
+    setTimeline(null);
+    try {
+      const res = await fetch(`/api/orders/${orderId}/timeline`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to load timeline');
+      setTimeline(json.data);
+    } catch (err) {
+      setTimelineError(err.message);
+    } finally {
+      setTimelineLoading(false);
+    }
+  }, []);
+
   const loadOrderDetail = useCallback(async (orderId) => {
     setDetailLoading(true);
     setDetailError(null);
@@ -163,6 +183,8 @@ export default function OrdersPageClient() {
     setInvoiceMessage('');
     setOrderMR(null);
     setMrActionMessage('');
+    setTimeline(null);
+    setTimelineError(null);
     try {
       const res = await fetch(`/api/orders/${orderId}`);
       const json = await res.json();
@@ -171,6 +193,7 @@ export default function OrdersPageClient() {
       setSelectedOrder(orderId);
       setDetailError(null);
       await loadOrderMR(orderId);
+      await loadTimeline(orderId);
 
       // Auto stock check if not yet checked (fallback for orders created before auto-check was added)
       const stockNotChecked = !(json.data?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== ''));
@@ -196,7 +219,7 @@ export default function OrdersPageClient() {
     } finally {
       setDetailLoading(false);
     }
-  }, [loadOrderMR]);
+  }, [loadOrderMR, loadTimeline]);
 
   const runSync = useCallback(async () => {
     setSyncing(true);
@@ -509,6 +532,8 @@ export default function OrdersPageClient() {
     setEditingItem(null);
     setItemForm({ partNo: '', requiredQty: '' });
     setItemError('');
+    setTimeline(null);
+    setTimelineError(null);
   }, []);
 
   useEffect(() => {
@@ -563,7 +588,9 @@ export default function OrdersPageClient() {
   const nextAction = orderPageNextAction(lifecycleStatus);
   const existingInvoice = orderDetail?.invoice || null;
 
-  const can = (action) => roleCanAct(action, role);
+  const { moduleAccess } = useSession();
+  const user = { role, moduleAccess };
+  const can = (action) => moduleCanAct(action, user);
   const showCreateInvoice = canInvoiceStatus && hasStockBeenChecked && invoiceableQty > 0 && can('createInvoice');
   const showCreateMR = canMRStatus && orderDetail?.summary?.hasShortage && can('createMR');
   const showInvoiceInfo = !!existingInvoice && (lifecycleStatus === LIFECYCLE.INVOICE || !!invoiceableQty || canInvoiceStatus);
@@ -827,6 +854,18 @@ export default function OrdersPageClient() {
                       {stockStatusText}
                     </p>
                   </div>
+                </div>
+
+                {/* Order Tracking Timeline */}
+                <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-white">
+                  <h4 className="text-sm font-medium text-slate-800 mb-3">Order Tracking</h4>
+                  <TrackerTimeline
+                    timeline={timeline}
+                    loading={timelineLoading}
+                    error={timelineError}
+                    onRetry={() => selectedOrder && loadTimeline(selectedOrder)}
+                    layout="auto"
+                  />
                 </div>
 
                 {/* Material Required — ONE order-level Create MR action */}

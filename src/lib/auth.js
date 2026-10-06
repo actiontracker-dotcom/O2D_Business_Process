@@ -43,6 +43,7 @@ export async function authenticateUser(username, password) {
       email: user.email,
       role: user.role,
       department: user.department,
+      moduleAccess: user.moduleAccess,
     },
     error: null,
   };
@@ -64,6 +65,7 @@ export function createSessionToken(user) {
       username: user.username,
       fullName: user.fullName,
       role: user.role,
+      moduleAccess: user.moduleAccess,
     },
     SECRET,
     { expiresIn: SESSION_TTL }

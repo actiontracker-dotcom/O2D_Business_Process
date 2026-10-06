@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { updateInvoiceItem, deleteInvoiceItem } from '@/lib/invoices/invoiceItemsService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function PATCH(request, { params }) {
-  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('invoice');
+  if (!session) return jsonError('Invoice module access required.', 403);
 
   try {
     const { itemId } = params;
@@ -27,8 +27,8 @@ export async function PATCH(request, { params }) {
 }
 
 export async function DELETE(request, { params }) {
-  const session = requireAuth(['Admin', 'Accounts', 'Invoice']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('invoice');
+  if (!session) return jsonError('Invoice module access required.', 403);
 
   try {
     const { itemId } = params;

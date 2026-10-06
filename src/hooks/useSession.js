@@ -123,7 +123,8 @@ export function useSession() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      await loadSession({ force: true, supersede: true });
+      const user = await loadSession({ force: true, supersede: true });
+      return user;
     } finally {
       setLoading(false);
     }
@@ -186,6 +187,7 @@ export function useSession() {
     isAuthenticated: Boolean(user),
     isAdmin: user?.role === 'Admin',
     role: user?.role || null,
+    moduleAccess: user?.moduleAccess || [],
     loading,
     refresh,
     logout,

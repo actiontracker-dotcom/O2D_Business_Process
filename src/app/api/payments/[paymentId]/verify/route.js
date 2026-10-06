@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { verifyPayment } from '@/lib/payments/paymentsService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 /**
  * POST /api/payments/[paymentId]/verify
@@ -11,8 +11,8 @@ import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
  * Advances the common Order lifecycle: Payment → Dispatch.
  */
 export async function POST(request, { params }) {
-  const session = requireAuth(['Admin', 'Accounts']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('payment');
+  if (!session) return jsonError('Payment module access required.', 403);
 
   try {
     const { paymentId } = params;

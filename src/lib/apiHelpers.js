@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { GoogleSheetsError } from '@/lib/googleSheets/googleSheetsClient';
 import { getSessionFromCookies } from '@/lib/auth';
+import { hasModuleAccess, hasUserManagementAccess, canAccessAPI, canWriteAPI } from '@/lib/permissions';
 
 export function jsonError(message, status = 400, extra = {}) {
   return NextResponse.json({ error: message, ...extra }, { status });
@@ -26,14 +27,8 @@ export function handleApiError(err) {
 
 /**
  * Requires an authenticated session with one of the allowed roles.
- *
- * Usage in API routes:
- *   const session = requireAuth(['Admin']);
- *   const session = requireAuth(['Admin', 'Accounts']);
- *   const session = requireAuth(['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order']);
- *
- * Returns the session object on success, or null on failure (caller should
- * return 401/403).
+ * Legacy function - kept for backward compatibility.
+ * New code should use requireModuleAccess or requireUserManagementAccess.
  */
 export function requireAuth(allowedRoles = []) {
   const session = getSessionFromCookies();
@@ -48,6 +43,39 @@ export function requireAuth(allowedRoles = []) {
  */
 export function requireAdmin() {
   return requireAuth(['Admin']);
+}
+
+/**
+ * Requires access to a specific business module.
+ * @param {string} moduleKey - Module key (e.g., 'order', 'inventory', 'payment')
+ * @returns {Object|null} Session object if authorized, null if not
+ */
+export function requireModuleAccess(moduleKey) {
+  const session = getSessionFromCookies();
+  if (!session) return null;
+  if (!hasModuleAccess(session, moduleKey)) return null;
+  return session;
+}
+
+/**
+ * Requires User Management access.
+ * @returns {Object|null} Session object if authorized, null if not
+ */
+export function requireUserManagementAccess() {
+  const session = getSessionFromCookies();
+  if (!session) return null;
+  if (!hasUserManagementAccess(session)) return null;
+  return session;
+}
+
+/**
+ * Checks if the current session can access an API path (for middleware-style checks).
+ */
+export function checkAPIAccess(apiPath, method = 'GET') {
+  const session = getSessionFromCookies();
+  if (!session) return false;
+  if (method === 'GET') return canAccessAPI(session, apiPath);
+  return canWriteAPI(session, apiPath, method);
 }
 
 export function parseIntSafe(value, fallback) {

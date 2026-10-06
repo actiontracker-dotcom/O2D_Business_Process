@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
-import { MODULE_SECTIONS, filterSectionsByRole } from '@/lib/permissions';
+import { MODULES, ADMIN_MODULE, getUserRoutes, hasUserManagementAccess } from '@/lib/permissions';
 
 const ICON_MAP = {
   LayoutDashboard, Boxes, ShoppingBag, ShoppingCart, Truck, PackageCheck,
@@ -21,26 +21,68 @@ const ICON_MAP = {
   CreditCard, FileStack, Users,
 };
 
+const SECTION_ORDER = [
+  { title: 'OTD', modules: ['otd', 'order'] },
+  { title: 'FULFILLMENT', modules: ['invoice', 'payment', 'dispatch', 'delivery'] },
+  { title: 'INVENTORY', modules: ['inventory'] },
+  { title: 'ADMINISTRATION', modules: ['admin'] },
+];
+
 export default function Sidebar({ mobileOpen, onClose }) {
   const pathname = usePathname();
-  const { role } = useSession();
+  const { role, moduleAccess } = useSession();
 
-  const sections = filterSectionsByRole(MODULE_SECTIONS, role);
+  const user = { role, moduleAccess };
+  const allowedRoutes = getUserRoutes(user);
+  const showUserManagement = hasUserManagementAccess(user);
+
+  // Build sections dynamically based on user permissions
+  const sections = SECTION_ORDER.map(({ title, modules }) => {
+    const items = modules
+      .filter(m => {
+        if (m === 'admin') return showUserManagement;
+        return allowedRoutes.some(r => MODULES[m]?.routes?.includes(r));
+      })
+      .map(m => {
+        const mod = m === 'admin' ? ADMIN_MODULE : MODULES[m];
+        return {
+          label: mod.label,
+          href: mod.routes[0],
+          icon: getModuleIcon(m),
+          activePrefixes: mod.routes,
+        };
+      });
+    return items.length > 0 ? { title, items } : null;
+  }).filter(Boolean);
 
   // Every explicit sidebar destination (role-independent). A parent item such as
   // /orders must not stay active on a nested route that another item owns, e.g.
   // /orders/material-requests — the more specific destination wins.
-  const allHrefs = MODULE_SECTIONS.flatMap((s) => s.items.map((i) => i.href));
+  const allHrefs = sections.flatMap(s => s.items.map(i => i.href));
 
   const isActive = (item) => {
     if (!pathname) return false;
     if (item.excludes?.includes(pathname)) return false;
-    if (item.activePrefixes?.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return true;
+    if (item.activePrefixes?.some(p => pathname === p || pathname.startsWith(`${p}/`))) return true;
     if (pathname === item.href) return true;
     if (item.href === '/dashboard') return false; // exact match only (pre-existing rule)
     if (!pathname.startsWith(`${item.href}/`)) return false;
     return !allHrefs.includes(pathname);
   };
+
+  function getModuleIcon(moduleKey) {
+    const icons = {
+      otd: 'LayoutDashboard',
+      order: 'ShoppingBag',
+      invoice: 'FileText',
+      payment: 'CreditCard',
+      dispatch: 'Truck',
+      delivery: 'PackageCheck',
+      inventory: 'Boxes',
+      admin: 'Users',
+    };
+    return icons[moduleKey] || 'LayoutDashboard';
+  }
 
   return (
     <>
@@ -76,20 +118,6 @@ export default function Sidebar({ mobileOpen, onClose }) {
               <div className="space-y-0.5">
                 {section.items.map((item) => {
                   const Icon = ICON_MAP[item.icon] || LayoutDashboard;
-                  if (item.disabled) {
-                    return (
-                      <div
-                        key={item.label}
-                        className="flex cursor-not-allowed items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-500"
-                      >
-                        <Icon size={16} className="text-slate-600" />
-                        <span className="flex-1 truncate">{item.label}</span>
-                        <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">
-                          Soon
-                        </span>
-                      </div>
-                    );
-                  }
                   const active = isActive(item);
                   return (
                     <Link

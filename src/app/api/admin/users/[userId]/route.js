@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
-import { requireAuth, jsonError, handleApiError } from '@/lib/apiHelpers';
+import { requireUserManagementAccess, jsonError, handleApiError } from '@/lib/apiHelpers';
 import { findUserById, updateUser } from '@/lib/users/usersService';
 import { logActivity } from '@/lib/activityLog';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request, { params }) {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Admin access required.', 403);
+  const session = requireUserManagementAccess();
+  if (!session) return jsonError('User Management access required.', 403);
 
   const { userId } = params;
   try {
@@ -21,12 +21,15 @@ export async function GET(request, { params }) {
 }
 
 export async function PATCH(request, { params }) {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Admin access required.', 403);
+  const session = requireUserManagementAccess();
+  if (!session) return jsonError('User Management access required.', 403);
 
   const { userId } = params;
   const body = await request.json().catch(() => ({}));
-  const { username, password, fullName, email, role, status, department } = body;
+  const { 
+    username, password, fullName, email, role, status, department,
+    moduleAccess
+  } = body;
 
   const validRoles = ['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order'];
   if (role && !validRoles.includes(role)) {
@@ -34,7 +37,7 @@ export async function PATCH(request, { params }) {
   }
 
   try {
-    const updated = await updateUser(userId, {
+    const updates = {
       username,
       password,
       fullName,
@@ -42,7 +45,11 @@ export async function PATCH(request, { params }) {
       role,
       status,
       department,
-    });
+    };
+
+    if (moduleAccess !== undefined) updates.moduleAccess = moduleAccess;
+
+    const updated = await updateUser(userId, updates);
 
     logActivity({
       type: 'User Updated',
