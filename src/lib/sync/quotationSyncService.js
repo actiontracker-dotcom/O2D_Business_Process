@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRow, updateRow, findRows, findById } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRow, appendRows, updateRow, updateRows, findRows, findById } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES, ID_COLUMNS } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseText, parseNumber } from '@/lib/googleSheets/sheetHelpers';
@@ -222,6 +222,12 @@ async function doSyncQuotation(payload, performedBy) {
   if (orderTerminal) {
     skippedItems = items.length;
   } else {
+    // Phase 1 (pure, no I/O): match each incoming item to its existing row and
+    // build either a batched field update or a new row to append. ID generation
+    // is pure math against the running existingIds list, so generated IDs are
+    // identical to the historical sequential per-item flow.
+    const itemUpdates = [];
+    const rowsToCreate = [];
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
       const itemIndex = item.itemIndex !== undefined ? item.itemIndex : idx;
@@ -235,14 +241,25 @@ async function doSyncQuotation(payload, performedBy) {
 
       if (existing) {
         // Update writable fields only — never overwrite process-only fields
-        await updateItemFields(existing, item);
+        const update = buildItemFieldUpdate(existing, item);
+        if (update) itemUpdates.push(update);
         itemsUpdated++;
       } else {
         const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, currentExistingItemIds);
         currentExistingItemIds.push(itemId);
-        await createItem(itemId, orderIdFinal, customerId, item, itemIndex, quotationNo);
+        rowsToCreate.push(buildItemRow(itemId, orderIdFinal, customerId, item, itemIndex, quotationNo));
         itemsCreated++;
       }
+    }
+
+    // Phase 2: apply all field updates in ONE verified batched write, then all
+    // new rows in ONE batched append (appendRows is purely additive, so it can
+    // never disturb the row positions the updates above were verified against).
+    if (itemUpdates.length > 0) {
+      await updateRows(SHEET_NAMES.ORDER_ITEMS, itemUpdates, { expectedIdColumn: 'Order Item ID' });
+    }
+    if (rowsToCreate.length > 0) {
+      await appendRows(SHEET_NAMES.ORDER_ITEMS, rowsToCreate);
     }
   }
 
@@ -346,7 +363,7 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
   }, { expectedIdColumn: 'Order ID', expectedId: orderId });
 }
 
-async function createItem(itemId, orderId, customerId, item, itemIndex, quotationNo) {
+function buildItemRow(itemId, orderId, customerId, item, itemIndex, quotationNo) {
   const qty = item.qty || 0;
   const unitPrice = item.unitPrice || 0;
   const gstRate = item.gstRate || 0;
@@ -355,7 +372,7 @@ async function createItem(itemId, orderId, customerId, item, itemIndex, quotatio
   const gstAmount = basicAmount * (gstRate / 100);
   const totalAmount = basicAmount + gstAmount;
 
-  await appendRow(SHEET_NAMES.ORDER_ITEMS, {
+  return {
     'Order Item ID': itemId,
     'Order ID': orderId,
     'Customer ID': customerId,
@@ -374,12 +391,12 @@ async function createItem(itemId, orderId, customerId, item, itemIndex, quotatio
     'External Source': SYNC_SOURCE,
     'External Ref': quotationNo,
     'External Item Index': String(itemIndex),
-  });
+  };
 }
 
-async function updateItemFields(existingRow, item) {
+function buildItemFieldUpdate(existingRow, item) {
   const rowIndex = existingRow.__rowIndex;
-  if (rowIndex === undefined) return;
+  if (rowIndex === undefined) return null;
 
   const qty = item.qty !== undefined ? item.qty : parseNumber(existingRow['Ordered Qty']) || 0;
   const unitPrice = item.unitPrice !== undefined ? item.unitPrice : parseNumber(existingRow['Unit Price']) || 0;
@@ -404,8 +421,9 @@ async function updateItemFields(existingRow, item) {
   values['GST Amount'] = gstAmount;
   values['Total Amount'] = totalAmount;
 
-  await updateRow(SHEET_NAMES.ORDER_ITEMS, rowIndex, values, {
-    expectedIdColumn: 'Order Item ID',
+  return {
+    rowIndex,
+    values,
     expectedId: parseText(existingRow['Order Item ID']),
-  });
+  };
 }

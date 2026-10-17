@@ -18,7 +18,7 @@ export default function AttentionPanel({ kpis }) {
   ];
 
   return (
-    <div className="card p-4">
+    <div className="card p-5">
       <h3 className="mb-3 text-sm font-semibold text-slate-800">Attention Required</h3>
       <div className="space-y-2">
         {items.map((item) => {

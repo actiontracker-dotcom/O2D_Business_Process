@@ -8,8 +8,8 @@ import { STAGE_STATE, formatDateForDisplay } from '@/lib/orders/orderTracker';
 /**
  * Individual tracker stage node
  */
-function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '#e2e8f0' }) {
-  const { state, label, shortLabel, date, isCancelled, key } = stage;
+function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '#e2e8f0', gapAfter = null }) {
+  const { state, label, shortLabel, date, isCancelled, key, elapsedFromPrevious } = stage;
 
   const isCompleted = state === STAGE_STATE.COMPLETED;
   const isCurrent = state === STAGE_STATE.CURRENT;
@@ -43,9 +43,19 @@ function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '
   return (
     <div className={cn('flex', layout === 'horizontal' ? 'flex-col items-center' : 'flex-row items-start')} style={{ flex: layout === 'horizontal' ? '1 1 auto' : 'none' }}>
       <div className="relative flex flex-col items-center" style={{ zIndex: 1 }}>
-        {/* Connector line (except for last stage) */}
+        {/* Connector line (except for last stage) — horizontal connector carries
+            the elapsed-time label between the two completed steps */}
         {!isLast && layout === 'horizontal' && (
-          <div className="absolute top-[12px] left-full w-full h-[2px]" style={{ background: connectorColor, zIndex: 0 }} />
+          <div className="absolute top-[12px] left-full w-full h-[2px]" style={{ background: connectorColor, zIndex: 0 }}>
+            {gapAfter && (
+              <span
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-white px-1.5 text-[9px] font-medium text-slate-400"
+                title={gapAfter}
+              >
+                {gapAfter}
+              </span>
+            )}
+          </div>
         )}
         {!isLast && layout === 'vertical' && (
           <div className="absolute top-full left-[11px] w-[2px] h-full" style={{ background: connectorColor, zIndex: 0 }} />
@@ -83,6 +93,12 @@ function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '
           {date && (
             <p className="text-[11px] text-slate-500 mt-0.5">{date}</p>
           )}
+          {isCompleted && !date && (
+            <p className="text-[11px] text-slate-400 mt-0.5 italic">Date not recorded</p>
+          )}
+          {elapsedFromPrevious && (
+            <p className="text-[11px] text-slate-400 mt-0.5">{elapsedFromPrevious.label}</p>
+          )}
           {isCurrent && !isCancelledStage && (
             <p className="text-[11px] text-blue-600 mt-0.5 font-medium">Waiting for completion</p>
           )}
@@ -110,6 +126,9 @@ function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '
           {date && (
             <p className="text-[10px] text-slate-500 mt-0.5 max-w-[80px] truncate">{date}</p>
           )}
+          {isCompleted && !date && (
+            <p className="text-[10px] text-slate-400 mt-0.5 italic">Date not recorded</p>
+          )}
           {isCurrent && !isCancelledStage && (
             <p className="text-[10px] text-blue-600 mt-0.5">Waiting for completion</p>
           )}
@@ -128,7 +147,7 @@ function TrackerStage({ stage, isLast, layout = 'horizontal', connectorColor = '
 /**
  * Loading skeleton for tracker
  */
-function TrackerSkeleton({ layout = 'horizontal', stagesCount = 9 }) {
+function TrackerSkeleton({ layout = 'horizontal', stagesCount = 8 }) {
   const items = Array.from({ length: stagesCount }, (_, i) => i);
 
   return (
@@ -282,6 +301,11 @@ export default function TrackerTimeline({
             stage={stage}
             isLast={index === stages.length - 1}
             layout={effectiveLayout}
+            gapAfter={
+              index < stages.length - 1
+                ? (stages[index + 1].elapsedFromPrevious?.label ?? null)
+                : null
+            }
           />
         ))}
       </div>

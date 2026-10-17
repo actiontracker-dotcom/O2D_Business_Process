@@ -7,6 +7,7 @@ import { getDispatches } from '@/lib/dispatch/dispatchService';
 import { getInvoices } from '@/lib/invoices/invoicesService';
 import { getPayments } from '@/lib/payments/paymentsService';
 import { getMaterialRequests } from '@/lib/materialRequests/materialRequestsService';
+import { getOrderActivity } from '@/lib/activityLog';
 import { buildOrderTimeline } from '@/lib/orders/orderTracker';
 import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
 
@@ -28,22 +29,37 @@ export async function GET(request, { params }) {
 
     const { order, items, summary, invoice, materialRequest } = orderData;
 
-    // Fetch related module data in parallel for performance
-    const [deliveries, dispatches, invoices, payments, materialRequests] = await Promise.all([
+    // Fetch related module data in parallel for performance. The Activity_Log
+    // read is best-effort — a missing log must never break the timeline, it
+    // only means fewer recorded step dates.
+    const [deliveries, dispatches, invoices, paymentsAll, materialRequestsAll, activity] = await Promise.all([
       getDeliveries({ orderId }),
       getDispatches({ orderId }),
       getInvoices({ orderId }),
-      getPayments({ orderId }),
-      getMaterialRequests({ orderId }),
+      getPayments({}),
+      getMaterialRequests({}),
+      getOrderActivity(orderId).catch(() => []),
     ]);
+
+    // getPayments/getMaterialRequests do not filter by Order ID — narrow the
+    // lists so a step date can never come from another order's records.
+    const payments = paymentsAll.filter((p) => p.orderId === orderId);
+    const materialRequests = materialRequestsAll.filter((mr) => mr.orderId === orderId);
+
+    // The order-detail invoice reference carries no invoiceDate — prefer the
+    // fully serialized invoice record (which has it) resolved by Invoice ID.
+    const invoiceRecord = invoice
+      ? (invoices.find((inv) => inv.invoiceId === invoice.invoiceId) || invoice)
+      : (invoices.length > 0 ? invoices[0] : null);
 
     // Build module data object for timeline computation
     const moduleData = {
-      invoice: invoice || (invoices.length > 0 ? invoices[0] : null),
+      invoice: invoiceRecord,
       deliveries,
       dispatches,
       invoices,
       payments,
+      activity,
       materialRequest: materialRequest || (materialRequests.length > 0 ? materialRequests[0] : null),
     };
 

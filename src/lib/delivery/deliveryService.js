@@ -337,6 +337,8 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     const dispatchId = parseText(rowObj['Dispatch ID']);
 
     // Credit delivered qty only on the first transition into Completed (idempotent).
+    // Allocation logic unchanged; all rows are verified by Order Item ID
+    // and written in ONE batched request (no full sheet re-read per item).
     if (!wasCompleted && orderId && dispatchId) {
       try {
         const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
@@ -345,6 +347,7 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
         if (deliveryQty > 0) {
           const items = await getOrderItems(orderId);
           let remaining = deliveryQty;
+          const qtyUpdates = [];
           for (const item of items) {
             if (remaining <= 0) break;
             const ordered = item.requiredQty || item.orderedQty || 0;
@@ -352,11 +355,16 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
             const maxForItem = Math.max(ordered - already, 0);
             const add = Math.min(remaining, maxForItem);
             if (add > 0) {
-              await updateRow(SHEET_NAMES.ORDER_ITEMS, item.__rowIndex, {
-                'Delivered Qty': already + add,
-              }, { expectedIdColumn: 'Order Item ID', expectedId: item.orderItemId });
+              qtyUpdates.push({
+                rowIndex: item.__rowIndex,
+                values: { 'Delivered Qty': already + add },
+                expectedId: item.orderItemId,
+              });
               remaining -= add;
             }
+          }
+          if (qtyUpdates.length > 0) {
+            await updateRows(SHEET_NAMES.ORDER_ITEMS, qtyUpdates, { expectedIdColumn: 'Order Item ID' });
           }
         }
       } catch (err) {

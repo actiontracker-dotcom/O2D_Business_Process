@@ -34,26 +34,16 @@ export const TRACKER_STAGES = [
     order: 1,
   },
   {
-    key: 'confirmed',
-    label: 'Order Confirmed',
-    shortLabel: 'Confirmed',
-    // Order Confirmed: no separate confirmation status exists in current system
-    // Falls back to same statuses as 'placed' - completed when order exists
-    statuses: [LIFECYCLE.PROCESSING, LIFECYCLE.WON],
-    // No historical confirmation date available
-    dateSource: 'orderConfirmed',
-    order: 2,
-  },
-  {
     key: 'stockCheck',
     label: 'Stock Check',
     shortLabel: 'Stock Check',
     // Stock Check: when stock has been checked (Fulfillment Type populated)
     // Maps to: Processing, Material Required, Material Available
     statuses: [LIFECYCLE.PROCESSING, LIFECYCLE.MATERIAL_REQUIRED, LIFECYCLE.MATERIAL_AVAILABLE],
-    // Date source: not historically tracked, derived from Fulfillment Type presence
+    // Date source: Activity_Log 'Stock Checked' / 'Stock Re-checked' entry
+    // (real persisted event timestamp — the sheets store no dedicated column)
     dateSource: 'stockChecked',
-    order: 3,
+    order: 2,
   },
   {
     key: 'materialReady',
@@ -64,9 +54,9 @@ export const TRACKER_STAGES = [
     statuses: [LIFECYCLE.MATERIAL_AVAILABLE],
     // Also completed if Processing + all items Full Stock
     altStatuses: [LIFECYCLE.PROCESSING],
-    // Date source: not historically tracked
+    // Date source: Activity_Log entry where the order moved to Material Available
     dateSource: 'materialReady',
-    order: 4,
+    order: 3,
   },
   {
     key: 'invoice',
@@ -84,7 +74,7 @@ export const TRACKER_STAGES = [
     ],
     // Date source: Invoices.Invoice Date (first/active invoice)
     dateSource: 'invoiceDate',
-    order: 5,
+    order: 4,
   },
   {
     key: 'payment',
@@ -101,7 +91,7 @@ export const TRACKER_STAGES = [
     ],
     // Date source: Payments.Verification Date (verified/cleared payment)
     dateSource: 'paymentVerifiedDate',
-    order: 6,
+    order: 5,
   },
   {
     key: 'dispatch',
@@ -117,7 +107,7 @@ export const TRACKER_STAGES = [
     ],
     // Date source: Dispatch.Dispatch Date (completed dispatch)
     dateSource: 'dispatchCompletedDate',
-    order: 7,
+    order: 6,
   },
   {
     key: 'delivery',
@@ -132,7 +122,7 @@ export const TRACKER_STAGES = [
     ],
     // Date source: Delivery.Delivery Date (completed delivery)
     dateSource: 'deliveryCompletedDate',
-    order: 8,
+    order: 7,
   },
   {
     key: 'pod',
@@ -143,7 +133,7 @@ export const TRACKER_STAGES = [
     statuses: [LIFECYCLE.DELIVERED, LIFECYCLE.CLOSED],
     // Date source: Delivery.Verification Date
     dateSource: 'podVerifiedDate',
-    order: 9,
+    order: 8,
   },
 ];
 
@@ -228,7 +218,8 @@ export function getCurrentStageIndex(order, moduleData) {
       }
       return TRACKER_STAGES.findIndex((s) => s.key === 'stockCheck');
     }
-    return TRACKER_STAGES.findIndex((s) => s.key === 'confirmed');
+    // No stock check yet — the order is placed and Stock Check is the active step
+    return TRACKER_STAGES.findIndex((s) => s.key === 'stockCheck');
   }
 
   if (orderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
@@ -257,7 +248,8 @@ export function getCurrentStageIndex(order, moduleData) {
 
   if (orderStatus === LIFECYCLE.DELIVERED || orderStatus === LIFECYCLE.CLOSED) {
     // Check if POD verified
-    const podVerified = moduleData?.delivery?.some(
+    const deliveryList = moduleData?.deliveries || moduleData?.delivery || [];
+    const podVerified = deliveryList.some(
       (d) => ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase()) && d.verificationDate
     );
     if (podVerified) {
@@ -285,45 +277,87 @@ export function getStageDate(order, moduleData, stage) {
     case 'orderCreated':
       return order?.createdDate || order?.orderDate || null;
 
-    case 'orderConfirmed':
-      // No separate confirmation date tracked historically
-      return null;
-
     case 'stockChecked':
-      // No historical stock check date tracked
-      // Could derive from first Activity_Log 'Stock Checked' entry
-      return null;
+      // Real event timestamp from the Activity_Log: the first recorded
+      // stock check for this order. Never derived from today or creation date.
+      return earliestTimestamp(
+        activityEntries(moduleData).filter(
+          (e) => ['Stock Checked', 'Stock Re-checked'].includes(e.type)
+        )
+      );
 
     case 'materialReady':
-      // No historical material ready date tracked
-      return null;
+      // Real event timestamp from the Activity_Log: the first time the order
+      // actually moved to Material Available (logged by stock check / lifecycle).
+      return earliestTimestamp(
+        activityEntries(moduleData).filter(
+          (e) => e.meta?.newStatus === LIFECYCLE.MATERIAL_AVAILABLE
+        )
+      );
 
     case 'invoiceDate':
-      return moduleData?.invoice?.invoiceDate || null;
+      // Earliest non-cancelled invoice date ("Invoice Generated" moment),
+      // falling back to the active invoice reference from getOrderWithItems.
+      return earliestDate(
+        (moduleData?.invoices || [])
+          .filter((inv) => (inv.invoiceStatus || '').toLowerCase() !== 'cancelled')
+          .map((inv) => inv.invoiceDate)
+      ) || moduleData?.invoice?.invoiceDate || null;
 
     case 'paymentVerifiedDate':
-      return moduleData?.payments?.find(
-        (p) => ['verified', 'cleared'].includes((p.paymentStatus || '').toLowerCase())
-      )?.verificationDate || null;
+      return earliestDate(
+        (moduleData?.payments || [])
+          .filter((p) => ['verified', 'cleared'].includes((p.paymentStatus || '').toLowerCase()))
+          .map((p) => p.verificationDate)
+      );
 
     case 'dispatchCompletedDate':
-      return moduleData?.dispatch?.find(
-        (d) => (d.dispatchStatus || '').toLowerCase() === 'completed'
-      )?.dispatchDate || null;
+      return earliestDate(
+        (moduleData?.dispatches || moduleData?.dispatch || [])
+          .filter((d) => (d.dispatchStatus || '').toLowerCase() === 'completed')
+          .map((d) => d.dispatchDate)
+      );
 
     case 'deliveryCompletedDate':
-      return moduleData?.delivery?.find(
-        (d) => ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase())
-      )?.deliveryDate || null;
+      return earliestDate(
+        (moduleData?.deliveries || moduleData?.delivery || [])
+          .filter((d) => ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase()))
+          .map((d) => d.deliveryDate)
+      );
 
     case 'podVerifiedDate':
-      return moduleData?.delivery?.find(
-        (d) => d.verificationDate && ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase())
-      )?.verificationDate || null;
+      return earliestDate(
+        (moduleData?.deliveries || moduleData?.delivery || [])
+          .filter((d) => d.verificationDate && ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase()))
+          .map((d) => d.verificationDate)
+      );
 
     default:
       return null;
   }
+}
+
+/** Activity_Log entries attached to moduleData (empty list when unavailable). */
+function activityEntries(moduleData) {
+  return Array.isArray(moduleData?.activity) ? moduleData.activity : [];
+}
+
+/** Earliest (oldest) entry timestamp among Activity_Log entries. */
+function earliestTimestamp(entries) {
+  const stamps = entries
+    .map((e) => e?.timestamp)
+    .filter((t) => typeof t === 'string' && t.trim() !== '')
+    // ISO timestamps sort chronologically as strings.
+    .sort();
+  return stamps[0] || null;
+}
+
+/** Earliest valid date string among candidates (blank/missing are ignored). */
+function earliestDate(values) {
+  const valid = values
+    .filter((v) => typeof v === 'string' && v.trim() !== '')
+    .sort();
+  return valid[0] || null;
 }
 
 /**
@@ -368,11 +402,14 @@ export function getFulfillmentProgress(items) {
  *
  * @param {Object} order - Order object from getOrderWithItems
  * @param {Array} items - Order items
- * @param {Object} moduleData - { invoice, payments, dispatch, delivery, materialRequest }
+ * @param {Object} moduleData - { invoice, invoices, payments, dispatches, deliveries, activity, ... }
  * @returns {Object} Timeline data for the tracker UI
  */
 export function buildOrderTimeline(order, items, moduleData) {
-  const currentStageIndex = getCurrentStageIndex(order, moduleData);
+  // Stage detection for pre-invoice statuses inspects item fulfillment — the
+  // order items are merged into moduleData for the duration of the call.
+  const stageData = { ...moduleData, items };
+  const currentStageIndex = getCurrentStageIndex(order, stageData);
   const isCancelled = normalizeLifecycle(order?.orderStatus || '') === LIFECYCLE.CANCELLED;
   const hasPartial = hasPartialFulfillment(order, items);
   const fulfillment = getFulfillmentProgress(items);
@@ -380,7 +417,7 @@ export function buildOrderTimeline(order, items, moduleData) {
   const stages = TRACKER_STAGES.map((stage, index) => {
     const { state, date, isCancelled: stageCancelled } = getStageState(
       order,
-      moduleData,
+      stageData,
       stage,
       currentStageIndex,
       index
@@ -394,9 +431,23 @@ export function buildOrderTimeline(order, items, moduleData) {
       date: date ? formatDateForDisplay(date) : null,
       isoDate: date,
       isCancelled: stageCancelled,
+      elapsedFromPrevious: null,
       order: stage.order,
     };
   });
+
+  // Elapsed calendar days between consecutive steps — only between steps whose
+  // event has actually happened (completed/current) and only when BOTH real
+  // completion timestamps exist. Pending steps and missing/invalid or
+  // out-of-order timestamps never produce a duration.
+  for (let i = 1; i < stages.length; i++) {
+    const prev = stages[i - 1];
+    const cur = stages[i];
+    const prevHappened = prev.state === STAGE_STATE.COMPLETED || prev.state === STAGE_STATE.CURRENT;
+    const curHappened = cur.state === STAGE_STATE.COMPLETED || cur.state === STAGE_STATE.CURRENT;
+    if (!prevHappened || !curHappened) continue;
+    cur.elapsedFromPrevious = computeElapsed(prev.isoDate, cur.isoDate);
+  }
 
   return {
     orderId: order?.orderId,
@@ -407,6 +458,79 @@ export function buildOrderTimeline(order, items, moduleData) {
     hasPartialFulfillment: hasPartial,
     fulfillment,
     stages,
+  };
+}
+
+/** Month lookup for the sheet's d-MMM-yy display format. */
+const TRACKER_MONTHS = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+/**
+ * Parses a tracker date value into calendar date parts { year, month, day }.
+ * Handles ISO dates (YYYY-MM-DD), ISO datetimes (the UTC calendar date part is
+ * used as written — never re-projected through the local timezone) and the
+ * sheet display format (D-MMM-YY / D-MMM-YYYY). Returns null when unparseable.
+ */
+export function parseCalendarDate(value) {
+  if (typeof value !== 'string') return null;
+  const str = value.trim();
+  if (!str) return null;
+
+  const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]) - 1;
+    const day = Number(iso[3]);
+    if (year >= 1900 && year <= 2200 && month >= 0 && month <= 11 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+    return null;
+  }
+
+  const sheet = str.match(/^(\d{1,2})-([A-Za-z]{3,9})-(\d{2}|\d{4})$/);
+  if (sheet) {
+    const month = TRACKER_MONTHS[sheet[2].toLowerCase()];
+    if (month === undefined) return null;
+    const day = Number(sheet[1]);
+    if (day < 1 || day > 31) return null;
+    const year = sheet[3].length === 4 ? Number(sheet[3]) : 2000 + Number(sheet[3]);
+    return { year, month, day };
+  }
+
+  return null;
+}
+
+/**
+ * Elapsed calendar time between two completion timestamps.
+ * Returns { days, label } or null when either date is missing/invalid or the
+ * pair is out of order (never a misleading duration). Same calendar date →
+ * { days: 0, label: 'Same day' }. Month/year boundaries are handled by doing
+ * the arithmetic on UTC midnights of the calendar dates.
+ */
+export function computeElapsed(fromValue, toValue) {
+  const from = parseCalendarDate(fromValue);
+  const to = parseCalendarDate(toValue);
+  if (!from || !to) return null;
+
+  const ms = Date.UTC(to.year, to.month, to.day) - Date.UTC(from.year, from.month, from.day);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+
+  const days = Math.round(ms / 86400000);
+  return {
+    days,
+    label: days === 0 ? 'Same day' : days === 1 ? '1 day elapsed' : `${days} days elapsed`,
   };
 }
 

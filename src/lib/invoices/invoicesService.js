@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow, ensureSheetExists, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureSheetExists, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
@@ -319,12 +319,15 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
     await appendRows(SHEET_NAMES.INVOICE_ITEMS, invoiceItemRows);
   }
 
-  // Persist Invoiced Qty on Order_Items (partial fulfillment tracking)
+  // Persist Invoiced Qty on Order_Items (partial fulfillment tracking).
+  // All rows are located in ONE fresh read, verified by Order Item ID and
+  // written in ONE batched request (no full sheet re-read per item).
   try {
     await ensureColumns(SHEET_NAMES.ORDER_ITEMS, ORDER_ITEM_FULFILLMENT_COLUMNS);
     const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
     const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
     if (idCol) {
+      const updates = [];
       for (const line of invoiceLines) {
         // Find fresh row by Order Item ID
         for (let i = 0; i < dataRows.length; i++) {
@@ -333,12 +336,17 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
             const prev = parseNumberOrZero(dataRows[i][
               headerIndex.find((h) => h.baseNormalized === 'invoiced qty')?.colIndex
             ]);
-            await updateRow(SHEET_NAMES.ORDER_ITEMS, i, {
-              'Invoiced Qty': prev + line.invoiceQty,
-            }, { expectedIdColumn: 'Order Item ID', expectedId: line.orderItemId });
+            updates.push({
+              rowIndex: i,
+              values: { 'Invoiced Qty': prev + line.invoiceQty },
+              expectedId: line.orderItemId,
+            });
             break;
           }
         }
+      }
+      if (updates.length > 0) {
+        await updateRows(SHEET_NAMES.ORDER_ITEMS, updates, { expectedIdColumn: 'Order Item ID' });
       }
     }
   } catch (err) {

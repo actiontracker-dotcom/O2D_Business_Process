@@ -47,7 +47,10 @@ export default function Sidebar({ mobileOpen, onClose }) {
         const mod = m === 'admin' ? ADMIN_MODULE : MODULES[m];
         return {
           label: mod.label,
-          href: mod.routes[0],
+          // `href` (if defined) is the module's designated landing page —
+          // e.g. Inventory opens the graph dashboard at /inventory/dashboard.
+          // Modules without one fall back to their first authorized route.
+          href: mod.href || mod.routes[0],
           icon: getModuleIcon(m),
           activePrefixes: mod.routes,
         };

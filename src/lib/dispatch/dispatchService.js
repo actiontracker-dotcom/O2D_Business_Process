@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
@@ -276,11 +276,14 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
         if (orderStatus && !isTerminal(orderStatus) && assertTransition(orderStatus, LIFECYCLE.DELIVERY).ok) {
           await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user);
         }
-        // Track dispatched qty on Order_Items (partial fulfillment)
+        // Track dispatched qty on Order_Items (partial fulfillment).
+        // Allocation logic unchanged; all rows are verified by Order Item ID
+        // and written in ONE batched request (no full sheet re-read per item).
         if (dispatchQty > 0) {
           try {
             const items = await getOrderItems(orderId);
             let remaining = dispatchQty;
+            const qtyUpdates = [];
             for (const item of items) {
               if (remaining <= 0) break;
               const ordered = item.requiredQty || item.orderedQty || 0;
@@ -288,11 +291,16 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
               const maxForItem = Math.max(ordered - already, 0);
               const add = Math.min(remaining, maxForItem);
               if (add > 0) {
-                await updateRow(SHEET_NAMES.ORDER_ITEMS, item.__rowIndex, {
-                  'Dispatched Qty': already + add,
-                }, { expectedIdColumn: 'Order Item ID', expectedId: item.orderItemId });
+                qtyUpdates.push({
+                  rowIndex: item.__rowIndex,
+                  values: { 'Dispatched Qty': already + add },
+                  expectedId: item.orderItemId,
+                });
                 remaining -= add;
               }
+            }
+            if (qtyUpdates.length > 0) {
+              await updateRows(SHEET_NAMES.ORDER_ITEMS, qtyUpdates, { expectedIdColumn: 'Order Item ID' });
             }
           } catch (err) {
             console.warn('[dispatch] Could not update Dispatched Qty:', err.message);

@@ -14,6 +14,19 @@ import TopGroupsChart from '@/components/charts/TopGroupsChart';
 import { ErrorState } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 
+// Consistent heading for every analytics card on this dashboard.
+function ChartCard({ title, subtitle, children }) {
+  return (
+    <div className="card p-5">
+      <div className="mb-3">
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export default function InventoryDashboard() {
   const [stats, setStats] = useState(null);
   const [error, setError] = useState(null);
@@ -40,8 +53,10 @@ export default function InventoryDashboard() {
       {error ? (
         <ErrorState message={error} onRetry={load} />
       ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
+        <div className="space-y-4">
+          {/* KPI section: 2 cols on mobile, 3 on tablet, 4 on desktop — every
+              card has enough width for full labels (no more "Total Pa..."). */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             <KpiCard label="Total Parts" value={formatNumber(stats?.kpis.totalParts)} icon={Package} color="slate" loading={loading} href="/inventory" />
             <KpiCard label="Total Quantity" value={formatNumber(stats?.kpis.totalQuantity)} icon={Layers} color="blue" loading={loading} href="/inventory" />
             <KpiCard label="Stock Value" value={formatCurrency(stats?.kpis.totalStockValue)} icon={IndianRupee} color="emerald" loading={loading} href="/reports/value" />
@@ -52,29 +67,31 @@ export default function InventoryDashboard() {
             <KpiCard label="Pending in HO" value={formatNumber(stats?.kpis.pendingInHO)} icon={Clock} color="violet" loading={loading} href="/purchase/pending-orders" />
           </div>
 
+          {/* Analytics row 1: Location Wise Stock + Stock Status Distribution */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="card p-4 lg:col-span-2">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Location Wise Stock</h3>
+            <ChartCard
+              title="Location Wise Stock"
+              subtitle="Total quantity per location · low / out-of-stock part counts"
+            >
               {stats && <LocationStockChart data={stats.locationStats.map((l) => ({ name: l.name, totalQuantity: l.totalQuantity, lowStock: l.lowStock, outOfStock: l.outOfStock }))} />}
-            </div>
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Stock Status Distribution</h3>
+            </ChartCard>
+            <ChartCard title="Stock Status Distribution" subtitle="Parts by current stock status">
               {stats && <StockStatusDonut data={stats.statusDistribution} />}
-            </div>
+            </ChartCard>
           </div>
 
+          {/* Analytics row 2: Attention Required + value charts */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <AttentionPanel kpis={stats?.kpis || { outOfStock: 0, lowStock: 0, needToOrder: 0, pendingInHO: 0 }} />
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Inventory Value by Location</h3>
+            <ChartCard title="Inventory Value by Location" subtitle="Stock value at standard rate per location">
               {stats && <ValueByLocationChart data={stats.locationStats.map((l) => ({ name: l.name, stockValue: l.stockValue }))} />}
-            </div>
-            <div className="card p-4">
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">Top Groups by Stock Value</h3>
+            </ChartCard>
+            <ChartCard title="Top Groups by Stock Value" subtitle="Top 10 groups by total stock value">
               {stats && <TopGroupsChart data={stats.groupStats} />}
-            </div>
+            </ChartCard>
           </div>
 
+          {/* Critical inventory table */}
           <CriticalStockTable />
         </div>
       )}

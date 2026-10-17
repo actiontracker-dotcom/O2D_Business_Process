@@ -65,3 +65,25 @@ export async function getActivityLog({ limit = 100 } = {}) {
     .sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1));
   return entries.slice(0, limit);
 }
+
+/**
+ * Returns the Activity_Log entries recorded for a single Order, oldest first.
+ * Used by the Order Tracking timeline to recover real event timestamps (e.g.
+ * stock checks, lifecycle moves) that are not stored in a dedicated column on
+ * the Orders / Order_Items rows. Best-effort by design: an empty array simply
+ * means "no recorded history" — callers must never invent dates from it.
+ */
+export async function getOrderActivity(orderId) {
+  const wanted = String(orderId || '').trim();
+  if (!wanted) return [];
+  const rows = await getRows(SHEET_NAMES.ACTIVITY_LOG);
+  return rows
+    .filter((r) => String(r['Activity ID'] || '').trim() !== '')
+    .filter((r) => String(r['Order ID'] || '').trim() === wanted)
+    .map(normalizeRowToEntry)
+    .sort((a, b) => {
+      if (a.timestamp < b.timestamp) return -1;
+      if (a.timestamp > b.timestamp) return 1;
+      return 0;
+    });
+}

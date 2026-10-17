@@ -61,6 +61,10 @@ export const MODULES = {
   inventory: {
     key: 'inventory',
     label: 'Inventory',
+    // Sidebar link target: the graph dashboard. `routes` below remains the
+    // authorization list (what users with this module may access) — the All
+    // Stock table at /inventory stays reachable via the dashboard's button.
+    href: '/inventory/dashboard',
     routes: ['/inventory', '/inventory/dashboard', '/inventory/in-stock', '/inventory/low-stock', '/inventory/out-of-stock', '/inventory/need-to-order', '/locations', '/reports', '/masters'],
     apis: ['/api/inventory', '/api/otd-dashboard'],
     description: 'Inventory management, stock, reports, masters',

@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import {
@@ -185,36 +185,71 @@ async function queryOrders({ status } = {}) {
     return String(b['Created Date'] || '').localeCompare(String(a['Created Date'] || ''));
   });
 
-  // Identify orders with missing Order Value and calculate from items
+  // Orders with a missing/zero Order Value are computed from their items and
+  // patched IN MEMORY so this (read) path still returns correct totals —
+  // but it NEVER writes to the sheet. GET requests must stay read-only: the
+  // persistence/repair of these values happens explicitly in the controlled
+  // sync flow via repairOrderValues() (POST /api/orders/sync).
   const ordersNeedingValue = list.filter((r) => {
     const existing = parseNumber(r['Order Value']);
     return existing === null || existing === 0;
   });
 
-  if (ordersNeedingValue.length > 0) {
-    for (const row of ordersNeedingValue) {
-      const oid = parseText(row['Order ID']);
-      const data = itemSums.get(oid);
-      if (!data || data.sumBasic <= 0) continue;
+  for (const row of ordersNeedingValue) {
+    const oid = parseText(row['Order ID']);
+    const data = itemSums.get(oid);
+    if (!data || data.sumBasic <= 0) continue;
 
-      // Persist calculated value back to the Orders sheet
-      try {
-        await updateRow(SHEET_NAMES.ORDERS, row.__rowIndex, {
-          'Order Value': data.sumBasic,
-          'GST Amount': data.sumGst,
-          'Total Order Amount': data.sumTotal,
-        });
-        // Update the in-memory row so serializeOrder sees the new value
-        row['Order Value'] = data.sumBasic;
-        row['GST Amount'] = data.sumGst;
-        row['Total Order Amount'] = data.sumTotal;
-      } catch {
-        // Best-effort persistence; don't break the list read if write fails
-      }
-    }
+    // Patch the in-memory row so serializeOrder sees the calculated value.
+    row['Order Value'] = data.sumBasic;
+    row['GST Amount'] = data.sumGst;
+    row['Total Order Amount'] = data.sumTotal;
   }
 
   return { list, totalShortFor };
+}
+
+/**
+ * Repairs (back-fills) Order Value / GST Amount / Total Order Amount for
+ * orders whose Order Value is missing or zero, calculating them from that
+ * order's Order_Items exactly like the historical read-path back-fill did
+ * (sum of Basic Amount / GST Amount / Total Amount — no invented values).
+ *
+ * This is an explicit maintenance operation, invoked from the controlled
+ * synchronization flow (POST /api/orders/sync) — never from a GET path.
+ * All rows are verified by Order ID and applied in ONE batched write.
+ * Best-effort by design: a repair failure must never fail the sync itself.
+ */
+export async function repairOrderValues() {
+  const [rows, itemSums] = await Promise.all([
+    getRows(SHEET_NAMES.ORDERS),
+    getAllOrderItemsGrouped(),
+  ]);
+
+  const targets = [];
+  for (const row of rows) {
+    const orderId = parseText(row['Order ID']);
+    if (!orderId) continue;
+    const existing = parseNumber(row['Order Value']);
+    if (existing !== null && existing !== 0) continue; // already correct — untouched
+    const data = itemSums.get(orderId);
+    if (!data || data.sumBasic <= 0) continue; // cannot compute — never invent
+
+    targets.push({
+      rowIndex: row.__rowIndex,
+      expectedId: orderId,
+      values: {
+        'Order Value': data.sumBasic,
+        'GST Amount': data.sumGst,
+        'Total Order Amount': data.sumTotal,
+      },
+    });
+  }
+
+  if (targets.length === 0) return { repaired: 0 };
+
+  await updateRows(SHEET_NAMES.ORDERS, targets, { expectedIdColumn: 'Order ID' });
+  return { repaired: targets.length };
 }
 
 export function serializeOrder(row) {
@@ -267,6 +302,25 @@ export async function syncWonCustomerOrders() {
 }
 
 async function doSyncWonCustomerOrders() {
+  const result = await runWonCustomerSync();
+
+  // Explicit maintenance step of the controlled sync flow (best-effort):
+  // back-fill missing Order Values computed from Order_Items — the same
+  // calculation the historical read-path back-fill persisted, now reachable
+  // only through this explicit action (never from a GET request). A repair
+  // failure must never fail the sync itself.
+  try {
+    const repair = await repairOrderValues();
+    result.valuesRepaired = repair.repaired;
+  } catch (err) {
+    console.warn('[orders] Order Value repair failed:', err.message);
+    result.valuesRepaired = 0;
+  }
+
+  return result;
+}
+
+async function runWonCustomerSync() {
   const customers = await readSheet(SHEET_NAMES.CUSTOMERS, { forceRefresh: true });
   const cIdx = customers.headerIndex;
 
@@ -659,22 +713,28 @@ export async function checkOrderStock(orderId, user = 'System') {
     }
   }
 
-  // 4. Write item updates to sheet
+  // 4. Write item updates to sheet — ONE fresh verification read + ONE batched
+  // write for the whole order (instead of a full sheet re-read per item).
   let itemsUpdated = 0;
   if (itemUpdates.length > 0) {
     const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
     const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+    const verified = [];
     for (const update of itemUpdates) {
       // Verify the row still matches the expected Order Item ID before updating
-      const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
       if (idCol) {
         const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
         const expectedItem = itemsById.get(currentId);
         if (currentId && expectedItem) {
-          await updateRow(SHEET_NAMES.ORDER_ITEMS, update.rowIndex, update.values);
-          itemsUpdated += 1;
+          // expectedId makes the batch re-verify the exact item at write time.
+          verified.push({ rowIndex: update.rowIndex, values: update.values, expectedId: currentId });
         }
       }
+    }
+    if (verified.length > 0) {
+      const batch = await updateRows(SHEET_NAMES.ORDER_ITEMS, verified, { expectedIdColumn: 'Order Item ID' });
+      itemsUpdated = batch.rowsUpdated;
     }
   }
 
@@ -862,21 +922,27 @@ export async function recheckOrderStock(orderId, user = 'System') {
     }
   }
 
-  // 4. Write item updates to sheet
+  // 4. Write item updates to sheet — ONE fresh verification read + ONE batched
+  // write for the whole order (instead of a full sheet re-read per item).
   let itemsUpdated = 0;
   if (itemUpdates.length > 0) {
     const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
     const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
+    const verified = [];
     for (const update of itemUpdates) {
-      const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
       if (idCol) {
         const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
         const expectedItem = itemsById.get(currentId);
         if (currentId && expectedItem) {
-          await updateRow(SHEET_NAMES.ORDER_ITEMS, update.rowIndex, update.values);
-          itemsUpdated += 1;
+          // expectedId makes the batch re-verify the exact item at write time.
+          verified.push({ rowIndex: update.rowIndex, values: update.values, expectedId: currentId });
         }
       }
+    }
+    if (verified.length > 0) {
+      const batch = await updateRows(SHEET_NAMES.ORDER_ITEMS, verified, { expectedIdColumn: 'Order Item ID' });
+      itemsUpdated = batch.rowsUpdated;
     }
   }
 

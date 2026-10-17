@@ -12,7 +12,7 @@ const ROLE_COLORS = {
   Order: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
 };
 
-export default function Topbar({ onMenuClick, title }) {
+export default function Topbar({ onMenuClick, title, actions }) {
   const { user, isAuthenticated, logout } = useSession();
 
   return (
@@ -30,6 +30,7 @@ export default function Topbar({ onMenuClick, title }) {
       </div>
 
       <div className="flex items-center gap-3">
+        {actions && <div className="flex items-center gap-2">{actions}</div>}
         {isAuthenticated ? (
           <div className="flex items-center gap-2">
             <span className="hidden items-center gap-1.5 text-xs text-slate-600 sm:flex">

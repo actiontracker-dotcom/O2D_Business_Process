@@ -206,57 +206,113 @@ export async function appendRows(sheetName, rows) {
 }
 
 /**
+ * updateRows — batched update of specific cells across several data rows of
+ * ONE worksheet using a single values.batchUpdate API request. `updates` is an
+ * array of { rowIndex, values, expectedId? }, where `rowIndex` is the 0-based
+ * index within the data rows (header row is sheet row 1) and `values` is keyed
+ * by original header text (unknown keys ignored, missing values untouched —
+ * exactly like updateRow).
+ *
+ * Safety — same guarantees as updateRow, applied across the whole batch:
+ *  - the worksheet is force-re-read ONCE inside the write lock, immediately
+ *    before writing, so every row position and every expectedId is verified
+ *    against the freshest grid available at write time;
+ *  - when `expectedIdColumn` is provided, each update carries the stable
+ *    record ID expected at that position; if ANY row moved or disappeared the
+ *    entire batch is refused (ROW_MISMATCH) — a stale index can never silently
+ *    clobber a different record;
+ *  - duplicate rowIndex entries within one batch are rejected instead of
+ *    silently overwriting each other;
+ *  - all writes still serialize through the existing in-process write lock.
+ *
+ * IMPORTANT: one batched API request is NOT a database transaction. Google
+ * Sheets gives no cross-request atomicity, and the in-process lock does not
+ * coordinate multiple serverless instances — the documented multi-instance
+ * limitation of this data layer still applies.
+ *
+ * Returns { updated: <cells written>, rowsUpdated: <rows touched>, sheetName }.
+ */
+export async function updateRows(sheetName, updates, { expectedIdColumn } = {}) {
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return { updated: 0, rowsUpdated: 0, sheetName };
+  }
+
+  return withWriteLock(async () => {
+    const client = await getSheetsClient();
+    const spreadsheetId = getConfiguredSheetId();
+    const { headerIndex, dataRows } = await readSheet(sheetName, { forceRefresh: true });
+
+    const idCol = expectedIdColumn ? findColumn(headerIndex, expectedIdColumn) : -1;
+
+    const seenRows = new Set();
+    const ranges = [];
+    let updatedCells = 0;
+
+    for (const update of updates) {
+      const { rowIndex, values, expectedId } = update;
+
+      if (!dataRows[rowIndex]) {
+        throw new GoogleSheetsError(`Row ${rowIndex + 2} does not exist in "${sheetName}".`, 'ROW_NOT_FOUND');
+      }
+
+      if (seenRows.has(rowIndex)) {
+        throw new GoogleSheetsError(
+          `Duplicate update for row ${rowIndex + 2} in a single batch on "${sheetName}".`,
+          'DUPLICATE_ROW_UPDATE'
+        );
+      }
+      seenRows.add(rowIndex);
+
+      if (expectedIdColumn && expectedId !== undefined) {
+        const current = idCol >= 0 ? String(dataRows[rowIndex][idCol] ?? '').trim() : '';
+        if (current !== String(expectedId).trim()) {
+          throw new GoogleSheetsError(
+            `Record ${expectedId} moved or no longer exists. Refusing to overwrite a different row.`,
+            'ROW_MISMATCH'
+          );
+        }
+      }
+
+      headerIndex.forEach(({ colIndex, original }) => {
+        const v = values[original];
+        if (v === undefined) return; // only update provided columns
+        ranges.push({
+          range: a1(sheetName, `${columnIndexToLetter(colIndex)}${rowIndex + 2}`),
+          values: [[typeof v === 'string' ? v : String(v)]],
+        });
+        updatedCells += 1;
+      });
+    }
+
+    if (ranges.length === 0) return { updated: 0, rowsUpdated: 0, sheetName };
+
+    try {
+      await client.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: { valueInputOption: 'USER_ENTERED', data: ranges },
+      });
+    } catch (err) {
+      throw new GoogleSheetsError(`Failed to update rows in "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+    }
+
+    invalidateSheetCache(sheetName);
+    return { updated: updatedCells, rowsUpdated: seenRows.size, sheetName };
+  });
+}
+
+/**
  * updateRow — updates specific cells in one data row without touching any other
  * row/column. `rowIndex` is the 0-based index within the data rows (header is 0).
  * `values` is keyed by original header text. When `expectedIdColumn`/
  * `expectedId` are provided, the row is re-verified against the sheet before
  * writing so a stale index can never silently clobber a different record.
+ *
+ * Thin wrapper around updateRows with identical behavior, validation, error
+ * codes and return shape.
  */
 export async function updateRow(sheetName, rowIndex, values, { expectedIdColumn, expectedId } = {}) {
-  return withWriteLock(async () => {
-    const client = await getSheetsClient();
-    const spreadsheetId = getConfiguredSheetId();
-    const { headerRow, headerIndex, dataRows } = await readSheet(sheetName, { forceRefresh: true });
-
-    if (!dataRows[rowIndex]) {
-      throw new GoogleSheetsError(`Row ${rowIndex + 2} does not exist in "${sheetName}".`, 'ROW_NOT_FOUND');
-    }
-
-    if (expectedIdColumn && expectedId !== undefined) {
-      const idCol = findColumn(headerIndex, expectedIdColumn);
-      const current = idCol >= 0 ? String(dataRows[rowIndex][idCol] ?? '').trim() : '';
-      if (current !== String(expectedId).trim()) {
-        throw new GoogleSheetsError(
-          `Record ${expectedId} moved or no longer exists. Refusing to overwrite a different row.`,
-          'ROW_MISMATCH'
-        );
-      }
-    }
-
-    const updates = [];
-    headerIndex.forEach(({ colIndex, original }) => {
-      const v = values[original];
-      if (v === undefined) return; // only update provided columns
-      updates.push({
-        range: a1(sheetName, `${columnIndexToLetter(colIndex)}${rowIndex + 2}`),
-        values: [[typeof v === 'string' ? v : String(v)]],
-      });
-    });
-
-    if (updates.length === 0) return { updated: 0, sheetName };
-
-    try {
-      await client.spreadsheets.values.batchUpdate({
-        spreadsheetId,
-        requestBody: { valueInputOption: 'USER_ENTERED', data: updates },
-      });
-    } catch (err) {
-      throw new GoogleSheetsError(`Failed to update row in "${sheetName}": ${err.message}`, 'WRITE_FAILED');
-    }
-
-    invalidateSheetCache(sheetName);
-    return { updated: updates.length, sheetName };
-  });
+  const result = await updateRows(sheetName, [{ rowIndex, values, expectedId }], { expectedIdColumn });
+  return { updated: result.updated, sheetName };
 }
 
 /**

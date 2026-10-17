@@ -100,6 +100,7 @@ export default function OrdersPageClient() {
   const [closureEligibility, setClosureEligibility] = useState(null);
   const [checkingClosure, setCheckingClosure] = useState(false);
   const [orderMR, setOrderMR] = useState(null);
+  const [orderMRs, setOrderMRs] = useState([]);
   const [creatingMR, setCreatingMR] = useState(false);
   const [mrActionMessage, setMrActionMessage] = useState('');
   const [cancellingOrder, setCancellingOrder] = useState(false);
@@ -143,15 +144,18 @@ export default function OrdersPageClient() {
     }
   }, []);
 
-  // Loads the single order-level Material Request for this order (if any).
+  // Loads the Material Requests for this order (if any). `orderMR` stays the
+  // first active MR (drives the banner), `orderMRs` keeps every active MR so
+  // the items table can show only genuinely assigned MRs per item.
   const loadOrderMR = useCallback(async (orderId) => {
     try {
       const res = await fetch('/api/material-requests');
       const json = await res.json();
       if (!res.ok) return;
       const mrs = json.data || [];
-      const active = mrs.find((mr) => mr.orderId === orderId && mr.status !== 'Cancelled');
-      setOrderMR(active || null);
+      const forOrder = mrs.filter((mr) => mr.orderId === orderId && mr.status !== 'Cancelled');
+      setOrderMRs(forOrder);
+      setOrderMR(forOrder[0] || null);
     } catch (err) {
       console.error('Failed to load material requests:', err);
     }
@@ -182,6 +186,7 @@ export default function OrdersPageClient() {
     setClosureMessage('');
     setInvoiceMessage('');
     setOrderMR(null);
+    setOrderMRs([]);
     setMrActionMessage('');
     setTimeline(null);
     setTimelineError(null);
@@ -235,18 +240,23 @@ export default function OrdersPageClient() {
         setSyncMessage(`Created ${json.ordersCreated} order(s) and ${json.itemsCreated} item(s) from Customers (Order Status = Won).`);
       } else if (json.skipped > 0) {
         setSyncMessage(`${json.skipped} order(s) already exist — nothing new created.`);
+      } else if (json.valuesRepaired > 0) {
+        setSyncMessage(`No new orders — repaired missing Order Value on ${json.valuesRepaired} order(s).`);
       } else {
         setSyncMessage('No orders match "Won" in Customers right now.');
       }
-    } catch (err) {
-      setSyncMessage(`Sync note: ${err.message}`);
-    } finally {
-      setSyncing(false);
+      // Refresh the list once, only after a successful sync (it may have
+      // created orders or repaired values). A failed sync leaves the currently
+      // displayed list untouched and reports the error above.
       if (pageRef.current !== 1) {
         setPage(1);
       } else {
         await loadOrders();
       }
+    } catch (err) {
+      setSyncMessage(`Sync note: ${err.message}`);
+    } finally {
+      setSyncing(false);
     }
   }, [loadOrders]);
 
@@ -526,6 +536,7 @@ export default function OrdersPageClient() {
     setClosureMessage('');
     setClosureEligibility(null);
     setOrderMR(null);
+    setOrderMRs([]);
     setMrActionMessage('');
     setCancelMessage('');
     setItemModalOpen(false);
@@ -536,10 +547,10 @@ export default function OrdersPageClient() {
     setTimelineError(null);
   }, []);
 
-  useEffect(() => {
-    runSync();
-  }, [runSync]);
-
+  // Synchronization is intentionally NOT run on mount. Converting Won
+  // customers into orders (and repairing missing Order Values) is an explicit
+  // user action via the "Sync from Customers (Won)" button below; the Orders
+  // list loads once on mount and refreshes after a successful manual sync.
   useEffect(() => {
     pageRef.current = page;
     tabRef.current = activeTab;
@@ -607,6 +618,29 @@ export default function OrdersPageClient() {
     lifecycleStatus !== LIFECYCLE.DELIVERY &&
     hasStockBeenChecked &&
     !orderDetail?.summary?.hasShortage;
+
+  /**
+   * Resolves the MR genuinely assigned to a specific order item:
+   *  1. a part-level MR row that references this exact Order Item ID
+   *     (legacy part-level MRs), or one matching the same Part No on this order;
+   *  2. the order-level MR — by design it covers this order's SHORT items only.
+   * Anything else renders as "—" — placeholders or unrelated users never show.
+   */
+  const mrForItem = (item) => {
+    if (!orderMRs.length || !item) return null;
+    const byItemId = orderMRs.find(
+      (mr) => mr.orderItemId && mr.orderItemId === item.orderItemId
+    );
+    if (byItemId) return byItemId;
+    const byPartNo = orderMRs.find(
+      (mr) => !mr.orderItemId && mr.partNo && mr.partNo === item.partNo
+    );
+    if (byPartNo) return byPartNo;
+    if ((item.shortQty || 0) > 0) {
+      return orderMRs.find((mr) => mr.isOrderLevel || (!mr.orderItemId && !mr.partNo)) || null;
+    }
+    return null;
+  };
 
   return (
     <div className="space-y-4">
@@ -1141,6 +1175,7 @@ export default function OrdersPageClient() {
                           <tbody className="divide-y divide-slate-100 bg-white">
                             {orderDetail.items.map((item) => {
                               const hasShortage = (item.shortQty || 0) > 0;
+                              const itemMR = mrForItem(item);
 
                               return (
                                 <tr key={item.orderItemId} className="hover:bg-slate-50">
@@ -1163,10 +1198,10 @@ export default function OrdersPageClient() {
                                     </span>
                                   </td>
                                   <td className="px-2 sm:px-4 py-3">
-                                    {orderMR ? (
+                                    {itemMR ? (
                                       <div className="flex items-center gap-1 sm:gap-2">
                                         <span className="text-[10px] sm:text-[11px] font-medium text-slate-600">MR</span>
-                                        <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{orderMR.mrId}</span>
+                                        <span className="text-[9px] sm:text-[10px] text-slate-500 hidden sm:inline">{itemMR.mrId}</span>
                                       </div>
                                     ) : (
                                       <span className="text-[10px] sm:text-[11px] text-slate-400">—</span>
