@@ -13,7 +13,6 @@ export async function GET(request) {
 
     if (searchParams.get('customer')) filters.customer = searchParams.get('customer');
     if (searchParams.get('division')) filters.division = searchParams.get('division');
-    if (searchParams.get('salesPerson')) filters.salesPerson = searchParams.get('salesPerson');
     if (searchParams.get('orderStatus')) filters.orderStatus = searchParams.get('orderStatus');
     if (searchParams.get('priority')) filters.priority = searchParams.get('priority');
     if (searchParams.get('dateFrom')) filters.dateFrom = searchParams.get('dateFrom');

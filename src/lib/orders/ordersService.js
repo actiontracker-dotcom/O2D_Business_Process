@@ -107,7 +107,7 @@ export async function getOrders({ status } = {}) {
   });
 }
 
-export async function getOrdersPage({ status, search, dateFrom, dateTo, page, limit } = {}) {
+export async function getOrdersPage({ status, search, customer, division, orderStatus, priority, dateFrom, dateTo, page, limit } = {}) {
   const { list, totalShortFor } = await queryOrders({ status });
 
   // Apply search + date filters on the status-filtered list. Filtering happens
@@ -131,6 +131,29 @@ export async function getOrdersPage({ status, search, dateFrom, dateTo, page, li
       }
     }
 
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term) {
+        const name = String(parseText(row['Customer Name']) || '').toLowerCase();
+        const id = String(parseText(row['Customer ID']) || '').toLowerCase();
+        if (!name.includes(term) && !id.includes(term)) {
+          return false;
+        }
+      }
+    }
+
+    if (division && parseText(row['Division']) !== division) {
+      return false;
+    }
+
+    if (orderStatus && parseText(row['Order Status']).trim().toLowerCase() !== orderStatus.trim().toLowerCase()) {
+      return false;
+    }
+
+    if (priority && parseText(row['Priority']) !== priority) {
+      return false;
+    }
+
     if (dateFrom || dateTo) {
       const orderDate =
         normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '';
@@ -151,6 +174,11 @@ export async function getOrdersPage({ status, search, dateFrom, dateTo, page, li
     const totalShort = totalShortFor(row);
     return { ...order, totalShort, hasShortage: totalShort > 0 };
   });
+
+  // Extract filter options from the filtered orders
+  const divisions = [...new Set(filtered.map((row) => parseText(row['Division'])).filter(Boolean))];
+  const priorities = [...new Set(filtered.map((row) => parseText(row['Priority'])).filter(Boolean))];
+
   return {
     data,
     total,
@@ -161,6 +189,10 @@ export async function getOrdersPage({ status, search, dateFrom, dateTo, page, li
       totalPages,
       hasNextPage: safePage < totalPages,
       hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      divisions,
+      priorities,
     },
   };
 }

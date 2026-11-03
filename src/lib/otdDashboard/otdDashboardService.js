@@ -199,10 +199,6 @@ function matchesFilters(order, filters) {
     return false;
   }
 
-  if (filters.salesPerson && order.salesPerson !== filters.salesPerson) {
-    return false;
-  }
-
   if (filters.orderStatus && order.orderStatus.toLowerCase() !== filters.orderStatus.toLowerCase()) {
     return false;
   }
@@ -313,7 +309,6 @@ export async function getOTDDashboard(filters = {}) {
   const {
     customer,
     division,
-    salesPerson,
     orderStatus,
     priority,
     dateFrom: fDateFrom,
@@ -348,7 +343,7 @@ export async function getOTDDashboard(filters = {}) {
     .filter((r) => String(r['Order ID'] || '').trim() !== '')
     .map(serializeOrder);
 
-  const filterParams = { customer, division, salesPerson, orderStatus, priority, dateFrom, dateTo };
+  const filterParams = { customer, division, orderStatus, priority, dateFrom, dateTo };
   const filteredOrders = orders.filter((o) => matchesFilters(o, filterParams));
   const filteredOrderIds = new Set(filteredOrders.map((o) => o.orderId));
 
@@ -466,7 +461,6 @@ export async function getOTDDashboard(filters = {}) {
 
   const customers = [...new Set(filteredOrders.map((o) => o.customerName).filter(Boolean))];
   const divisions = [...new Set(filteredOrders.map((o) => o.division).filter(Boolean))];
-  const salesPersons = [...new Set(filteredOrders.map((o) => o.salesPerson).filter(Boolean))];
   const priorities = [...new Set(filteredOrders.map((o) => o.priority).filter(Boolean))];
 
   // ---------------- Card detail records + pagination (filter BEFORE paginate) ----------------
@@ -507,7 +501,7 @@ export async function getOTDDashboard(filters = {}) {
   return {
     kpis,
     workflowSummary,
-    filterOptions: { customers, divisions, salesPersons, priorities },
+    filterOptions: { customers, divisions, priorities },
     records,
     total,
     pagination,

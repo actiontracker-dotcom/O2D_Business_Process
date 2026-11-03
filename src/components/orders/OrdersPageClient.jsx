@@ -141,25 +141,31 @@ export default function OrdersPageClient() {
   const { role } = useSession();
   const [orders, setOrders] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState('');
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('All Orders');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
+  const [showFilters, setShowFilters] = useState(false);
 
   // ---------- Filter state ----------
-  // Default date range is This Month (current calendar month). Date fields are
-  // pre-populated so the page shows current-month orders by default.
+  // Default date range is This Month (current calendar month) for display only.
+  // Date fields show current month dates as display values but are not applied
+  // to filtering until the user explicitly selects a date range.
   const initialPreset = computePresetDates('This Month');
   const [search, setSearch] = useState('');
+  const [customer, setCustomer] = useState('');
+  const [division, setDivision] = useState('');
+  const [orderStatus, setOrderStatus] = useState('');
+  const [priority, setPriority] = useState('');
   const [dateRange, setDateRange] = useState('This Month');
   const [dateFrom, setDateFrom] = useState(initialPreset.from);
   const [dateTo, setDateTo] = useState(initialPreset.to);
+  const [dateRangeExplicitlySelected, setDateRangeExplicitlySelected] = useState(false);
   const debouncedSearch = useDebouncedValue(search, 350);
+  const debouncedCustomer = useDebouncedValue(customer, 350);
 
-  const filtersRef = useRef({ search, dateRange, dateFrom, dateTo });
-  filtersRef.current = { search, dateRange, dateFrom, dateTo };
+  const filtersRef = useRef({ search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo, dateRangeExplicitlySelected });
+  filtersRef.current = { search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo, dateRangeExplicitlySelected };
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
@@ -206,13 +212,20 @@ export default function OrdersPageClient() {
     setLoading(true);
     setError(null);
     try {
-      const { search: fSearch, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
+      const { search: fSearch, customer: fCustomer, division: fDivision, orderStatus: fOrderStatus, priority: fPriority, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo, dateRangeExplicitlySelected } = filtersRef.current;
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
       if (nextStatus && nextStatus !== 'All Orders') params.set('status', nextStatus);
       if (fSearch) params.set('search', fSearch);
-      if (fDateRange) params.set('dateRange', fDateRange);
-      if (fDateFrom) params.set('dateFrom', fDateFrom);
-      if (fDateTo) params.set('dateTo', fDateTo);
+      if (fCustomer) params.set('customer', fCustomer);
+      if (fDivision) params.set('division', fDivision);
+      if (fOrderStatus) params.set('orderStatus', fOrderStatus);
+      if (fPriority) params.set('priority', fPriority);
+      // Only send date filters if user has explicitly selected a date range
+      if (dateRangeExplicitlySelected) {
+        if (fDateRange) params.set('dateRange', fDateRange);
+        if (fDateFrom) params.set('dateFrom', fDateFrom);
+        if (fDateTo) params.set('dateTo', fDateTo);
+      }
       const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load orders');
@@ -233,11 +246,32 @@ export default function OrdersPageClient() {
     setPage(1);
   };
 
+  const handleCustomerChange = (value) => {
+    setCustomer(value);
+    setPage(1);
+  };
+
+  const handleDivisionChange = (value) => {
+    setDivision(value);
+    setPage(1);
+  };
+
+  const handleOrderStatusChange = (value) => {
+    setOrderStatus(value);
+    setPage(1);
+  };
+
+  const handlePriorityChange = (value) => {
+    setPriority(value);
+    setPage(1);
+  };
+
   const handleDateRangeChange = (range) => {
     const { from, to } = computePresetDates(range);
     setDateRange(range);
     setDateFrom(from);
     setDateTo(to);
+    setDateRangeExplicitlySelected(true);
     setPage(1);
   };
 
@@ -246,17 +280,39 @@ export default function OrdersPageClient() {
     else setDateTo(value);
     // Manual date entry implies a custom range.
     if (dateRange !== 'Custom Date') setDateRange('Custom Date');
+    setDateRangeExplicitlySelected(true);
     setPage(1);
   };
 
   const clearFilters = () => {
     const preset = computePresetDates('This Month');
     setSearch('');
+    setCustomer('');
+    setDivision('');
+    setOrderStatus('');
+    setPriority('');
     setDateRange('This Month');
     setDateFrom(preset.from);
     setDateTo(preset.to);
+    setDateRangeExplicitlySelected(false);
     setPage(1);
   };
+
+  const hasActiveFilters =
+    Boolean(search) ||
+    Boolean(customer) ||
+    Boolean(division) ||
+    Boolean(orderStatus) ||
+    Boolean(priority) ||
+    (dateRangeExplicitlySelected && (Boolean(dateRange) || Boolean(dateFrom) || Boolean(dateTo)));
+  const activeFilterCount = [
+    search,
+    customer,
+    division,
+    orderStatus,
+    priority,
+    ...(dateRangeExplicitlySelected ? [dateRange, dateFrom, dateTo] : []),
+  ].filter(Boolean).length;
 
   // Loads the Material Requests for this order (if any). `orderMR` stays the
   // first active MR (drives the banner), `orderMRs` keeps every active MR so
@@ -340,40 +396,6 @@ export default function OrdersPageClient() {
       setDetailLoading(false);
     }
   }, [loadOrderMR, loadTimeline]);
-
-  const runSync = useCallback(async () => {
-    setSyncing(true);
-    setSyncMessage('');
-    try {
-      const res = await fetch('/api/orders/sync', { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) {
-        if (res.status === 401) return;
-        throw new Error(json.error || 'Sync failed');
-      }
-      if (json.ordersCreated > 0) {
-        setSyncMessage(`Created ${json.ordersCreated} order(s) and ${json.itemsCreated} item(s) from Customers (Order Status = Won).`);
-      } else if (json.skipped > 0) {
-        setSyncMessage(`${json.skipped} order(s) already exist — nothing new created.`);
-      } else if (json.valuesRepaired > 0) {
-        setSyncMessage(`No new orders — repaired missing Order Value on ${json.valuesRepaired} order(s).`);
-      } else {
-        setSyncMessage('No orders match "Won" in Customers right now.');
-      }
-      // Refresh the list once, only after a successful sync (it may have
-      // created orders or repaired values). A failed sync leaves the currently
-      // displayed list untouched and reports the error above.
-      if (pageRef.current !== 1) {
-        setPage(1);
-      } else {
-        await loadOrders();
-      }
-    } catch (err) {
-      setSyncMessage(`Sync note: ${err.message}`);
-    } finally {
-      setSyncing(false);
-    }
-  }, [loadOrders]);
 
   const handleCheckStock = useCallback(async (orderId) => {
     setCheckingStockMap((prev) => ({ ...prev, [orderId]: true }));
@@ -673,7 +695,7 @@ export default function OrdersPageClient() {
 
   useEffect(() => {
     loadOrders(page, activeTab);
-  }, [page, activeTab, loadOrders, debouncedSearch, dateRange, dateFrom, dateTo]);
+  }, [page, activeTab, loadOrders, debouncedSearch, debouncedCustomer, division, orderStatus, priority, dateRange, dateFrom, dateTo, dateRangeExplicitlySelected]);
 
   // Fix K: ESC key close modal
   useEffect(() => {
@@ -783,31 +805,48 @@ export default function OrdersPageClient() {
 
         <button
           type="button"
-          onClick={runSync}
-          disabled={syncing}
-          className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+          onClick={() => setShowFilters(!showFilters)}
+          className={cn(
+            'flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors',
+            showFilters || hasActiveFilters
+              ? 'bg-[#2F6FEB] text-white hover:bg-[#2560cf]'
+              : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
+          )}
         >
-          <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
-          Sync from Customers (Won)
+          <Filter size={14} />
+          Filters
+          {hasActiveFilters && (
+            <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white/25 px-1 text-[10px] font-semibold">
+              {activeFilterCount}
+            </span>
+          )}
         </button>
       </div>
 
-      {syncMessage && (
-        <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-200">
-          {syncMessage}
-        </p>
-      )}
-
-      {/* Search + Date Range filter bar */}
-      <div className="card p-4">
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6">
+      {/* Filters panel */}
+      {showFilters && (
+        <div className="card p-4">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-medium text-slate-700">Filter orders</h3>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="flex items-center gap-1 text-xs font-medium text-rose-600 transition-colors hover:text-rose-700"
+              >
+                <X size={12} />
+                Clear all
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6">
           <div className="sm:col-span-3">
             <label className="mb-1 block text-xs text-slate-500">Search orders</label>
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder="Order ID, Order Number, Customer, Sales Person..."
+                placeholder="Order ID, Order Number, Customer ID..."
                 value={search}
                 onChange={(e) => handleSearchChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs pl-9 text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
@@ -825,7 +864,33 @@ export default function OrdersPageClient() {
                 </button>
               )}
             </div>
-            <p className="mt-1 text-[10px] text-slate-400">Searches order number, customer, sales person (case-insensitive, partial match)</p>
+            <p className="mt-1 text-[10px] text-slate-400">Searches order ID, order number, customer ID (case-insensitive, partial match)</p>
+          </div>
+
+          <div className="sm:col-span-3">
+            <label className="mb-1 block text-xs text-slate-500">Customer</label>
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Search customer name..."
+                value={customer}
+                onChange={(e) => handleCustomerChange(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+              />
+              {customer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomer('');
+                    setPage(1);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[10px] text-slate-400">Search by customer name (partial, case-insensitive)</p>
           </div>
 
           <div>
@@ -868,24 +933,72 @@ export default function OrdersPageClient() {
             />
             <span className="text-[10px] text-slate-400">{dateTo ? toDMY(dateTo) : '—'}</span>
           </div>
-          <div className="sm:col-span-2 flex items-end">
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="flex w-full items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Division</label>
+            <select
+              value={division}
+              onChange={(e) => handleDivisionChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
             >
-              <X size={12} /> Clear filters
-            </button>
+              <option value="">All Divisions</option>
+              {pagination?.filterOptions?.divisions?.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Order Status</label>
+            <select
+              value={orderStatus}
+              onChange={(e) => handleOrderStatusChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+            >
+              <option value="">All Statuses</option>
+              {LIFECYCLE_TABS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Priority</label>
+            <select
+              value={priority}
+              onChange={(e) => handlePriorityChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+            >
+              <option value="">All Priorities</option>
+              {pagination?.filterOptions?.priorities?.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
-        <p className="mt-2 text-[10px] text-slate-500">
-          <span className="font-semibold text-slate-700">Active range:</span>{' '}
-          {dateRange === 'Custom Date'
-            ? `${dateFrom ? toDMY(dateFrom) : '—'} to ${dateTo ? toDMY(dateTo) : '—'}`
-            : dateRange}
-          {search ? ` · Search: "${search}"` : ''}
-        </p>
       </div>
+      )}
+
+      {/* Active filters chip (shown when filters are active) */}
+      {hasActiveFilters && (
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span className="font-semibold text-slate-700">Active filters:</span>
+          {dateRangeExplicitlySelected && dateRange !== 'Custom Date' && dateRange && <span className="font-medium text-slate-900">{dateRange}</span>}
+          {dateRangeExplicitlySelected && dateRange === 'Custom Date' && (
+            <span className="font-medium text-slate-900">
+              {dateFrom ? toDMY(dateFrom) : '—'} → {dateTo ? toDMY(dateTo) : '—'}
+            </span>
+          )}
+          {search && <span>· Search: "{search}"</span>}
+          {customer && <span>· Customer: "{customer}"</span>}
+          {division && <span>· Division: "{division}"</span>}
+          {orderStatus && <span>· Status: "{orderStatus}"</span>}
+          {priority && <span>· Priority: "{priority}"</span>}
+        </div>
+      )}
 
       {error ? (
         <ErrorState message={error} onRetry={() => loadOrders()} />

@@ -11,12 +11,16 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
     const search = searchParams.get('search') || undefined;
+    const customer = searchParams.get('customer') || undefined;
+    const division = searchParams.get('division') || undefined;
+    const orderStatus = searchParams.get('orderStatus') || undefined;
+    const priority = searchParams.get('priority') || undefined;
     const dateRange = searchParams.get('dateRange') || undefined;
     const dateFrom = searchParams.get('dateFrom') || undefined;
     const dateTo = searchParams.get('dateTo') || undefined;
     const page = parseIntSafe(searchParams.get('page'), 1);
     const limit = parseIntSafe(searchParams.get('limit'), 20);
-    const result = await getOrdersPage({ status, search, dateFrom, dateTo, page, limit });
+    const result = await getOrdersPage({ status, search, customer, division, orderStatus, priority, dateFrom, dateTo, page, limit });
     return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);

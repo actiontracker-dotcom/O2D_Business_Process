@@ -243,7 +243,6 @@ export default function OTDDashboardClient() {
   const [filters, setFilters] = useState({
     customer: '',
     division: '',
-    salesPerson: '',
     orderStatus: '',
     priority: '',
     dateFrom: '',
@@ -323,7 +322,6 @@ export default function OTDDashboardClient() {
     setFilters({
       customer: '',
       division: '',
-      salesPerson: '',
       orderStatus: '',
       priority: '',
       dateFrom: '',
@@ -338,7 +336,6 @@ export default function OTDDashboardClient() {
   const hasActiveFilters =
     Boolean(filters.customer) ||
     Boolean(filters.division) ||
-    Boolean(filters.salesPerson) ||
     Boolean(filters.orderStatus) ||
     Boolean(filters.priority) ||
     Boolean(filters.dateRange) ||
@@ -347,7 +344,6 @@ export default function OTDDashboardClient() {
   const activeFilterCount = [
     filters.customer,
     filters.division,
-    filters.salesPerson,
     filters.orderStatus,
     filters.priority,
     filters.dateFrom,
@@ -415,7 +411,6 @@ export default function OTDDashboardClient() {
     filters.dateFrom,
     filters.dateTo,
     filters.division,
-    filters.salesPerson,
     filters.orderStatus,
     filters.priority,
     page,
@@ -593,21 +588,6 @@ export default function OTDDashboardClient() {
                 {data?.filterOptions?.divisions?.map((d) => (
                   <option key={d} value={d}>
                     {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Sales Person</label>
-              <select
-                value={filters.salesPerson}
-                onChange={(e) => handleFilterChange('salesPerson', e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                <option value="">All Sales Persons</option>
-                {data?.filterOptions?.salesPersons?.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
                   </option>
                 ))}
               </select>
