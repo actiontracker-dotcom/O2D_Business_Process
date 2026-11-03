@@ -197,14 +197,13 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
     return { success: false, error: 'Order has no items to invoice.' };
   }
 
-  // Partial fulfillment: a prior invoice may exist while qty remains uninvoiced.
-  // Block only when nothing is left to invoice (or forceFull not needed).
-  const anyPendingInvoice = orderItemsPre.some((oi) => {
-    const ordered = oi.requiredQty || oi.orderedQty || 0;
-    return ordered - (oi.invoicedQty || 0) > 0.0001;
-  });
-
-  if (duplicateInvoice && !anyPendingInvoice) {
+  // Only one active (non-cancelled) invoice may exist per order. If a
+  // non-cancelled invoice already exists, creating a second one is rejected.
+  // Partial fulfillment is handled by invoicing all currently available
+  // quantity within a single createInvoice call (respecting forceFull and
+  // per-item available stock), and by adding further items to the existing
+  // invoice via addInvoiceItem / updateInvoiceItem.
+  if (duplicateInvoice) {
     return {
       success: false,
       error: `Invoice already exists for this Order: ${parseText(duplicateInvoice['Invoice Number'])}`,

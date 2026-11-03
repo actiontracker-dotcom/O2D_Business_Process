@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getOTDDashboard } from '@/lib/otdDashboard/otdDashboardService';
-import { handleApiError, requireModuleAccess, jsonError } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
 
 export async function GET(request) {
   const session = requireModuleAccess('otd');
@@ -18,6 +18,11 @@ export async function GET(request) {
     if (searchParams.get('priority')) filters.priority = searchParams.get('priority');
     if (searchParams.get('dateFrom')) filters.dateFrom = searchParams.get('dateFrom');
     if (searchParams.get('dateTo')) filters.dateTo = searchParams.get('dateTo');
+    if (searchParams.get('dateRange')) filters.dateRange = searchParams.get('dateRange');
+    if (searchParams.get('cardType')) filters.cardType = searchParams.get('cardType');
+
+    filters.page = parseIntSafe(searchParams.get('page'), 1);
+    filters.limit = parseIntSafe(searchParams.get('limit'), 20);
 
     const data = await getOTDDashboard(filters);
     return NextResponse.json(data);

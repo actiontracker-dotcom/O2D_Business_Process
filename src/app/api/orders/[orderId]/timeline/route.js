@@ -9,11 +9,11 @@ import { getPayments } from '@/lib/payments/paymentsService';
 import { getMaterialRequests } from '@/lib/materialRequests/materialRequestsService';
 import { getOrderActivity } from '@/lib/activityLog';
 import { buildOrderTimeline } from '@/lib/orders/orderTracker';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
-  const session = requireAuth([]);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
 
   try {
     const { orderId } = params;
@@ -21,8 +21,10 @@ export async function GET(request, { params }) {
       return jsonError('Order ID is required.', 400);
     }
 
-    // Fetch order with items (includes summary, invoice, materialRequest)
-    const orderData = await getOrderWithItems(orderId);
+    // Fetch order with items (includes summary, invoice, materialRequest).
+    // Read path: use the shared cache — the detail route normally warms it and
+    // every write invalidates it, so no forced re-read is needed here.
+    const orderData = await getOrderWithItems(orderId, { fresh: false });
     if (!orderData) {
       return jsonError('Order not found.', 404);
     }
@@ -32,19 +34,14 @@ export async function GET(request, { params }) {
     // Fetch related module data in parallel for performance. The Activity_Log
     // read is best-effort — a missing log must never break the timeline, it
     // only means fewer recorded step dates.
-    const [deliveries, dispatches, invoices, paymentsAll, materialRequestsAll, activity] = await Promise.all([
+    const [deliveries, dispatches, invoices, payments, materialRequests, activity] = await Promise.all([
       getDeliveries({ orderId }),
       getDispatches({ orderId }),
       getInvoices({ orderId }),
-      getPayments({}),
-      getMaterialRequests({}),
+      getPayments({ orderId }),
+      getMaterialRequests({ orderId }),
       getOrderActivity(orderId).catch(() => []),
     ]);
-
-    // getPayments/getMaterialRequests do not filter by Order ID — narrow the
-    // lists so a step date can never come from another order's records.
-    const payments = paymentsAll.filter((p) => p.orderId === orderId);
-    const materialRequests = materialRequestsAll.filter((mr) => mr.orderId === orderId);
 
     // The order-detail invoice reference carries no invoiceDate — prefer the
     // fully serialized invoice record (which has it) resolved by Invoice ID.

@@ -115,7 +115,7 @@ async function buildOrderCustomerMap() {
   return { orderCustomerMap, lifecycleMap };
 }
 
-export async function getMaterialRequests({ status } = {}) {
+export async function getMaterialRequests({ status, orderId } = {}) {
   // Independent reads: Material_Requests and Orders touch different sheets and
   // neither depends on the other's result, so they are fetched concurrently.
   const [rows, { orderCustomerMap, lifecycleMap }] = await Promise.all([
@@ -123,6 +123,10 @@ export async function getMaterialRequests({ status } = {}) {
     buildOrderCustomerMap(),
   ]);
   let list = rows.filter((r) => String(r['Material Request ID'] || '').trim() !== '');
+
+  if (orderId) {
+    list = list.filter((r) => parseText(r['Order ID']) === orderId);
+  }
 
   if (status) {
     const wanted = parseText(status).trim();

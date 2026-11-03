@@ -93,12 +93,16 @@ function calculatePaymentStatus(invoiceAmount, payments) {
   return { totalPaid, balance, paymentStatus };
 }
 
-export async function getPayments({ invoiceId, status } = {}) {
+export async function getPayments({ invoiceId, orderId, status } = {}) {
   const rows = await getRows(SHEET_NAMES.PAYMENTS);
   let list = rows.filter((r) => String(r['Payment ID'] || '').trim() !== '');
 
   if (invoiceId) {
     list = list.filter((r) => parseText(r['Invoice ID']) === invoiceId);
+  }
+
+  if (orderId) {
+    list = list.filter((r) => parseText(r['Order ID']) === orderId);
   }
 
   list.sort((a, b) => {

@@ -70,11 +70,12 @@ export function requireUserManagementAccess() {
 
 /**
  * Checks if the current session can access an API path (for middleware-style checks).
+ * Read methods (GET/HEAD/OPTIONS) use canAccessAPI; write methods use canWriteAPI.
  */
 export function checkAPIAccess(apiPath, method = 'GET') {
   const session = getSessionFromCookies();
   if (!session) return false;
-  if (method === 'GET') return canAccessAPI(session, apiPath);
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return canAccessAPI(session, apiPath);
   return canWriteAPI(session, apiPath, method);
 }
 

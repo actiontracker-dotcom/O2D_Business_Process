@@ -13,7 +13,10 @@ export async function GET(request, { params }) {
       return jsonError('Order ID is required.', 400);
     }
 
-    const result = await getOrderWithItems(orderId);
+    // Pure read path: serve from the shared read cache. Every write path
+    // invalidates the affected sheet immediately, so this stays correct while
+    // avoiding a full Google Sheets re-read on every detail open.
+    const result = await getOrderWithItems(orderId, { fresh: false });
     if (!result) {
       return jsonError('Order not found.', 404);
     }

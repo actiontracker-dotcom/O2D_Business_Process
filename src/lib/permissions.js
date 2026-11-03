@@ -338,25 +338,34 @@ export function canAccessPage(user, pathname) {
 }
 
 /**
- * Checks if a user can access an API route (read).
+ * Checks if a user can read from an API route.
  * @param {Object} user - User object from session
  * @param {string} apiPath - API path
+ * @param {string} method - HTTP method
  * @returns {boolean}
  */
-export function canAccessAPI(user, apiPath) {
+export function canAccessAPI(user, apiPath, method = 'GET') {
   if (!user || !apiPath) return false;
-  const prefixes = getUserAPIPrefixes(user);
-  return prefixes.some(prefix => {
-    if (prefix.endsWith('*')) {
-      const base = prefix.slice(0, -1);
-      return apiPath.startsWith(base);
-    }
-    return apiPath === prefix || apiPath.startsWith(prefix + '/');
-  });
+  if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const prefixes = getUserAPIPrefixes(user);
+    return prefixes.some(prefix => {
+      if (prefix.endsWith('*')) {
+        const base = prefix.slice(0, -1);
+        return apiPath.startsWith(base);
+      }
+      return apiPath === prefix || apiPath.startsWith(prefix + '/');
+    });
+  }
+  return canWriteAPI(user, apiPath, method);
 }
 
 /**
  * Checks if a user can write to an API route.
+ * This is a separate code path from read access (canAccessAPI) so that
+ * read-only module access can be enforced in the future without changing
+ * the read path. Currently, write access uses the same module-based API
+ * prefixes as read access (module access = read + write), preserving
+ * existing application behavior.
  * @param {Object} user - User object from session
  * @param {string} apiPath - API path
  * @param {string} method - HTTP method
@@ -365,7 +374,17 @@ export function canAccessAPI(user, apiPath) {
 export function canWriteAPI(user, apiPath, method) {
   if (!user || !apiPath) return false;
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return canAccessAPI(user, apiPath);
-  return canAccessAPI(user, apiPath);
+  // Write access check — separate from read access. Uses the same
+  // module-based API prefixes for now, establishing a distinct code path
+  // that can enforce read-only restrictions later.
+  const prefixes = getUserAPIPrefixes(user);
+  return prefixes.some(prefix => {
+    if (prefix.endsWith('*')) {
+      const base = prefix.slice(0, -1);
+      return apiPath.startsWith(base);
+    }
+    return apiPath === prefix || apiPath.startsWith(prefix + '/');
+  });
 }
 
 // Legacy role-based permissions (for backward compatibility during migration)

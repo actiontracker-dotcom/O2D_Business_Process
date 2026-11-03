@@ -2,18 +2,73 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { LIFECYCLE, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All Orders', ...LIFECYCLE_TABS];
+
+// ---------------------------------------------------------------------------
+// Date helpers (ISO YYYY-MM-DD <-> DD-MM-YYYY display)
+// ---------------------------------------------------------------------------
+
+/** Converts an ISO date (YYYY-MM-DD) to DD-MM-YYYY for display. */
+function toDMY(iso) {
+  if (!iso) return '';
+  const parts = String(iso).split('-');
+  if (parts.length !== 3) return iso;
+  const [y, m, d] = parts;
+  return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
+}
+
+/** Computes preset dates (local time) in ISO YYYY-MM-DD for the date inputs. */
+function computePresetDates(range) {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth(); // 0-indexed
+  const d = now.getDate();
+  const w = now.getDay(); // 0 = Sunday .. 6 = Saturday
+
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+  switch (range) {
+    case 'Today':
+      return { from: iso(now), to: iso(now) };
+    case 'This Week': {
+      const daysSinceMonday = (w + 6) % 7;
+      const monday = new Date(y, m, d - daysSinceMonday);
+      const sunday = new Date(y, m, d + (6 - daysSinceMonday));
+      return { from: iso(monday), to: iso(sunday) };
+    }
+    case 'This Month':
+      return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
+    case 'This Year':
+      return { from: iso(new Date(y, 0, 1)), to: iso(new Date(y, 11, 31)) };
+    case 'Last Month': {
+      const prevMonth = m === 0 ? 11 : m - 1;
+      const prevYear = m === 0 ? y - 1 : y;
+      return { from: iso(new Date(prevYear, prevMonth, 1)), to: iso(new Date(prevYear, prevMonth + 1, 0)) };
+    }
+    case 'Last Year': {
+      const ly = y - 1;
+      return { from: iso(new Date(ly, 0, 1)), to: iso(new Date(ly, 11, 31)) };
+    }
+    case 'Custom Date':
+    default:
+      return { from: '', to: '' };
+  }
+}
+
+const DATE_RANGE_OPTIONS = ['This Month', 'Today', 'This Week', 'This Year', 'Last Month', 'Last Year', 'Custom Date'];
 
 const FULFILLMENT_BADGE = {
   'Full Stock': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -44,6 +99,13 @@ function itemStatusBadgeClass(status) {
  * Order-page next-action label only. Downstream work (Send to Payment, Verify
  * Payment, Dispatch, Delivery) belongs to those department pages — never here.
  */
+async function fetchOrderDetail(orderId) {
+  const res = await fetch(`/api/orders/${orderId}`);
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error || 'Failed to load order details');
+  return json.data;
+}
+
 function orderPageNextAction(status) {
   const s = normalizeLifecycle(status);
   switch (s) {
@@ -52,6 +114,8 @@ function orderPageNextAction(status) {
       return 'Create Invoice or Create MR';
     case LIFECYCLE.MATERIAL_REQUIRED:
       return 'Create MR or Invoice Available';
+    // Legacy records only: no new orders enter this status, but existing ones
+    // must still surface their next action so they can be invoiced.
     case LIFECYCLE.MATERIAL_AVAILABLE:
       return 'Create Invoice';
     case LIFECYCLE.INVOICE:
@@ -83,6 +147,20 @@ export default function OrdersPageClient() {
   const [activeTab, setActiveTab] = useState('All Orders');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
+
+  // ---------- Filter state ----------
+  // Default date range is This Month (current calendar month). Date fields are
+  // pre-populated so the page shows current-month orders by default.
+  const initialPreset = computePresetDates('This Month');
+  const [search, setSearch] = useState('');
+  const [dateRange, setDateRange] = useState('This Month');
+  const [dateFrom, setDateFrom] = useState(initialPreset.from);
+  const [dateTo, setDateTo] = useState(initialPreset.to);
+  const debouncedSearch = useDebouncedValue(search, 350);
+
+  const filtersRef = useRef({ search, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search, dateRange, dateFrom, dateTo };
+
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -128,8 +206,13 @@ export default function OrdersPageClient() {
     setLoading(true);
     setError(null);
     try {
+      const { search: fSearch, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
       if (nextStatus && nextStatus !== 'All Orders') params.set('status', nextStatus);
+      if (fSearch) params.set('search', fSearch);
+      if (fDateRange) params.set('dateRange', fDateRange);
+      if (fDateFrom) params.set('dateFrom', fDateFrom);
+      if (fDateTo) params.set('dateTo', fDateTo);
       const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load orders');
@@ -144,12 +227,44 @@ export default function OrdersPageClient() {
     }
   }, []);
 
+  // ---------- Filter handlers ----------
+  const handleSearchChange = (value) => {
+    setSearch(value);
+    setPage(1);
+  };
+
+  const handleDateRangeChange = (range) => {
+    const { from, to } = computePresetDates(range);
+    setDateRange(range);
+    setDateFrom(from);
+    setDateTo(to);
+    setPage(1);
+  };
+
+  const handleDateChange = (key, value) => {
+    if (key === 'dateFrom') setDateFrom(value);
+    else setDateTo(value);
+    // Manual date entry implies a custom range.
+    if (dateRange !== 'Custom Date') setDateRange('Custom Date');
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    const preset = computePresetDates('This Month');
+    setSearch('');
+    setDateRange('This Month');
+    setDateFrom(preset.from);
+    setDateTo(preset.to);
+    setPage(1);
+  };
+
   // Loads the Material Requests for this order (if any). `orderMR` stays the
   // first active MR (drives the banner), `orderMRs` keeps every active MR so
   // the items table can show only genuinely assigned MRs per item.
   const loadOrderMR = useCallback(async (orderId) => {
     try {
-      const res = await fetch('/api/material-requests');
+      // Filter server-side so the payload only carries this order's MRs.
+      const res = await fetch(`/api/material-requests?orderId=${encodeURIComponent(orderId)}`);
       const json = await res.json();
       if (!res.ok) return;
       const mrs = json.data || [];
@@ -191,32 +306,32 @@ export default function OrdersPageClient() {
     setTimeline(null);
     setTimelineError(null);
     try {
-      const res = await fetch(`/api/orders/${orderId}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load order details');
-      setOrderDetail(json.data);
+      let detail = await fetchOrderDetail(orderId);
       setSelectedOrder(orderId);
-      setDetailError(null);
-      await loadOrderMR(orderId);
-      await loadTimeline(orderId);
 
-      // Auto stock check if not yet checked (fallback for orders created before auto-check was added)
-      const stockNotChecked = !(json.data?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== ''));
-      if (stockNotChecked && json.data?.items?.length > 0) {
+      // Auto stock check if not yet checked (fallback for orders created before
+      // auto-check was added). includeDetail=1 returns the refreshed detail in
+      // the same response, avoiding a second full order-detail round trip.
+      const stockNotChecked = !(detail?.items?.some((item) => item.fulfillmentType && item.fulfillmentType.trim() !== ''));
+      if (stockNotChecked && detail?.items?.length > 0) {
         try {
-          const stockRes = await fetch(`/api/orders/${orderId}/check-stock`, { method: 'POST' });
+          const stockRes = await fetch(`/api/orders/${orderId}/check-stock?includeDetail=1`, { method: 'POST' });
           const stockJson = await stockRes.json();
           if (stockRes.ok) {
             setStockCheckMessage(`Auto-checked ${stockJson.itemsChecked} item(s), updated ${stockJson.itemsUpdated}. Stage: ${stockJson.newStage}`);
-            // Reload detail to reflect updated stock data
-            const refreshed = await fetch(`/api/orders/${orderId}`);
-            const refreshedJson = await refreshed.json();
-            if (refreshed.ok) setOrderDetail(refreshedJson.data);
+            detail = stockJson.data || (await fetchOrderDetail(orderId));
           }
         } catch {
           // Silently fail — user can manually check stock
         }
       }
+
+      setOrderDetail(detail);
+      setDetailError(null);
+
+      // MR + timeline are independent of each other; load them concurrently
+      // now that the detail/stock state is settled (each serves from cache).
+      await Promise.all([loadOrderMR(orderId), loadTimeline(orderId)]);
     } catch (err) {
       setDetailError(err.message);
       setSelectedOrder(orderId);
@@ -558,7 +673,7 @@ export default function OrdersPageClient() {
 
   useEffect(() => {
     loadOrders(page, activeTab);
-  }, [page, activeTab, loadOrders]);
+  }, [page, activeTab, loadOrders, debouncedSearch, dateRange, dateFrom, dateTo]);
 
   // Fix K: ESC key close modal
   useEffect(() => {
@@ -682,6 +797,95 @@ export default function OrdersPageClient() {
           {syncMessage}
         </p>
       )}
+
+      {/* Search + Date Range filter bar */}
+      <div className="card p-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-6">
+          <div className="sm:col-span-3">
+            <label className="mb-1 block text-xs text-slate-500">Search orders</label>
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Order ID, Order Number, Customer, Sales Person..."
+                value={search}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs pl-9 text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setPage(1);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-[10px] text-slate-400">Searches order number, customer, sales person (case-insensitive, partial match)</p>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Date Range</label>
+            <select
+              value={dateRange}
+              onChange={(e) => handleDateRangeChange(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+            >
+              {DATE_RANGE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>{opt}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Date From</label>
+            <input
+              type="date"
+              disabled={dateRange !== '' && dateRange !== 'Custom Date'}
+              value={dateFrom}
+              onChange={(e) => handleDateChange('dateFrom', e.target.value)}
+              className={cn(
+                'w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15',
+                (dateRange !== '' && dateRange !== 'Custom Date') ? 'bg-slate-50 text-slate-400' : ''
+              )}
+            />
+            <span className="text-[10px] text-slate-400">{dateFrom ? toDMY(dateFrom) : '—'}</span>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-500">Date To</label>
+            <input
+              type="date"
+              disabled={dateRange !== '' && dateRange !== 'Custom Date'}
+              value={dateTo}
+              onChange={(e) => handleDateChange('dateTo', e.target.value)}
+              className={cn(
+                'w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15',
+                (dateRange !== '' && dateRange !== 'Custom Date') ? 'bg-slate-50 text-slate-400' : ''
+              )}
+            />
+            <span className="text-[10px] text-slate-400">{dateTo ? toDMY(dateTo) : '—'}</span>
+          </div>
+          <div className="sm:col-span-2 flex items-end">
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="flex w-full items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <X size={12} /> Clear filters
+            </button>
+          </div>
+        </div>
+        <p className="mt-2 text-[10px] text-slate-500">
+          <span className="font-semibold text-slate-700">Active range:</span>{' '}
+          {dateRange === 'Custom Date'
+            ? `${dateFrom ? toDMY(dateFrom) : '—'} to ${dateTo ? toDMY(dateTo) : '—'}`
+            : dateRange}
+          {search ? ` · Search: "${search}"` : ''}
+        </p>
+      </div>
 
       {error ? (
         <ErrorState message={error} onRetry={() => loadOrders()} />

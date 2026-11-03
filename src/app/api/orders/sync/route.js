@@ -2,11 +2,11 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { syncWonCustomerOrders } from '@/lib/orders/ordersService';
-import { handleApiError, jsonError, requireAuth } from '@/lib/apiHelpers';
+import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function POST() {
-  const session = requireAuth(['Admin']);
-  if (!session) return jsonError('Authentication required.', 401);
+  const session = requireModuleAccess('order');
+  if (!session) return jsonError('Order module access required.', 403);
 
   try {
     const result = await syncWonCustomerOrders();

@@ -7,13 +7,16 @@
  * lifecycle status.
  *
  * Forward transitions (normal workflow):
- *   Processing → Material Required → Material Available → Invoice
- *   Processing → Invoice                    (full stock, no shortage)
- *   Material Available → Invoice
+ *   Processing → Material Required → Processing        (stock check: shortage cleared)
+ *   Processing → Invoice                               (full stock, no shortage)
+ *   Material Required → Invoice
  *   Invoice → Payment → Dispatch → Delivery → Delivered
  *
+ * Legacy status (existing records only — no new transitions into it):
+ *   Material Available → Invoice | Processing | Cancelled
+ *
  * Partial fulfillment re-entry after a delivered batch with remaining qty:
- *   Delivery → Material Required | Processing | Material Available
+ *   Delivery → Material Required | Processing | Cancelled
  *
  * Terminal states (no further normal transitions):
  *   Delivered, Cancelled, Closed
@@ -62,7 +65,6 @@ export const MASTER_STATUS_VALUES = Object.values(LIFECYCLE);
 export const LIFECYCLE_TABS = [
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
-  LIFECYCLE.MATERIAL_AVAILABLE,
   LIFECYCLE.INVOICE,
   LIFECYCLE.PAYMENT,
   LIFECYCLE.DISPATCH,
@@ -158,7 +160,6 @@ export const PRE_INVOICE_STATUSES = new Set([
 const FORWARD_TRANSITIONS = {
   [LIFECYCLE.PROCESSING]: new Set([
     LIFECYCLE.MATERIAL_REQUIRED,
-    LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.INVOICE,
     LIFECYCLE.PAYMENT, // only via controlled action when already Invoice-stage legacy
     LIFECYCLE.CANCELLED,
@@ -166,12 +167,10 @@ const FORWARD_TRANSITIONS = {
   [LIFECYCLE.WON]: new Set([
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
-    LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.MATERIAL_REQUIRED]: new Set([
-    LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
@@ -198,7 +197,6 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.DELIVERED,
     // Partial batch complete with remaining work — re-enter order side
     LIFECYCLE.MATERIAL_REQUIRED,
-    LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.CANCELLED,
   ]),
@@ -283,7 +281,7 @@ export function lifecycleAfterDelivery({ totalOrdered, totalDelivered, hasRemain
     return LIFECYCLE.DELIVERED;
   }
   if (hasRemainingShortage) return LIFECYCLE.MATERIAL_REQUIRED;
-  if (hasRemainingInvoiceable) return LIFECYCLE.MATERIAL_AVAILABLE;
+  if (hasRemainingInvoiceable) return LIFECYCLE.PROCESSING;
   return LIFECYCLE.PROCESSING;
 }
 
@@ -298,6 +296,8 @@ export function nextActionForStatus(status) {
       return 'Create Invoice or Create MR';
     case LIFECYCLE.MATERIAL_REQUIRED:
       return 'Create MR or Invoice Available';
+    // Legacy records only: no new orders enter this status, but existing ones
+    // must still surface their next action so they can be invoiced.
     case LIFECYCLE.MATERIAL_AVAILABLE:
       return 'Create Invoice';
     case LIFECYCLE.INVOICE:

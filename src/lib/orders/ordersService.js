@@ -107,14 +107,46 @@ export async function getOrders({ status } = {}) {
   });
 }
 
-export async function getOrdersPage({ status, page, limit } = {}) {
+export async function getOrdersPage({ status, search, dateFrom, dateTo, page, limit } = {}) {
   const { list, totalShortFor } = await queryOrders({ status });
-  const total = list.length;
+
+  // Apply search + date filters on the status-filtered list. Filtering happens
+  // before pagination so only matching records are counted and sliced.
+  const filtered = list.filter((row) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          parseText(row['Order ID']),
+          parseText(row['Order Number']),
+          parseText(row['Customer Name']),
+          parseText(row['Customer ID']),
+          parseText(row['Sales Person']),
+          parseText(row['Quotation No']),
+          parseText(row['Division']),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (dateFrom || dateTo) {
+      const orderDate =
+        normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '';
+      if (dateFrom && orderDate < dateFrom) return false;
+      if (dateTo && orderDate > dateTo) return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
   const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 20);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
-  const data = list.slice(start, start + safeLimit).map((row) => {
+  const data = filtered.slice(start, start + safeLimit).map((row) => {
     const order = serializeOrder(row);
     const totalShort = totalShortFor(row);
     return { ...order, totalShort, hasShortage: totalShort > 0 };
@@ -163,7 +195,9 @@ async function queryOrders({ status } = {}) {
         return preInvoice && totalShortFor(row) > 0;
       });
     } else if (wanted === 'ready') {
-      // Legacy tab: full stock available, not yet invoiced
+      // Legacy tab: full stock available, not yet invoiced. 'material available'
+      // is kept here only so historical records stay discoverable — no new
+      // order can enter that status.
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
@@ -766,7 +800,7 @@ export async function checkOrderStock(orderId, user = 'System') {
     if (!allItemsFullyAvailable) {
       newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
     } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
+      newOrderStatus = LIFECYCLE.PROCESSING;
     }
     // Won is a business status from the Customers pipeline — preserve it.
     if (currentStatus === LIFECYCLE.WON) {
@@ -973,7 +1007,7 @@ export async function recheckOrderStock(orderId, user = 'System') {
     if (!allItemsFullyAvailable) {
       newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
     } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      newOrderStatus = LIFECYCLE.MATERIAL_AVAILABLE;
+      newOrderStatus = LIFECYCLE.PROCESSING;
     }
     if (currentStatus === LIFECYCLE.WON) {
       newOrderStatus = LIFECYCLE.WON;
@@ -1209,6 +1243,30 @@ function assertItemsEditable(order) {
 }
 
 /**
+ * Reads a single order by Order ID from the Orders sheet.
+ * Avoids reading all orders — only the matching row is parsed.
+ * Order Value backfill is done in-memory from items (never written on GET).
+ */
+export async function getOrderById(orderId, { fresh = true } = {}) {
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: fresh });
+  for (let i = 0; i < dataRows.length; i++) {
+    const rowObj = {};
+    // Same duplicate-header rule as getRows(): keep the first non-empty value.
+    headerIndex.forEach(({ colIndex, original }) => {
+      const cell = dataRows[i][colIndex];
+      if (cell === undefined || cell === null || cell === '') return;
+      if (rowObj[original] === undefined || String(rowObj[original]).trim() === '') {
+        rowObj[original] = cell;
+      }
+    });
+    if (parseText(rowObj['Order ID']) === orderId) {
+      return serializeOrder(rowObj);
+    }
+  }
+  return null;
+}
+
+/**
  * Gets order details with items and stock info for the order detail view.
  * Also includes partial-fulfillment totals and related module references
  * (invoice / MR) so the UI can show one lifecycle + one next action.
@@ -1218,8 +1276,7 @@ function assertItemsEditable(order) {
  *   cache; mutation paths keep the default (forced re-read) behavior.
  */
 export async function getOrderWithItems(orderId, { fresh = true } = {}) {
-  const orders = await getOrders();
-  const order = orders.find((o) => o.orderId === orderId);
+  const order = await getOrderById(orderId, { fresh });
   if (!order) return null;
 
   // Independent reads: Order_Items / Invoices / Material_Requests are separate
@@ -1230,6 +1287,19 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     getRows(SHEET_NAMES.INVOICES).catch(() => null),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => null),
   ]);
+
+  // Order value backfill from items (in-memory only, never writes on GET).
+  // Computed from items already fetched — avoids a second full Order_Items read.
+  if ((order.orderValue === null || order.orderValue === 0) && items.length > 0) {
+    const sumBasic = items.reduce((sum, item) => sum + (item.basicAmount || 0), 0);
+    const sumGst = items.reduce((sum, item) => sum + (item.gstAmount || 0), 0);
+    const sumTotal = items.reduce((sum, item) => sum + (item.totalAmount || 0), 0);
+    if (sumBasic > 0) {
+      order.orderValue = sumBasic;
+      order.gstAmount = sumGst;
+      order.totalOrderAmount = sumTotal;
+    }
+  }
 
   // Calculate summary from items (authoritative source)
   const summary = items.reduce(

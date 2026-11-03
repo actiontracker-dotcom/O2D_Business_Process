@@ -10,9 +10,13 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
+    const search = searchParams.get('search') || undefined;
+    const dateRange = searchParams.get('dateRange') || undefined;
+    const dateFrom = searchParams.get('dateFrom') || undefined;
+    const dateTo = searchParams.get('dateTo') || undefined;
     const page = parseIntSafe(searchParams.get('page'), 1);
     const limit = parseIntSafe(searchParams.get('limit'), 20);
-    const result = await getOrdersPage({ status, page, limit });
+    const result = await getOrdersPage({ status, search, dateFrom, dateTo, page, limit });
     return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);
