@@ -148,9 +148,9 @@ export default function OrdersPageClient() {
   const [showFilters, setShowFilters] = useState(false);
 
   // ---------- Filter state ----------
-  // Default date range is This Month (current calendar month) for display only.
-  // Date fields show current month dates as display values but are not applied
-  // to filtering until the user explicitly selects a date range.
+  // Default date range is This Month (current calendar month). The dates are
+  // computed up front and always sent to the API so the initial load is
+  // filtered. `dateRangeExplicitlySelected` only drives the active-filter badge.
   const initialPreset = computePresetDates('This Month');
   const [search, setSearch] = useState('');
   const [customer, setCustomer] = useState('');
@@ -164,8 +164,8 @@ export default function OrdersPageClient() {
   const debouncedSearch = useDebouncedValue(search, 350);
   const debouncedCustomer = useDebouncedValue(customer, 350);
 
-  const filtersRef = useRef({ search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo, dateRangeExplicitlySelected });
-  filtersRef.current = { search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo, dateRangeExplicitlySelected };
+  const filtersRef = useRef({ search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search, customer, division, orderStatus, priority, dateRange, dateFrom, dateTo };
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
@@ -212,7 +212,7 @@ export default function OrdersPageClient() {
     setLoading(true);
     setError(null);
     try {
-      const { search: fSearch, customer: fCustomer, division: fDivision, orderStatus: fOrderStatus, priority: fPriority, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo, dateRangeExplicitlySelected } = filtersRef.current;
+      const { search: fSearch, customer: fCustomer, division: fDivision, orderStatus: fOrderStatus, priority: fPriority, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
       if (nextStatus && nextStatus !== 'All Orders') params.set('status', nextStatus);
       if (fSearch) params.set('search', fSearch);
@@ -220,12 +220,11 @@ export default function OrdersPageClient() {
       if (fDivision) params.set('division', fDivision);
       if (fOrderStatus) params.set('orderStatus', fOrderStatus);
       if (fPriority) params.set('priority', fPriority);
-      // Only send date filters if user has explicitly selected a date range
-      if (dateRangeExplicitlySelected) {
-        if (fDateRange) params.set('dateRange', fDateRange);
-        if (fDateFrom) params.set('dateFrom', fDateFrom);
-        if (fDateTo) params.set('dateTo', fDateTo);
-      }
+      // Always send the date range. The default "This Month" range must be
+      // applied to the initial load, not just shown in the filter inputs.
+      if (fDateRange) params.set('dateRange', fDateRange);
+      if (fDateFrom) params.set('dateFrom', fDateFrom);
+      if (fDateTo) params.set('dateTo', fDateTo);
       const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load orders');

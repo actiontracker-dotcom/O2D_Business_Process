@@ -84,10 +84,9 @@ function computePresetDates(range) {
 }
 
 const DATE_RANGE_OPTIONS = [
-  'Select Date Range',
+  'This Month',
   'Today',
   'This Week',
-  'This Month',
   'This Year',
   'Last Month',
   'Last Year',
@@ -230,17 +229,20 @@ function StatusList({ items }) {
 
 export default function OTDDashboardClient() {
   // ---------- Filters ----------
-  // User-selected date filter state starts neutral (blank). The dashboard
-  // still shows current-month data by default because the backend applies
-  // the current-month range when no user-selected date filter exists.
-  const [filters, setFilters] = useState({
-    customer: '',
-    division: '',
-    orderStatus: '',
-    priority: '',
-    dateFrom: '',
-    dateTo: '',
-    dateRange: '',
+  // The default date filter is the current calendar month. The dates are
+  // computed up front (local time) and sent to the API so the very first load
+  // is filtered, instead of relying on the backend's fallback range.
+  const [filters, setFilters] = useState(() => {
+    const preset = computePresetDates('This Month');
+    return {
+      customer: '',
+      division: '',
+      orderStatus: '',
+      priority: '',
+      dateFrom: preset.from,
+      dateTo: preset.to,
+      dateRange: 'This Month',
+    };
   });
   const [showFilters, setShowFilters] = useState(false);
   const [dateError, setDateError] = useState(null);
@@ -285,15 +287,6 @@ export default function OTDDashboardClient() {
   };
 
   const handleDateRangeChange = (range) => {
-    // Neutral "Select Date Range": clear any user-selected dates. The
-    // backend still shows current-month data by default when nothing is
-    // selected, but the UI shows no active date filter.
-    if (range === '') {
-      setFilters((prev) => ({ ...prev, dateRange: '', dateFrom: '', dateTo: '' }));
-      setPage(1);
-      setDateError(null);
-      return;
-    }
     const { from, to } = computePresetDates(range);
     setFilters((prev) => ({ ...prev, dateRange: range, dateFrom: from, dateTo: to }));
     setPage(1);
@@ -312,35 +305,42 @@ export default function OTDDashboardClient() {
   };
 
   const clearFilters = () => {
+    const preset = computePresetDates('This Month');
     setFilters({
       customer: '',
       division: '',
       orderStatus: '',
       priority: '',
-      dateFrom: '',
-      dateTo: '',
-      dateRange: '',
+      dateFrom: preset.from,
+      dateTo: preset.to,
+      dateRange: 'This Month',
     });
     setPage(1);
     setDateError(null);
     setSelectedCard(null);
   };
 
+  // The default "This Month" range is always applied but is not shown as an
+  // extra active filter; only a user-chosen range is counted in the badge.
+  const defaultDatePreset = computePresetDates('This Month');
+  const isDefaultDateRange =
+    filters.dateRange === 'This Month' &&
+    filters.dateFrom === defaultDatePreset.from &&
+    filters.dateTo === defaultDatePreset.to;
+
   const hasActiveFilters =
     Boolean(filters.customer) ||
     Boolean(filters.division) ||
     Boolean(filters.orderStatus) ||
     Boolean(filters.priority) ||
-    Boolean(filters.dateRange) ||
-    Boolean(filters.dateFrom) ||
-    Boolean(filters.dateTo);
+    (!isDefaultDateRange &&
+      (Boolean(filters.dateRange) || Boolean(filters.dateFrom) || Boolean(filters.dateTo)));
   const activeFilterCount = [
     filters.customer,
     filters.division,
     filters.orderStatus,
     filters.priority,
-    filters.dateFrom,
-    filters.dateTo,
+    ...(isDefaultDateRange ? [] : [filters.dateFrom, filters.dateTo]),
   ].filter(Boolean).length;
 
   // ---------- Data loading ----------

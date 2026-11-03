@@ -207,12 +207,12 @@ function matchesFilters(order, filters) {
     return false;
   }
 
-  if (filters.dateFrom && order.orderDate && order.orderDate < filters.dateFrom) {
-    return false;
-  }
-
-  if (filters.dateTo && order.orderDate && order.orderDate > filters.dateTo) {
-    return false;
+  if (filters.dateFrom || filters.dateTo) {
+    // Only orders with a valid normalized ISO date can belong to a date range.
+    // Orders without a usable date are excluded rather than leaking through.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(order.orderDate || '')) return false;
+    if (filters.dateFrom && order.orderDate < filters.dateFrom) return false;
+    if (filters.dateTo && order.orderDate > filters.dateTo) return false;
   }
 
   return true;

@@ -155,8 +155,10 @@ export async function getOrdersPage({ status, search, customer, division, orderS
     }
 
     if (dateFrom || dateTo) {
-      const orderDate =
-        normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '';
+      // Use the normalized ISO business date (Order Date). Rows without a
+      // usable date cannot belong to the requested range, so exclude them.
+      const orderDate = normalizeExcelDate(row['Order Date']);
+      if (!orderDate) return false;
       if (dateFrom && orderDate < dateFrom) return false;
       if (dateTo && orderDate > dateTo) return false;
     }
