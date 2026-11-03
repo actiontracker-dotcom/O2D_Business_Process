@@ -197,9 +197,7 @@ export default function DispatchPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Dispatch ID</th>
                 <th className="px-4 py-3">Dispatch Number</th>
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Transporter</th>
                 <th className="px-4 py-3">Order Status</th>
@@ -209,9 +207,7 @@ export default function DispatchPageClient() {
             <tbody className="divide-y divide-slate-100 bg-white">
               {visibleDispatches.map((d) => (
                 <tr key={d.dispatchId} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{d.dispatchId}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.dispatchNumber || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.orderId || '—'}</td>
+                  <td className="px-4 py-3 font-medium text-slate-800">{d.dispatchNumber || '—'}</td>
                   <td className="px-4 py-3 text-slate-700">{d.customerName || d.customerId || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
                   <td className="px-4 py-3">

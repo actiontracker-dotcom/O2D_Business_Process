@@ -201,9 +201,6 @@ export default function DeliveryPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Delivery ID</th>
-                <th className="px-4 py-3">Dispatch ID</th>
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Delivery Date</th>
                 <th className="px-4 py-3">Received By</th>
@@ -214,9 +211,6 @@ export default function DeliveryPageClient() {
             <tbody className="divide-y divide-slate-100 bg-white">
               {visibleDeliveries.map((d) => (
                 <tr key={d.deliveryId} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{d.deliveryId}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.dispatchId || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.orderId || '—'}</td>
                   <td className="px-4 py-3 text-slate-700">{d.customerName || d.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{d.deliveryDate || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{d.receivedBy || '—'}</td>
@@ -388,7 +382,6 @@ export default function DeliveryPageClient() {
                         <table className="min-w-full divide-y divide-slate-200 text-xs">
                           <thead className="bg-slate-50 sticky top-0">
                             <tr>
-                              <th className="px-3 py-2 text-left font-medium text-slate-500">Document ID</th>
                               <th className="px-3 py-2 text-left font-medium text-slate-500">Type</th>
                               <th className="px-3 py-2 text-left font-medium text-slate-500">File URL</th>
                               <th className="px-3 py-2 text-left font-medium text-slate-500">Uploaded Date</th>
@@ -397,7 +390,6 @@ export default function DeliveryPageClient() {
                           <tbody className="divide-y divide-slate-100 bg-white">
                             {deliveryDetail.documents.map((doc) => (
                               <tr key={doc.documentId}>
-                                <td className="px-3 py-2 font-medium text-slate-800">{doc.documentId}</td>
                                 <td className="px-3 py-2 text-slate-600">{doc.documentType}</td>
                                 <td className="px-3 py-2">
                                   {doc.fileUrl ? (

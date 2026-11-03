@@ -427,7 +427,6 @@ export default function InvoicesPageClient() {
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Invoice Number</th>
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Invoice Date</th>
                 <th className="px-4 py-3 text-right">Basic Amount</th>
@@ -441,7 +440,6 @@ export default function InvoicesPageClient() {
               {visibleInvoices.map((inv) => (
                 <tr key={inv.invoiceId} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{inv.invoiceNumber}</td>
-                  <td className="px-4 py-3 text-slate-600">{inv.orderId || '—'}</td>
                   <td className="px-4 py-3 text-slate-700">{inv.customerName || inv.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}
@@ -775,7 +773,6 @@ export default function InvoicesPageClient() {
                             <table className="min-w-full divide-y divide-slate-200 text-xs">
                               <thead className="bg-slate-50 sticky top-0">
                                 <tr>
-                                  <th className="px-3 py-2 text-left font-medium text-slate-500">ID</th>
                                   <th className="px-3 py-2 text-left font-medium text-slate-500">Date</th>
                                   <th className="px-3 py-2 text-right font-medium text-slate-500">Amount</th>
                                   <th className="px-3 py-2 text-left font-medium text-slate-500">Mode</th>
@@ -784,7 +781,6 @@ export default function InvoicesPageClient() {
                               <tbody className="divide-y divide-slate-100 bg-white">
                                 {paymentSummary.payments.map((pay) => (
                                   <tr key={pay.paymentId}>
-                                    <td className="px-3 py-2 font-medium text-slate-800">{pay.paymentId}</td>
                                     <td className="px-3 py-2 text-slate-600">{pay.paymentDate || '—'}</td>
                                     <td className="px-3 py-2 text-right font-medium text-slate-800">{formatCurrency(pay.paymentAmount)}</td>
                                     <td className="px-3 py-2 text-slate-600">{pay.paymentMode || '—'}</td>

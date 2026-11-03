@@ -133,7 +133,6 @@ const CARD_LABELS = {
 // Detail-table columns per record type.
 const DETAIL_COLUMNS = {
   orders: [
-    { key: 'orderId', label: 'Order ID' },
     { key: 'customerName', label: 'Customer' },
     { key: 'orderDate', label: 'Order Date', format: 'date' },
     { key: 'totalOrderAmount', label: 'Order Value', format: 'currency' },
@@ -141,19 +140,13 @@ const DETAIL_COLUMNS = {
     { key: 'expectedDeliveryDate', label: 'Expected Delivery', format: 'date' },
   ],
   mrs: [
-    { key: 'mrId', label: 'MR ID' },
-    { key: 'orderId', label: 'Order ID' },
     { key: 'status', label: 'Status' },
   ],
   invoices: [
-    { key: 'invoiceId', label: 'Invoice ID' },
-    { key: 'orderId', label: 'Order ID' },
     { key: 'totalInvoiceAmount', label: 'Total Amount', format: 'currency' },
     { key: 'invoiceStatus', label: 'Status' },
   ],
   deliveries: [
-    { key: 'deliveryId', label: 'Delivery ID' },
-    { key: 'orderId', label: 'Order ID' },
     { key: 'deliveryDate', label: 'Delivery Date', format: 'date' },
     { key: 'deliveryStatus', label: 'Status' },
   ],

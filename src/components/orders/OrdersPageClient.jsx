@@ -1022,7 +1022,6 @@ export default function OrdersPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Quotation No</th>
                 <th className="px-4 py-3">Order Number</th>
@@ -1041,7 +1040,6 @@ export default function OrdersPageClient() {
                   onClick={() => loadOrderDetail(order.orderId)}
                   onContextMenu={(e) => openContextMenu(e, order.orderId)}
                 >
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{order.orderId}</td>
                   <td className="px-4 py-3 text-slate-700">{order.customerName || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{order.quotationNo || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{order.orderNumber || '—'}</td>

@@ -233,8 +233,6 @@ export default function PaymentsPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Payment ID</th>
-                <th className="px-4 py-3">Invoice ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Payment Date</th>
                 <th className="px-4 py-3 text-right">Amount</th>
@@ -246,8 +244,6 @@ export default function PaymentsPageClient() {
             <tbody className="divide-y divide-slate-100 bg-white">
               {visiblePayments.map((p) => (
                 <tr key={p.paymentId} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{p.paymentId}</td>
-                  <td className="px-4 py-3 text-slate-600">{p.invoiceId || '—'}</td>
                   <td className="px-4 py-3 text-slate-700">{p.customerName || p.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}

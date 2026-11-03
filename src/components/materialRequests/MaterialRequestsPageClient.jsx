@@ -288,8 +288,6 @@ export default function MaterialRequestsPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">MR ID</th>
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Order Status</th>
                 <th className="px-4 py-3">Request Date</th>
@@ -304,8 +302,6 @@ export default function MaterialRequestsPageClient() {
                   className="hover:bg-slate-50"
                   onContextMenu={(e) => openContextMenu(e, mr.mrId)}
                 >
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{mr.mrId}</td>
-                  <td className="px-4 py-3 text-slate-700">{mr.orderId || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{mr.customerName || '—'}</td>
                   <td className="px-4 py-3">
                     {mr.orderLifecycle ? (
