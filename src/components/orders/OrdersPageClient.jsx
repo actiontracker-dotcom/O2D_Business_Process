@@ -799,7 +799,7 @@ export default function OrdersPageClient() {
                 >
                   <td className="px-4 py-3 text-slate-700">{order.customerName || '—'}</td>
                   <td className="px-4 py-3 text-slate-600">{order.quotationNo || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{order.orderNumber || '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{order.orderNumber || order.customerPoNo || order.orderId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">{order.orderDate ? formatDisplayDate(order.orderDate) : '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatCurrency(order.orderValue)}</td>
                   <td className="px-4 py-3">
@@ -896,7 +896,7 @@ export default function OrdersPageClient() {
                 <div className="px-4 sm:px-6 py-4 border-b border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 text-sm">
                   <div>
                     <p className="text-xs text-slate-500">Order Number</p>
-                    <p className="font-medium">{orderDetail.order.orderNumber || '—'}</p>
+                    <p className="font-medium">{orderDetail.order.orderNumber || orderDetail.order.customerPoNo || orderDetail.order.orderId || '—'}</p>
                   </div>
                   <div>
                     <p className="text-xs text-slate-500">Quotation No</p>

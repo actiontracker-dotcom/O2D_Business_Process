@@ -36,7 +36,7 @@ function serializeOrder(row) {
   const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
-    orderNumber: parseText(row['Order Number']),
+    orderNumber: parseText(row['Order Number']) || parseText(row['Customer PO No']) || parseText(row['Order ID']) || '',
     customerId: parseText(row['Customer ID']),
     customerName: parseText(row['Customer Name']),
     orderDate: normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '',

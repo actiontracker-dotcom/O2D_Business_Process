@@ -84,9 +84,27 @@ async function getAllOrderItemsGrouped() {
     let sumGst = 0;
     let sumTotal = 0;
     for (const item of items) {
-      sumBasic += parseNumberOrZero(item['Basic Amount']);
-      sumGst += parseNumberOrZero(item['GST Amount']);
-      sumTotal += parseNumberOrZero(item['Total Amount']);
+      let b = parseNumberOrZero(item['Basic Amount']);
+      const qty = parseNumberOrZero(item['Ordered Qty']) || parseNumberOrZero(item['Required Qty']);
+      const price = parseNumberOrZero(item['Unit Price']);
+      if (b <= 0 && qty > 0 && price > 0) {
+        b = qty * price;
+      }
+
+      let g = parseNumberOrZero(item['GST Amount']);
+      const gstRate = parseNumberOrZero(item['GST Rate']);
+      if (g <= 0 && b > 0 && gstRate > 0) {
+        g = (b * gstRate) / 100;
+      }
+
+      let t = parseNumberOrZero(item['Total Amount']);
+      if (t <= 0) {
+        t = b + g;
+      }
+
+      sumBasic += b;
+      sumGst += g;
+      sumTotal += t;
     }
     sums.set(oid, { items, sumBasic, sumGst, sumTotal });
   }
@@ -273,19 +291,23 @@ async function queryOrders({ status } = {}) {
   // persistence/repair of these values happens explicitly in the controlled
   // sync flow via repairOrderValues() (POST /api/orders/sync).
   const ordersNeedingValue = list.filter((r) => {
-    const existing = parseNumber(r['Order Value']);
+    const existing = parseNumber(r['Order Value']) || parseNumber(r['Total Order Amount']);
     return existing === null || existing === 0;
   });
 
   for (const row of ordersNeedingValue) {
     const oid = parseText(row['Order ID']);
     const data = itemSums.get(oid);
-    if (!data || data.sumBasic <= 0) continue;
+    if (!data) continue;
+
+    const computedBasic = data.sumBasic > 0 ? data.sumBasic : data.sumTotal;
+    const computedTotal = data.sumTotal > 0 ? data.sumTotal : data.sumBasic;
+    if (computedBasic <= 0 && computedTotal <= 0) continue;
 
     // Patch the in-memory row so serializeOrder sees the calculated value.
-    row['Order Value'] = data.sumBasic;
+    row['Order Value'] = computedBasic;
     row['GST Amount'] = data.sumGst;
-    row['Total Order Amount'] = data.sumTotal;
+    row['Total Order Amount'] = computedTotal;
   }
 
   return { list, totalShortFor };
@@ -335,10 +357,25 @@ export async function repairOrderValues() {
 }
 
 export function serializeOrder(row) {
+  const orderNumber = parseText(row['Order Number']) || parseText(row['Customer PO No']) || parseText(row['Order ID']) || '';
+  const rawOrderVal = parseNumber(row['Order Value']);
+  const rawTotalVal = parseNumber(row['Total Order Amount']);
+  const orderValue = (rawOrderVal !== null && rawOrderVal > 0)
+    ? rawOrderVal
+    : (rawTotalVal !== null && rawTotalVal > 0)
+      ? rawTotalVal
+      : (rawOrderVal !== null ? rawOrderVal : rawTotalVal);
+
+  const totalOrderAmount = (rawTotalVal !== null && rawTotalVal > 0)
+    ? rawTotalVal
+    : (rawOrderVal !== null && rawOrderVal > 0)
+      ? rawOrderVal
+      : (rawTotalVal !== null ? rawTotalVal : rawOrderVal);
+
   return {
     orderId: parseText(row['Order ID']),
     quotationNo: parseText(row['Quotation No']),
-    orderNumber: parseText(row['Order Number']),
+    orderNumber,
     customerId: parseText(row['Customer ID']),
     customerName: parseText(row['Customer Name']),
     orderDate: normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '',
@@ -350,9 +387,9 @@ export function serializeOrder(row) {
     sourceOfEnquiry: parseText(row['Source Of Enquiry']),
     paymentTerms: parseText(row['Payment Terms']),
     termsOfDelivery: parseText(row['Terms Of Delivery']),
-    orderValue: parseNumber(row['Order Value']),
+    orderValue,
     gstAmount: parseNumber(row['GST Amount']),
-    totalOrderAmount: parseNumber(row['Total Order Amount']),
+    totalOrderAmount,
     orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
     // Derived from the master status — never read as a second vocabulary.
     currentStage: stageForStatus(parseText(row['Order Status'])),
@@ -1476,13 +1513,44 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   // Order value backfill from items (in-memory only, never writes on GET).
   // Computed from items already fetched — avoids a second full Order_Items read.
   if ((order.orderValue === null || order.orderValue === 0) && items.length > 0) {
-    const sumBasic = items.reduce((sum, item) => sum + (item.basicAmount || 0), 0);
-    const sumGst = items.reduce((sum, item) => sum + (item.gstAmount || 0), 0);
-    const sumTotal = items.reduce((sum, item) => sum + (item.totalAmount || 0), 0);
-    if (sumBasic > 0) {
-      order.orderValue = sumBasic;
+    const sumBasic = items.reduce((sum, item) => {
+      let b = item.basicAmount || 0;
+      if (b <= 0) {
+        const qty = item.orderedQty || item.requiredQty || 0;
+        const price = item.unitPrice || 0;
+        b = qty * price;
+      }
+      return sum + b;
+    }, 0);
+
+    const sumGst = items.reduce((sum, item) => {
+      let g = item.gstAmount || 0;
+      if (g <= 0) {
+        const b = (item.basicAmount || 0) > 0 ? item.basicAmount : ((item.orderedQty || 0) * (item.unitPrice || 0));
+        const rate = item.gstRate || 0;
+        if (rate > 0) g = (b * rate) / 100;
+      }
+      return sum + g;
+    }, 0);
+
+    const sumTotal = items.reduce((sum, item) => {
+      let t = item.totalAmount || 0;
+      if (t <= 0) {
+        const b = (item.basicAmount || 0) > 0 ? item.basicAmount : ((item.orderedQty || 0) * (item.unitPrice || 0));
+        let g = item.gstAmount || 0;
+        if (g <= 0) {
+          const rate = item.gstRate || 0;
+          if (rate > 0) g = (b * rate) / 100;
+        }
+        t = b + g;
+      }
+      return sum + t;
+    }, 0);
+
+    if (sumBasic > 0 || sumTotal > 0) {
+      order.orderValue = sumBasic > 0 ? sumBasic : sumTotal;
       order.gstAmount = sumGst;
-      order.totalOrderAmount = sumTotal;
+      order.totalOrderAmount = sumTotal > 0 ? sumTotal : sumBasic;
     }
   }
 
