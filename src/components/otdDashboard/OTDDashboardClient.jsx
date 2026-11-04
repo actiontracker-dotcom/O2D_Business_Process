@@ -108,7 +108,7 @@ const CARDS = [
   { key: 'readyForDispatch', label: 'Ready for Dispatch', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
   { key: 'dispatchedOrders', label: 'Dispatched Orders', icon: Truck, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
   { key: 'deliveredOrders', label: 'Delivered Orders', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
-  { key: 'pendingDeliveries', label: 'Pending Deliveries', icon: Package, color: 'bg-cyan-50 text-cyan-600', recordType: 'deliveries' },
+  { key: 'pendingDeliveries', label: 'Pending Deliveries', icon: Package, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
   { key: 'closedOrders', label: 'Closed Orders', icon: CheckCircle, color: 'bg-slate-100 text-slate-600', recordType: 'orders' },
   { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
 ];
@@ -129,6 +129,36 @@ const CARD_LABELS = {
   totalOrderValue: 'Total Order Value',
 };
 
+// Pipeline colours are presentation-only; the stage values come from the API
+// so every order is counted in exactly one bucket.
+const PIPELINE_COLORS = {
+  Orders: 'bg-blue-500',
+  Processing: 'bg-amber-500',
+  'Ready for Billing': 'bg-emerald-500',
+  MRs: 'bg-violet-500',
+  Invoice: 'bg-blue-500',
+  Dispatch: 'bg-cyan-500',
+  'Pending Deliveries': 'bg-teal-500',
+  Delivered: 'bg-emerald-500',
+  Closed: 'bg-slate-500',
+};
+
+const CARD_DATE_BASIS = {
+  totalOrders: 'Order Date',
+  pendingOrders: 'Order Date',
+  ordersReadyForBilling: 'Order Date',
+  materialRequired: 'Order Date',
+  readyForDispatch: 'Order Date',
+  dispatchedOrders: 'Order Date',
+  deliveredOrders: 'Order Date',
+  pendingDeliveries: 'Order Date',
+  closedOrders: 'Order Date',
+  totalOrderValue: 'Order Date',
+  pendingMRs: 'MR Request Date',
+  pendingInvoices: 'Invoice Date',
+  outstandingPayments: 'Invoice Date',
+};
+
 // Detail-table columns per record type.
 const DETAIL_COLUMNS = {
   orders: [
@@ -139,10 +169,15 @@ const DETAIL_COLUMNS = {
     { key: 'expectedDeliveryDate', label: 'Expected Delivery', format: 'date' },
   ],
   mrs: [
+    { key: 'requestDate', label: 'Request Date', format: 'date' },
+    { key: 'orderDate', label: 'Order Date', format: 'date' },
     { key: 'status', label: 'Status' },
   ],
   invoices: [
+    { key: 'invoiceDate', label: 'Invoice Date', format: 'date' },
     { key: 'totalInvoiceAmount', label: 'Total Amount', format: 'currency' },
+    { key: 'verifiedPaidAmount', label: 'Paid', format: 'currency' },
+    { key: 'outstanding', label: 'Balance', format: 'currency' },
     { key: 'invoiceStatus', label: 'Status' },
   ],
   deliveries: [
@@ -683,6 +718,7 @@ export default function OTDDashboardClient() {
             switch (card.key) {
               case 'totalOrders':
                 value = kpis.totalOrders;
+                subtext = 'By Order Date';
                 break;
               case 'pendingOrders':
                 value = kpis.pendingOrders;
@@ -695,16 +731,19 @@ export default function OTDDashboardClient() {
                 break;
               case 'pendingMRs':
                 value = kpis.pendingMRs;
+                subtext = 'By MR Request Date';
                 break;
               case 'pendingInvoices':
                 value = kpis.pendingInvoices;
+                subtext = 'By Invoice Date';
                 break;
               case 'outstandingPayments':
                 value = formatCurrency(kpis.outstandingPayments);
-                subtext = `Invoiced: ${formatCurrency(ws.totalInvoiceValue)}`;
+                subtext = `By Invoice Date · Invoiced: ${formatCurrency(ws.totalInvoiceValue)}`;
                 break;
               case 'readyForDispatch':
                 value = kpis.readyForDispatch;
+                subtext = 'By Order Date';
                 break;
               case 'dispatchedOrders':
                 value = kpis.dispatchedOrders;
@@ -740,6 +779,10 @@ export default function OTDDashboardClient() {
           })}
         </div>
 
+        <p className="text-[10px] text-slate-400">
+          Date basis — Orders and order-lifecycle cards: {ws.dateBasis?.orders || 'Order Date'} · MRs: {ws.dateBasis?.materialRequests || 'Request Date'} · Invoices and outstanding: {ws.dateBasis?.invoices || 'Invoice Date'} · Payments: {ws.dateBasis?.payments || 'Payment Date'}
+        </p>
+
         <SectionCard
           title="Workflow Summary"
           description="Distribution of current orders across status and priority"
@@ -758,35 +801,18 @@ export default function OTDDashboardClient() {
 
         <SectionCard
           title="Workflow Pipeline"
-          description="Orders as they move from placement through delivery"
+          description="Mutually exclusive order stages — missing or inconsistent lifecycle records are reported below"
         >
           <div className="flex items-stretch gap-1 overflow-x-auto pb-2">
-            {[
-              { label: 'Orders', value: kpis.totalOrders, color: 'bg-blue-500' },
-              {
-                label: 'Processing',
-                value: kpis.pendingOrders - kpis.ordersReadyForBilling,
-                color: 'bg-amber-500',
-              },
-              { label: 'Ready for Billing', value: kpis.ordersReadyForBilling, color: 'bg-emerald-500' },
-              { label: 'MRs', value: kpis.pendingMRs, color: 'bg-violet-500' },
-              { label: 'Invoice', value: kpis.pendingInvoices, color: 'bg-blue-500' },
-              {
-                label: 'Dispatch',
-                value: kpis.readyForDispatch + kpis.dispatchedOrders,
-                color: 'bg-cyan-500',
-              },
-              { label: 'Delivered', value: kpis.deliveredOrders, color: 'bg-emerald-500' },
-              { label: 'Closed', value: kpis.closedOrders, color: 'bg-slate-500' },
-            ].map((step, idx, arr) => (
+            {(ws.pipeline?.stages || []).map((step, idx, arr) => (
               <div key={step.label} className="flex items-center">
                 <div className="min-w-[74px] rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-2 text-center transition-colors hover:bg-slate-50">
                   <p className="text-sm font-bold text-slate-800">{step.value}</p>
                   <p className="mt-0.5 text-[10px] text-slate-500">{step.label}</p>
                   <div className="mx-auto mt-1.5 h-1 w-8 overflow-hidden rounded-full bg-slate-200">
                     <div
-                      className="h-full rounded-full"
-                      style={{ width: `${Math.max((step.value / Math.max(kpis.totalOrders, 1)) * 100, 6)}%` }}
+                      className={cn('h-full rounded-full', PIPELINE_COLORS[step.label] || 'bg-slate-400')}
+                      style={{ width: `${Math.max((step.value / Math.max(ws.pipeline?.totalOrders || kpis.totalOrders, 1)) * 100, 6)}%` }}
                     />
                   </div>
                 </div>
@@ -796,7 +822,70 @@ export default function OTDDashboardClient() {
               </div>
             ))}
           </div>
+          {ws.pipeline?.excludedCount > 0 && (
+            <p className="mt-2 text-[10px] text-amber-600">
+              {ws.pipeline.excludedCount} order(s) excluded from the pipeline due to an unrecognised lifecycle status. See the data-quality report.
+            </p>
+          )}
+          {ws.pipeline?.cancelled > 0 && (
+            <p className="mt-1 text-[10px] text-slate-400">
+              {ws.pipeline.cancelled} cancelled order(s) are excluded from the active pipeline but remain in Orders by Status.
+            </p>
+          )}
         </SectionCard>
+
+        {data.dataQuality && (
+          <SectionCard
+            title="Data Quality"
+            description="Report-only checks — source rows are never modified, deduplicated, or deleted"
+          >
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {[
+                ['Malformed dates', data.dataQuality.summary.malformedDates],
+                ['Lifecycle mismatches', data.dataQuality.summary.lifecycleMismatches],
+                ['Lifecycle notes', data.dataQuality.summary.lifecycleNotes],
+                ['Duplicate invoice groups', data.dataQuality.summary.duplicateInvoiceGroups],
+                ['Duplicate item groups', data.dataQuality.summary.duplicateItemGroups],
+                ['Order value mismatches', data.dataQuality.summary.orderValueMismatches],
+                ['Blank priorities', data.dataQuality.summary.blankPriorities],
+                ['Negative/zero invoices', data.dataQuality.summary.negativeOrZeroInvoices],
+                ['Overpayments', data.dataQuality.summary.overpayments],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                  <p className="text-sm font-semibold text-slate-800">{formatNumber(value)}</p>
+                  <p className="text-[10px] text-slate-500">{label}</p>
+                </div>
+              ))}
+            </div>
+            {(data.dataQuality.malformedDates.length > 0 ||
+              data.dataQuality.duplicateInvoices.length > 0 ||
+              data.dataQuality.lifecycleMismatches.length > 0 ||
+              data.dataQuality.lifecycleNotes.length > 0) && (
+              <ul className="mt-3 space-y-1 text-[10px] text-slate-500">
+                {data.dataQuality.malformedDates.slice(0, 5).map((issue) => (
+                  <li key={`${issue.entity}-${issue.recordId}-${issue.field}`}>
+                    Malformed date · {issue.entity} {issue.recordId} · {issue.field} = &quot;{issue.rawValue}&quot;
+                  </li>
+                ))}
+                {data.dataQuality.duplicateInvoices.slice(0, 5).map((group) => (
+                  <li key={`${group.orderId}-${group.totalInvoiceAmount}`}>
+                    Duplicate-looking invoices · {group.orderId} · {group.invoiceIds.join(', ')}
+                  </li>
+                ))}
+                {data.dataQuality.lifecycleMismatches.slice(0, 5).map((issue) => (
+                  <li key={issue.orderId}>
+                    Lifecycle mismatch · {issue.orderId} · {issue.reason}
+                  </li>
+                ))}
+                {data.dataQuality.lifecycleNotes.slice(0, 5).map((issue) => (
+                  <li key={`note-${issue.orderId}`}>
+                    Lifecycle note · {issue.orderId} · {issue.note}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </SectionCard>
+        )}
       </>
     );
   }
@@ -810,7 +899,7 @@ export default function OTDDashboardClient() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
             <p className="text-xs text-slate-500">
-              {detailTotal} matching record(s) · {filters.dateRange} range
+              {detailTotal} matching record(s) · {filters.dateRange} range · Date basis: {CARD_DATE_BASIS[selectedCard?.type] || 'Order Date'}
               {filters.customer ? ` · Customer: "${filters.customer}"` : ''}
             </p>
           </div>
