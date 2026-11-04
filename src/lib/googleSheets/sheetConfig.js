@@ -14,6 +14,7 @@ export const SHEET_NAMES = {
   DOCUMENTS: 'Documents',
   ACTIVITY_LOG: 'Activity_Log',
   USERS: 'Users',
+  NOTIFICATION_LOG: 'Notification_Log',
 };
 
 // The worksheet name configured as the inventory source. Defaults to
@@ -109,6 +110,11 @@ export const TAB_SCHEMAS = {
     // Module Access (single field for all permissions)
     'Module Access',
   ],
+  [SHEET_NAMES.NOTIFICATION_LOG]: [
+    'Notification ID', 'Order ID', 'Event Type', 'Previous Status', 'New Status',
+    'Department', 'Recipients', 'Email Subject', 'Email Body', 'Status',
+    'Attempt Count', 'Idempotency Key', 'Created At', 'Sent At', 'Last Error',
+  ],
 };
 
 // The column within each tab that holds a stable unique identifier. Used by
@@ -127,6 +133,7 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.DOCUMENTS]: 'Document ID',
   [SHEET_NAMES.ACTIVITY_LOG]: 'Activity ID',
   [SHEET_NAMES.USERS]: 'User ID',
+  [SHEET_NAMES.NOTIFICATION_LOG]: 'Notification ID',
 };
 
 // ID prefixes used by the stable unique ID generator (see src/lib/ids.js).
@@ -147,6 +154,7 @@ export const ID_PREFIXES = {
   [SHEET_NAMES.DOCUMENTS]: 'DOC',
   [SHEET_NAMES.ACTIVITY_LOG]: 'ACT',
   [SHEET_NAMES.USERS]: 'USR',
+  [SHEET_NAMES.NOTIFICATION_LOG]: 'NOTIF',
 };
 
 // The spreadsheet ID comes from the Google Spreadsheet URL:

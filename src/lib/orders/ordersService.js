@@ -6,6 +6,7 @@ import {
 } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
+import { queueNotificationEvent } from '@/lib/notifications/notificationService';
 import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
   assertTransition, lifecycleAfterDelivery, stageForStatus,
@@ -614,6 +615,16 @@ async function runWonCustomerSync() {
     } catch (err) {
       console.warn(`[orders] Auto stock check failed for ${orderId}:`, err.message);
     }
+
+    queueNotificationEvent({
+      orderId,
+      eventType: 'ORDER_CREATED',
+      previousStatus: '',
+      newStatus: 'Processing',
+      user: 'System Sync',
+    }).catch((err) => {
+      console.warn(`[orders] Failed to queue ORDER_CREATED notification for ${orderId}:`, err.message);
+    });
   }
 
   logActivity({
@@ -870,6 +881,18 @@ export async function checkOrderStock(orderId, user = 'System') {
           'Updated Date': today,
         });
         orderUpdated = true;
+
+        if (statusChanged) {
+          queueNotificationEvent({
+            orderId,
+            eventType: 'STATUS_CHANGED',
+            previousStatus: currentStatus,
+            newStatus: newOrderStatus,
+            user,
+          }).catch((err) => {
+            console.warn(`[orders] Failed to queue stock check notification for ${orderId}:`, err.message);
+          });
+        }
       }
     }
   } else {
@@ -1075,6 +1098,18 @@ export async function recheckOrderStock(orderId, user = 'System') {
           'Updated Date': today,
         });
         orderUpdated = true;
+
+        if (statusChanged) {
+          queueNotificationEvent({
+            orderId,
+            eventType: 'STATUS_CHANGED',
+            previousStatus: currentStatus,
+            newStatus: newOrderStatus,
+            user,
+          }).catch((err) => {
+            console.warn(`[orders] Failed to queue recheck stock notification for ${orderId}:`, err.message);
+          });
+        }
       }
     }
   } else {
@@ -1170,6 +1205,16 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
     },
   });
 
+  queueNotificationEvent({
+    orderId,
+    eventType: 'STATUS_CHANGED',
+    previousStatus: currentStatus,
+    newStatus: target,
+    user,
+  }).catch((err) => {
+    console.warn(`[orders] Failed to queue lifecycle notification for ${orderId}:`, err.message);
+  });
+
   return { success: true, orderId, status: target, previousStatus: currentStatus, changed: true };
 }
 
@@ -1258,6 +1303,16 @@ export async function updateOrder(orderId, updates, user = 'System') {
         oldStatus,
         newStatus,
       },
+    });
+
+    queueNotificationEvent({
+      orderId,
+      eventType: 'STATUS_CHANGED',
+      previousStatus: oldStatus,
+      newStatus,
+      user,
+    }).catch((err) => {
+      console.warn(`[orders] Failed to queue update order notification for ${orderId}:`, err.message);
     });
   }
 
@@ -1571,6 +1626,16 @@ export async function closeOrder(orderId, user = 'System') {
       oldStatus,
       newStatus: 'Closed',
     },
+  });
+
+  queueNotificationEvent({
+    orderId,
+    eventType: 'STATUS_CHANGED',
+    previousStatus: oldStatus,
+    newStatus: 'Closed',
+    user,
+  }).catch((err) => {
+    console.warn(`[orders] Failed to queue close order notification for ${orderId}:`, err.message);
   });
 
   return {

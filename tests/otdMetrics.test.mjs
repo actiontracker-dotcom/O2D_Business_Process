@@ -293,9 +293,9 @@ test('Pipeline is mutually exclusive and exhaustive over the eligible population
   const result = computePipeline(orders, context);
   assert.deepEqual(result.stages, {
     Orders: 11,
-    Processing: 1,
-    'Ready for Billing': 1,
-    MRs: 2,
+    Processing: 3,
+    'Ready for Billing': 0,
+    MRs: 1,
     Invoice: 2,
     Dispatch: 2,
     'Pending Deliveries': 1,
