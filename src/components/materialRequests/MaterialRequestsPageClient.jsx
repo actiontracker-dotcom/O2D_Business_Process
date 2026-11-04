@@ -318,7 +318,7 @@ export default function MaterialRequestsPageClient() {
         <ErrorState message={error} onRetry={loadMaterialRequests} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={8} />
         </div>
       ) : visibleMRs.length === 0 ? (
         <div className="table-shell">
@@ -332,7 +332,6 @@ export default function MaterialRequestsPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Order ID</th>
                 <th className="px-4 py-3">Company / Customer</th>
                 <th className="px-4 py-3">Order Date</th>
                 <th className="px-4 py-3">Shortage Materials</th>
@@ -351,7 +350,6 @@ export default function MaterialRequestsPageClient() {
                   onClick={() => loadMRDetail(mr.mrId, 'view')}
                   onContextMenu={(e) => openContextMenu(e, mr.mrId)}
                 >
-                  <td className="px-4 py-3 font-semibold text-blue-600 whitespace-nowrap">{mr.orderId || mr.mrId}</td>
                   <td className="px-4 py-3 font-medium text-slate-800">{mr.customerName || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {mr.requestDate ? formatDisplayDate(mr.requestDate) : '—'}
