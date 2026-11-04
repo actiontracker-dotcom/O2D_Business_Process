@@ -469,7 +469,7 @@ export default function InvoicesPageClient() {
         <ErrorState message={error} onRetry={loadInvoices} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={9} />
+          <TableSkeleton rows={8} cols={7} />
         </div>
       ) : visibleInvoices.length === 0 ? (
         <div className="table-shell">
@@ -483,7 +483,6 @@ export default function InvoicesPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Invoice Number</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Invoice Date</th>
                 <th className="px-4 py-3 text-right">Basic Amount</th>
@@ -496,7 +495,6 @@ export default function InvoicesPageClient() {
             <tbody className="divide-y divide-slate-100 bg-white">
               {visibleInvoices.map((inv) => (
                 <tr key={inv.invoiceId} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{inv.invoiceNumber}</td>
                   <td className="px-4 py-3 text-slate-700">{inv.customerName || inv.customerId || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}

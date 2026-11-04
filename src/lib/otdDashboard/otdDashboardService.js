@@ -7,20 +7,14 @@ import {
 } from '@/lib/googleSheets/sheetHelpers';
 import { stageForStatus } from '@/lib/orders/orderLifecycle';
 import { parseIntSafe } from '@/lib/apiHelpers';
-import { resolveDateRange, isDateInRange, computePresetDates } from '@/lib/utils/datePresets';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import {
   ACTIVE_PIPELINE_STAGES,
   PIPELINE_STAGE_LABELS,
   computeInvoiceBalances,
   computePipeline,
-  findDuplicateInvoices,
-  findDuplicateItems,
-  findOrderValueMismatches,
   isPendingMR,
-  isValidISODate,
   isVerifiedPayment,
-  matchesActivityDate,
-  orderHasCompletedDispatch,
   roundMoney,
   sumVerifiedPayments,
 } from './otdMetrics.mjs';
@@ -52,7 +46,6 @@ function serializeOrder(row) {
     orderValue: parseNumberOrZero(row['Order Value']),
     totalOrderAmount: parseNumberOrZero(row['Total Order Amount']),
     orderStatus,
-    // Derived from the master status — not a second vocabulary.
     currentStage: stageForStatus(orderStatus),
     priority: parseText(row['Priority']),
     expectedDeliveryDate: normalizeExcelDate(row['Expected Delivery Date']) || parseText(row['Expected Delivery Date']) || '',
@@ -128,11 +121,6 @@ function serializeDelivery(row) {
   };
 }
 
-/**
- * Non-date filters (customer / division / status / priority) apply to the
- * parent Order for every metric. Date filtering is applied separately because
- * order metrics use Order Date while activity metrics use their own date.
- */
 function matchesDimensionFilters(order, filters) {
   if (!filters) return true;
 
@@ -185,7 +173,6 @@ function matchesDimensionFilters(order, filters) {
 
 function matchesOrderDateFilter(order, dateFrom, dateTo) {
   if (!dateFrom && !dateTo) return true;
-  // Only orders with a real ISO date can belong to a date range.
   return isDateInRange(order.orderDate, dateFrom, dateTo);
 }
 
@@ -225,226 +212,7 @@ function buildContextByOrder(orders, itemsByOrder, mrsByOrder, invoicesByOrder, 
   return context;
 }
 
-function collectDateIssues({ orders, invoices, mrs, payments, dispatches, deliveries }) {
-  const issues = [];
-
-  const addIssue = ({ entity, recordId, orderId, field, rawValue, isoValue }) => {
-    const raw = parseText(rawValue);
-    if (!raw) {
-      issues.push({
-        entity,
-        recordId,
-        orderId,
-        field,
-        rawValue: '',
-        reason: 'missing',
-      });
-      return;
-    }
-    if (!isValidISODate(isoValue)) {
-      issues.push({
-        entity,
-        recordId,
-        orderId,
-        field,
-        rawValue: raw,
-        reason: 'unparseable or outside the supported 1900-2100 date range',
-      });
-    }
-  };
-
-  for (const order of orders) {
-    addIssue({
-      entity: 'Orders',
-      recordId: order.orderId,
-      orderId: order.orderId,
-      field: 'Order Date',
-      rawValue: order.orderDateRaw,
-      isoValue: order.orderDate,
-    });
-  }
-  for (const invoice of invoices) {
-    addIssue({
-      entity: 'Invoices',
-      recordId: invoice.invoiceId,
-      orderId: invoice.orderId,
-      field: 'Invoice Date',
-      rawValue: invoice.invoiceDateRaw,
-      isoValue: invoice.invoiceDate,
-    });
-  }
-  for (const mr of mrs) {
-    addIssue({
-      entity: 'Material_Requests',
-      recordId: mr.mrId,
-      orderId: mr.orderId,
-      field: 'Request Date',
-      rawValue: mr.requestDateRaw,
-      isoValue: mr.requestDate,
-    });
-  }
-  for (const payment of payments) {
-    addIssue({
-      entity: 'Payments',
-      recordId: payment.paymentId,
-      orderId: payment.orderId,
-      field: 'Payment Date',
-      rawValue: payment.paymentDateRaw,
-      isoValue: payment.paymentDate,
-    });
-  }
-  for (const dispatch of dispatches) {
-    addIssue({
-      entity: 'Dispatch',
-      recordId: dispatch.dispatchId,
-      orderId: dispatch.orderId,
-      field: 'Dispatch Date',
-      rawValue: dispatch.dispatchDateRaw,
-      isoValue: dispatch.dispatchDate,
-    });
-  }
-  for (const delivery of deliveries) {
-    addIssue({
-      entity: 'Delivery',
-      recordId: delivery.deliveryId,
-      orderId: delivery.orderId,
-      field: 'Delivery Date',
-      rawValue: delivery.deliveryDateRaw,
-      isoValue: delivery.deliveryDate,
-    });
-  }
-
-  return issues;
-}
-
-/**
- * Data-quality report. Nothing here changes the source data or removes rows:
- * duplicate-looking records are reported and still counted in the metrics.
- */
-function buildDataQuality({
-  orders,
-  items,
-  mrs,
-  invoices,
-  payments,
-  dispatches,
-  deliveries,
-  orderMap,
-  allContextByOrder,
-  activityMRs,
-  orderCohortIds,
-}) {
-  const malformedDates = collectDateIssues({
-    orders,
-    invoices,
-    mrs,
-    payments,
-    dispatches,
-    deliveries,
-  });
-
-  const allPipeline = computePipeline(orders, allContextByOrder);
-  const overpaymentReport = computeInvoiceBalances(invoices, payments);
-  const duplicateInvoices = findDuplicateInvoices(invoices);
-  const duplicateItems = findDuplicateItems(items);
-  const orderValueMismatches = findOrderValueMismatches(orders, items);
-  const blankPriorityOrders = orders
-    .filter((order) => !order.priority)
-    .map((order) => order.orderId);
-
-  const negativeOrZeroInvoices = invoices
-    .filter((invoice) => invoice.totalInvoiceAmount <= 0)
-    .map((invoice) => ({
-      invoiceId: invoice.invoiceId,
-      orderId: invoice.orderId,
-      invoiceDate: invoice.invoiceDate,
-      totalInvoiceAmount: invoice.totalInvoiceAmount,
-      invoiceStatus: invoice.invoiceStatus,
-      reason: invoice.totalInvoiceAmount < 0 ? 'negative invoice amount' : 'zero invoice amount',
-    }));
-
-  const orphanRecords = [];
-  for (const [entity, records, idField] of [
-    ['Invoices', invoices, 'invoiceId'],
-    ['Material_Requests', mrs, 'mrId'],
-    ['Payments', payments, 'paymentId'],
-    ['Dispatch', dispatches, 'dispatchId'],
-    ['Delivery', deliveries, 'deliveryId'],
-  ]) {
-    for (const record of records) {
-      if (!orderMap.has(record.orderId)) {
-        orphanRecords.push({
-          entity,
-          recordId: record[idField],
-          orderId: record.orderId,
-          reason: 'parent Order not found',
-        });
-      }
-    }
-  }
-
-  const mrDateBasisDifferences = activityMRs
-    .filter((mr) => !orderCohortIds.has(mr.orderId))
-    .map((mr) => ({
-      mrId: mr.mrId,
-      orderId: mr.orderId,
-      orderDate: mr.orderDate,
-      requestDate: mr.requestDate,
-      reason: 'MR Request Date is in the selected range but parent Order Date is outside it',
-    }));
-
-  const paymentsWithoutInvoice = payments
-    .filter((payment) => !payment.invoiceId)
-    .map((payment) => ({
-      paymentId: payment.paymentId,
-      orderId: payment.orderId,
-      reason: 'Payment has no Invoice ID — not allocated to any invoice balance',
-    }));
-
-  const summary = {
-    malformedDates: malformedDates.length,
-    lifecycleMismatches: allPipeline.unresolved.length,
-    lifecycleNotes: allPipeline.notes.length,
-    duplicateInvoiceGroups: duplicateInvoices.length,
-    duplicateItemGroups: duplicateItems.length,
-    orderValueMismatches: orderValueMismatches.length,
-    blankPriorities: blankPriorityOrders.length,
-    negativeOrZeroInvoices: negativeOrZeroInvoices.length,
-    overpayments: overpaymentReport.overpayments.length,
-    orphanRecords: orphanRecords.length + paymentsWithoutInvoice.length,
-    mrDateBasisDifferences: mrDateBasisDifferences.length,
-  };
-
-  return {
-    summary,
-    malformedDates,
-    lifecycleMismatches: allPipeline.unresolved,
-    lifecycleNotes: allPipeline.notes,
-    duplicateInvoices,
-    duplicateItems,
-    orderValueMismatches,
-    blankPriorityOrders,
-    negativeOrZeroInvoices,
-    overpayments: overpaymentReport.overpayments,
-    orphanRecords,
-    paymentsWithoutInvoice,
-    mrDateBasisDifferences,
-  };
-}
-
-/**
- * Returns the detail records for a given dashboard card metric, using exactly
- * the same predicates as the KPI calculation so count and records agree.
- */
-function getCardRecords(cardType, {
-  orderCohort,
-  mrs,
-  pendingInvoiceRecords,
-  dispatchesByOrder,
-  pipelineAssignments,
-}) {
-  // Order-based cards read the same single-stage assignment the pipeline and
-  // KPI totals use, so the card count always matches its detail rows.
+function getCardRecords(cardType, { orderCohort, pipelineAssignments }) {
   const inStage = (stage) =>
     orderCohort.filter((order) => pipelineAssignments.get(order.orderId) === stage);
 
@@ -453,30 +221,34 @@ function getCardRecords(cardType, {
       return [...orderCohort];
     case 'pendingOrders':
       return orderCohort.filter((order) =>
-        ACTIVE_PIPELINE_STAGES.has(pipelineAssignments.get(order.orderId))
+        ['Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery'].includes(
+          pipelineAssignments.get(order.orderId)
+        )
       );
-    case 'ordersReadyForBilling':
-      return inStage('Ready for Billing');
+    case 'processing':
+      return inStage('Processing');
     case 'materialRequired':
-      return inStage('MRs');
     case 'pendingMRs':
-      return [...mrs];
+      return inStage('Material Required');
+    case 'invoice':
     case 'pendingInvoices':
-      return [...pendingInvoiceRecords];
+      return inStage('Invoice');
+    case 'payment':
     case 'outstandingPayments':
-      return [...pendingInvoiceRecords];
+      return inStage('Payment');
+    case 'dispatch':
     case 'readyForDispatch':
-      return inStage('Dispatch');
     case 'dispatchedOrders':
-      return orderCohort.filter((order) =>
-        orderHasCompletedDispatch(order, dispatchesByOrder.get(order.orderId) || [])
-      );
+      return inStage('Dispatch');
+    case 'delivery':
+    case 'pendingDeliveries':
+      return inStage('Delivery');
+    case 'delivered':
     case 'deliveredOrders':
       return inStage('Delivered');
-    case 'pendingDeliveries':
-      return inStage('Pending Deliveries');
+    case 'closed':
     case 'closedOrders':
-      return inStage('Closed');
+      return [...inStage('Closed'), ...inStage('Cancelled')];
     case 'totalOrderValue':
       return [...orderCohort];
     default:
@@ -566,9 +338,7 @@ export async function getOTDDashboard(filters = {}) {
 
   const filterParams = { search, customer, salesPerson, division, orderStatus, priority };
   const dimensionOrders = orders.filter((order) => matchesDimensionFilters(order, filterParams));
-  const dimensionIds = new Set(dimensionOrders.map((order) => order.orderId));
 
-  // Order/status metrics keep the existing Order Date cohort.
   const orderCohort = dimensionOrders.filter((order) =>
     matchesOrderDateFilter(order, dateFrom, dateTo)
   );
@@ -585,14 +355,7 @@ export async function getOTDDashboard(filters = {}) {
   const invoicesByOrder = groupBy(cohortInvoices, 'orderId');
   const dispatchesByOrder = groupBy(cohortDispatches, 'orderId');
   const deliveriesByOrder = groupBy(cohortDeliveries, 'orderId');
-  const allContextByOrder = buildContextByOrder(
-    orders,
-    groupBy(items, 'orderId'),
-    groupBy(mrs, 'orderId'),
-    groupBy(invoices, 'orderId'),
-    groupBy(dispatches, 'orderId'),
-    groupBy(deliveries, 'orderId')
-  );
+
   const cohortContextByOrder = buildContextByOrder(
     orderCohort,
     itemsByOrder,
@@ -602,70 +365,36 @@ export async function getOTDDashboard(filters = {}) {
     deliveriesByOrder
   );
 
-  // ---------------- Activity cohorts (own business date, not Order Date) ----------------
-  const activityInvoices = invoices.filter(
-    (invoice) =>
-      dimensionIds.has(invoice.orderId) &&
-      matchesActivityDate(invoice.invoiceDate, dateFrom, dateTo)
-  );
-  const activityPayments = payments.filter(
-    (payment) =>
-      dimensionIds.has(payment.orderId) &&
-      matchesActivityDate(payment.paymentDate, dateFrom, dateTo) &&
-      isVerifiedPayment(payment)
-  );
-  const activityMRs = mrs.filter(
-    (mr) =>
-      dimensionIds.has(mr.orderId) &&
-      matchesActivityDate(mr.requestDate, dateFrom, dateTo) &&
-      isPendingMR(mr)
-  );
-
-  // Balances use every verified payment linked to the invoice (by Invoice ID),
-  // regardless of the payment's own date, so an invoice's current balance is
-  // correct even if the payment was recorded in a different period.
-  const invoiceBalance = computeInvoiceBalances(activityInvoices, payments);
-  const pendingInvoiceRecords = invoiceBalance.pendingInvoices;
-  const totalPaidAmount = sumVerifiedPayments(activityPayments);
-
   // ---------------- Dashboard metrics ----------------
-  // One classifier drives the pipeline, the order-based KPI totals and the
-  // card detail records, so a delivered/closed order can never also be counted
-  // in Processing (or any earlier stage).
   const pipeline = computePipeline(orderCohort, cohortContextByOrder);
   const stageCount = (stage) =>
     orderCohort.filter((order) => pipeline.assignments.get(order.orderId) === stage).length;
 
   const totalOrders = orderCohort.length;
-  const pendingOrders = orderCohort.filter((order) =>
-    ACTIVE_PIPELINE_STAGES.has(pipeline.assignments.get(order.orderId))
-  ).length;
-  const ordersReadyForBilling = stageCount('Ready for Billing');
-  const materialRequired = stageCount('MRs');
-  const pendingMRs = activityMRs.length;
-  const pendingInvoices = pendingInvoiceRecords.length;
-  const outstandingPayments = invoiceBalance.outstandingTotal;
-  const readyForDispatch = stageCount('Dispatch');
-  const dispatchedOrders = orderCohort.filter((order) =>
-    orderHasCompletedDispatch(order, dispatchesByOrder.get(order.orderId) || [])
-  ).length;
-  const pendingDeliveries = stageCount('Pending Deliveries');
-  const deliveredOrders = stageCount('Delivered');
-  const closedOrders = stageCount('Closed');
+  const processing = stageCount('Processing');
+  const materialRequired = stageCount('Material Required');
+  const invoice = stageCount('Invoice');
+  const payment = stageCount('Payment');
+  const dispatch = stageCount('Dispatch');
+  const delivery = stageCount('Delivery');
+  const delivered = stageCount('Delivered');
+  const closed = stageCount('Closed');
+  const cancelled = pipeline.cancelled;
+
+  const pendingOrders = processing + materialRequired + invoice + payment + dispatch + delivery;
 
   const kpis = {
     totalOrders,
     pendingOrders,
-    ordersReadyForBilling,
+    processing,
     materialRequired,
-    pendingMRs,
-    pendingInvoices,
-    outstandingPayments,
-    readyForDispatch,
-    dispatchedOrders,
-    pendingDeliveries,
-    deliveredOrders,
-    closedOrders,
+    invoice,
+    payment,
+    dispatch,
+    delivery,
+    delivered,
+    closed,
+    cancelled,
   };
 
   const pipelineStages = PIPELINE_STAGE_LABELS.map((label) => ({
@@ -673,13 +402,15 @@ export async function getOTDDashboard(filters = {}) {
     value: pipeline.stages[label] || 0,
   }));
 
+  const invoiceBalance = computeInvoiceBalances(cohortInvoices, payments);
+
   const workflowSummary = {
     totalOrderValue: roundMoney(
       orderCohort.reduce((sum, order) => sum + order.totalOrderAmount, 0)
     ),
     totalInvoiceValue: invoiceBalance.totalInvoiceAmount,
-    totalPaidValue: totalPaidAmount,
-    totalOutstanding: outstandingPayments,
+    totalPaidValue: sumVerifiedPayments(payments),
+    totalOutstanding: invoiceBalance.outstandingTotal,
     ordersByStatus: {},
     ordersByStage: {},
     ordersByPriority: {},
@@ -710,20 +441,6 @@ export async function getOTDDashboard(filters = {}) {
   const divisions = [...new Set(orderCohort.map((order) => order.division).filter(Boolean))];
   const priorities = [...new Set(orderCohort.map((order) => order.priority).filter(Boolean))];
 
-  const dataQuality = buildDataQuality({
-    orders,
-    items,
-    mrs,
-    invoices,
-    payments,
-    dispatches,
-    deliveries,
-    orderMap,
-    allContextByOrder,
-    activityMRs,
-    orderCohortIds,
-  });
-
   // ---------------- Card detail records + pagination (filter BEFORE paginate) ----------------
   let records = [];
   let total = 0;
@@ -732,9 +449,6 @@ export async function getOTDDashboard(filters = {}) {
   if (cardType) {
     const allRecords = getCardRecords(cardType, {
       orderCohort,
-      mrs: activityMRs,
-      pendingInvoiceRecords,
-      dispatchesByOrder,
       pipelineAssignments: pipeline.assignments,
     });
 
@@ -762,7 +476,6 @@ export async function getOTDDashboard(filters = {}) {
     workflowSummary,
     filterOptions: { customers, divisions, priorities },
     dateBasis: DATE_BASIS,
-    dataQuality,
     records,
     total,
     pagination,

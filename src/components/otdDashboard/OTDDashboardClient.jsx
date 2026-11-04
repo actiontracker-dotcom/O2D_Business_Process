@@ -101,32 +101,28 @@ const DATE_RANGE_OPTIONS = [
 const CARDS = [
   { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
   { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600', recordType: 'orders' },
-  { key: 'ordersReadyForBilling', label: 'Ready for Billing', icon: FileText, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
+  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
   { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600', recordType: 'orders' },
-  { key: 'pendingMRs', label: 'Pending MRs', icon: ShoppingCart, color: 'bg-violet-50 text-violet-600', recordType: 'mrs' },
-  { key: 'pendingInvoices', label: 'Pending Invoices', icon: FileText, color: 'bg-blue-50 text-blue-600', recordType: 'invoices' },
-  { key: 'outstandingPayments', label: 'Outstanding Payments', icon: DollarSign, color: 'bg-amber-50 text-amber-600', recordType: 'invoices' },
-  { key: 'readyForDispatch', label: 'Ready for Dispatch', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
-  { key: 'dispatchedOrders', label: 'Dispatched Orders', icon: Truck, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
-  { key: 'deliveredOrders', label: 'Delivered Orders', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
-  { key: 'pendingDeliveries', label: 'Pending Deliveries', icon: Package, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
-  { key: 'closedOrders', label: 'Closed Orders', icon: CheckCircle, color: 'bg-slate-100 text-slate-600', recordType: 'orders' },
+  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600', recordType: 'orders' },
+  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-amber-50 text-amber-600', recordType: 'orders' },
+  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
+  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600', recordType: 'orders' },
+  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
+  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600', recordType: 'orders' },
   { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
 ];
 
 const CARD_LABELS = {
   totalOrders: 'Total Orders',
   pendingOrders: 'Pending Orders',
-  ordersReadyForBilling: 'Ready for Billing',
+  processing: 'Processing Stage',
   materialRequired: 'Material Required',
-  pendingMRs: 'Pending Material Requests',
-  pendingInvoices: 'Pending Invoices',
-  outstandingPayments: 'Outstanding Payments',
-  readyForDispatch: 'Ready for Dispatch',
-  dispatchedOrders: 'Dispatched Orders',
-  deliveredOrders: 'Delivered Orders',
-  pendingDeliveries: 'Pending Deliveries',
-  closedOrders: 'Closed Orders',
+  invoice: 'Invoice Stage',
+  payment: 'Payment Stage',
+  dispatch: 'Dispatch Stage',
+  delivery: 'Delivery Stage',
+  delivered: 'Delivered',
+  closed: 'Closed / Cancelled',
   totalOrderValue: 'Total Order Value',
 };
 
@@ -582,48 +578,47 @@ export default function OTDDashboardClient() {
             switch (card.key) {
               case 'totalOrders':
                 value = kpis.totalOrders;
-                subtext = 'By Order Date';
+                subtext = 'Total Order Dataset';
                 break;
               case 'pendingOrders':
                 value = kpis.pendingOrders;
+                subtext = 'Sum of Active Stage Orders';
                 break;
-              case 'ordersReadyForBilling':
-                value = kpis.ordersReadyForBilling;
+              case 'processing':
+                value = kpis.processing;
+                subtext = 'Active in Processing';
                 break;
               case 'materialRequired':
                 value = kpis.materialRequired;
+                subtext = 'Active in Material Required';
                 break;
-              case 'pendingMRs':
-                value = kpis.pendingMRs;
-                subtext = 'By MR Request Date';
+              case 'invoice':
+                value = kpis.invoice;
+                subtext = 'Active in Invoice Stage';
                 break;
-              case 'pendingInvoices':
-                value = kpis.pendingInvoices;
-                subtext = 'By Invoice Date';
+              case 'payment':
+                value = kpis.payment;
+                subtext = 'Active in Payment Stage';
                 break;
-              case 'outstandingPayments':
-                value = formatCurrency(kpis.outstandingPayments);
-                subtext = `By Invoice Date · Invoiced: ${formatCurrency(ws.totalInvoiceValue)}`;
+              case 'dispatch':
+                value = kpis.dispatch;
+                subtext = 'Active in Dispatch Stage';
                 break;
-              case 'readyForDispatch':
-                value = kpis.readyForDispatch;
-                subtext = 'By Order Date';
+              case 'delivery':
+                value = kpis.delivery;
+                subtext = 'Active in Delivery Stage';
                 break;
-              case 'dispatchedOrders':
-                value = kpis.dispatchedOrders;
+              case 'delivered':
+                value = kpis.delivered;
+                subtext = 'Completed Deliveries';
                 break;
-              case 'deliveredOrders':
-                value = kpis.deliveredOrders;
-                break;
-              case 'pendingDeliveries':
-                value = kpis.pendingDeliveries;
-                break;
-              case 'closedOrders':
-                value = kpis.closedOrders;
+              case 'closed':
+                value = (kpis.closed || 0) + (kpis.cancelled || 0);
+                subtext = `Closed: ${kpis.closed || 0} · Cancelled: ${kpis.cancelled || 0}`;
                 break;
               case 'totalOrderValue':
                 value = formatCurrency(ws.totalOrderValue);
-                subtext = `Paid: ${formatCurrency(ws.totalPaidValue)}`;
+                subtext = `Total Value of Dataset`;
                 break;
               default:
                 value = kpis.totalOrders;

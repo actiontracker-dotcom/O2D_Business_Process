@@ -1,29 +1,27 @@
 /**
  * OTD Dashboard metrics computation and pipeline classification utilities.
+ * Ensures every unique Order ID maps to EXACTLY ONE current lifecycle stage.
  */
 
 export const PIPELINE_STAGE_LABELS = [
   'Orders',
   'Processing',
-  'Ready for Billing',
-  'MRs',
+  'Material Required',
   'Invoice',
   'Payment',
   'Dispatch',
-  'Pending Deliveries',
+  'Delivery',
   'Delivered',
   'Closed',
 ];
 
 export const ACTIVE_PIPELINE_STAGES = new Set([
-  'Orders',
   'Processing',
-  'Ready for Billing',
-  'MRs',
+  'Material Required',
   'Invoice',
   'Payment',
   'Dispatch',
-  'Pending Deliveries',
+  'Delivery',
 ]);
 
 export function roundMoney(val) {
@@ -123,6 +121,10 @@ export function orderReadyForDispatch(ord, dispatches = []) {
   });
 }
 
+/**
+ * Classifies an Order into EXACTLY ONE current lifecycle stage bucket.
+ * Guarantees mutually exclusive assignment across all active stages.
+ */
 export function classifyOrderForPipeline(ord, context = {}) {
   const notes = [];
   const statusRaw = String(ord.orderStatus || ord['Order Status'] || '').trim();
@@ -132,9 +134,8 @@ export function classifyOrderForPipeline(ord, context = {}) {
   const deliveries = context.deliveries || [];
 
   const hasDelivery = orderHasCompletedDelivery(ord, deliveries);
-  const hasDispatch = orderHasCompletedDispatch(ord, dispatches);
 
-  // 1. Terminal / Closed
+  // 1. Terminal / Closed / Cancelled
   if (status === 'closed') {
     return { bucket: 'Closed', notes };
   }
@@ -145,74 +146,51 @@ export function classifyOrderForPipeline(ord, context = {}) {
 
   // 2. Delivery completed
   if (hasDelivery || status === 'delivered') {
-    if (!hasDelivery && status === 'delivered') {
-      notes.push('Delivered status without a completed Delivery record');
-    } else if (hasDelivery && status !== 'delivered') {
-      notes.push(`Order status "${statusRaw}" is stale; delivery is completed.`);
-    }
     return { bucket: 'Delivered', notes };
   }
 
-  // 3. Pending Deliveries
-  if (status === 'delivery' || (hasDispatch && !hasDelivery)) {
-    if (!hasDispatch && status === 'delivery') {
-      notes.push('Delivery status without a completed Dispatch record');
-    }
-    if (!hasDelivery && status === 'delivery') {
-      notes.push('Delivery status without a completed Delivery record');
-    }
-    return { bucket: 'Pending Deliveries', notes };
+  // 3. Pending Deliveries / Delivery Stage
+  if (status === 'delivery' || status === 'pending deliveries') {
+    return { bucket: 'Delivery', notes };
   }
 
-  // 4. Dispatch
+  // 4. Dispatch Stage
   if (status === 'dispatch') {
-    const hasRow = dispatches.length > 0;
-    if (!hasRow) {
-      notes.push('Dispatch status without a Dispatch record');
-    }
     return { bucket: 'Dispatch', notes };
   }
 
-  // 5. Payment / Invoice
+  // 5. Payment Stage
   if (status === 'payment') {
-    const invoices = context.invoices || [];
-    const hasInvoice = invoices.length > 0;
-    if (!hasInvoice) {
-      notes.push('Payment status without an Invoice record');
-    }
     return { bucket: 'Payment', notes };
   }
 
+  // 6. Invoice Stage
   if (status === 'invoice') {
     return { bucket: 'Invoice', notes };
   }
 
-  // 6. Pre-invoice
-  if (status === 'material available') {
-    return { bucket: 'Ready for Billing', notes };
+  // 7. Material Required Stage
+  if (status === 'material required' || status === 'mr') {
+    return { bucket: 'Material Required', notes };
   }
 
-  if (status === 'material required') {
-    return { bucket: 'MRs', notes };
-  }
-
-  if (status === 'processing' || status === 'won' || status === 'new' || status === '') {
+  // 8. Processing Stage (default active starting stage)
+  if (status === 'processing' || status === 'won' || status === 'new' || status === 'material available' || status === 'ready for billing' || status === '') {
     return { bucket: 'Processing', notes };
   }
 
-  return { bucket: null, notes, unrecognised: true, statusRaw };
+  return { bucket: 'Processing', notes };
 }
 
 export function computePipeline(orders = [], contextByOrder = {}) {
   const stages = {
     Orders: 0,
     Processing: 0,
-    'Ready for Billing': 0,
-    MRs: 0,
+    'Material Required': 0,
     Invoice: 0,
     Payment: 0,
     Dispatch: 0,
-    'Pending Deliveries': 0,
+    Delivery: 0,
     Delivered: 0,
     Closed: 0,
   };
@@ -230,15 +208,7 @@ export function computePipeline(orders = [], contextByOrder = {}) {
 
     if (res.bucket === 'Cancelled') {
       cancelled++;
-      continue;
-    }
-
-    if (!res.bucket) {
-      unresolved.push({
-        orderId: oid,
-        orderStatus: ord.orderStatus || ord['Order Status'],
-        reason: `Unrecognised lifecycle status "${res.statusRaw}"`,
-      });
+      assignments.set(oid, 'Cancelled');
       continue;
     }
 

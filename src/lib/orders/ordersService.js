@@ -1178,6 +1178,67 @@ export async function recheckOrderStock(orderId, user = 'System') {
 }
 
 /**
+ * Re-checks stock for all active orders currently in "Material Required" status.
+ * Evaluates each order against fresh inventory. If all required materials for an
+ * order are now available, moves the order to "Processing" and auto-resolves its MR.
+ *
+ * Triggered automatically after inventory stock updates (Excel import, refresh, item update).
+ *
+ * Returns { checkedOrders: number, movedOrders: Array<string>, errors: Array<string> }
+ */
+export async function recheckMaterialRequiredOrders(user = 'System') {
+  try {
+    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const mrOrders = rows.filter((r) => {
+      const oid = parseText(r['Order ID']);
+      const st = parseText(r['Order Status']).trim().toLowerCase();
+      return oid !== '' && (st === 'material required' || st === 'mr');
+    });
+
+    if (mrOrders.length === 0) {
+      return { checkedOrders: 0, movedOrders: [], errors: [] };
+    }
+
+    const movedOrders = [];
+    const errors = [];
+
+    for (const row of mrOrders) {
+      const orderId = parseText(row['Order ID']);
+      if (!orderId) continue;
+      try {
+        const result = await recheckOrderStock(orderId, user);
+        if (result.newStatus === LIFECYCLE.PROCESSING && result.orderUpdated) {
+          movedOrders.push(orderId);
+        }
+        if (result.errors && result.errors.length > 0) {
+          errors.push(...result.errors.map((e) => `[${orderId}] ${e}`));
+        }
+      } catch (err) {
+        errors.push(`[${orderId}] ${err.message}`);
+      }
+    }
+
+    if (movedOrders.length > 0) {
+      logActivity({
+        type: 'MR Orders Auto-Rechecked',
+        user,
+        message: `Auto-rechecked ${mrOrders.length} Material Required order(s). ${movedOrders.length} order(s) moved to Processing: ${movedOrders.join(', ')}`,
+        meta: { entityType: 'Orders', department: 'Orders', movedOrders },
+      });
+    }
+
+    return {
+      checkedOrders: mrOrders.length,
+      movedOrders,
+      errors,
+    };
+  } catch (err) {
+    console.warn('[orders] Error rechecking Material Required orders:', err.message);
+    return { checkedOrders: 0, movedOrders: [], errors: [err.message] };
+  }
+}
+
+/**
  * Controlled lifecycle transition for an Order. The ONLY supported way for
  * workflow actions (invoice/payment/dispatch/delivery/cancel) to change
  * Order Status. Validates via the state machine and rejects terminal jumps.

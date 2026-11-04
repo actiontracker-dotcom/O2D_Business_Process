@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { queryInventory, updateInventoryRecord } from '@/lib/inventory/inventoryService';
+import { recheckMaterialRequiredOrders } from '@/lib/orders/ordersService';
 import { serializeRecords } from '@/lib/inventory/serializeRecord';
 import { handleApiError, jsonError, requireAuth, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
 import { logActivity } from '@/lib/activityLog';
@@ -70,7 +71,14 @@ export async function PUT(request) {
       meta: { partNo, fields: Object.keys(updates) },
     });
 
-    return NextResponse.json({ success: true, ...result });
+    let autoRecheck = null;
+    try {
+      autoRecheck = await recheckMaterialRequiredOrders(session.sub || 'System');
+    } catch (err) {
+      console.warn('[inventory/update] Auto stock recheck failed:', err.message);
+    }
+
+    return NextResponse.json({ success: true, ...result, autoRecheck });
   } catch (err) {
     return handleApiError(err);
   }

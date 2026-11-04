@@ -58,19 +58,42 @@ export default function Sidebar({ mobileOpen, onClose }) {
     return items.length > 0 ? { title, items } : null;
   }).filter(Boolean);
 
-  // Every explicit sidebar destination (role-independent). A parent item such as
-  // /orders must not stay active on a nested route that another item owns, e.g.
-  // /orders/material-requests — the more specific destination wins.
-  const allHrefs = sections.flatMap(s => s.items.map(i => i.href));
+  // Collect all sidebar items across allowed sections
+  const allItems = sections.flatMap(s => s.items);
+
+  // Computes the route match score (length of matching prefix/href) for a sidebar item.
+  const getItemMatchScore = (item) => {
+    if (!pathname) return 0;
+    if (item.excludes?.includes(pathname)) return 0;
+
+    let maxScore = 0;
+
+    if (pathname === item.href) {
+      maxScore = Math.max(maxScore, item.href.length);
+    } else if (item.href !== '/dashboard' && pathname.startsWith(`${item.href}/`)) {
+      maxScore = Math.max(maxScore, item.href.length);
+    }
+
+    if (item.activePrefixes) {
+      for (const p of item.activePrefixes) {
+        if (pathname === p) {
+          maxScore = Math.max(maxScore, p.length);
+        } else if (p !== '/dashboard' && pathname.startsWith(`${p}/`)) {
+          maxScore = Math.max(maxScore, p.length);
+        }
+      }
+    }
+
+    return maxScore;
+  };
+
+  // The item with the longest matching route/prefix wins (most specific route active)
+  const maxScoreAcrossAllItems = Math.max(0, ...allItems.map(getItemMatchScore));
 
   const isActive = (item) => {
     if (!pathname) return false;
-    if (item.excludes?.includes(pathname)) return false;
-    if (item.activePrefixes?.some(p => pathname === p || pathname.startsWith(`${p}/`))) return true;
-    if (pathname === item.href) return true;
-    if (item.href === '/dashboard') return false; // exact match only (pre-existing rule)
-    if (!pathname.startsWith(`${item.href}/`)) return false;
-    return !allHrefs.includes(pathname);
+    const score = getItemMatchScore(item);
+    return score > 0 && score === maxScoreAcrossAllItems;
   };
 
   function getModuleIcon(moduleKey) {

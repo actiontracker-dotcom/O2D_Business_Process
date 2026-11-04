@@ -7,6 +7,7 @@ import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter }
 // immediately after mutating, so mutations are never hidden by this TTL.
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const gridCache = new Map(); // sheetName -> { rows, loadedAt }
+const inflightReads = new Map(); // sheetName -> Promise<rows>
 
 // Small in-process mutex so concurrent writes to the same spreadsheet are
 // serialized instead of racing (matches the previous Excel write behavior).
@@ -31,26 +32,36 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
   const cached = gridCache.get(sheetName);
   if (!forceRefresh && isCacheFresh(cached)) return cached.rows;
 
-  const client = await getSheetsClient();
-  const spreadsheetId = getConfiguredSheetId();
-
-  let res;
-  try {
-    res = await client.spreadsheets.values.get({
-      spreadsheetId,
-      range: sheetName,
-      majorDimension: 'ROWS',
-    });
-  } catch (err) {
-    if (err && err.code === 404) {
-      throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
-    }
-    throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${err.message}`, 'READ_FAILED');
+  if (!forceRefresh && inflightReads.has(sheetName)) {
+    return inflightReads.get(sheetName);
   }
 
-  const rows = res.data.values || [];
-  gridCache.set(sheetName, { rows, loadedAt: Date.now() });
-  return rows;
+  const promise = (async () => {
+    try {
+      const client = await getSheetsClient();
+      const spreadsheetId = getConfiguredSheetId();
+      const res = await client.spreadsheets.values.get({
+        spreadsheetId,
+        range: sheetName,
+        majorDimension: 'ROWS',
+      });
+      const rows = res.data.values || [];
+      gridCache.set(sheetName, { rows, loadedAt: Date.now() });
+      return rows;
+    } catch (err) {
+      if (err && err.code === 404) {
+        throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
+      }
+      throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${err.message}`, 'READ_FAILED');
+    } finally {
+      inflightReads.delete(sheetName);
+    }
+  })();
+
+  if (!forceRefresh) {
+    inflightReads.set(sheetName, promise);
+  }
+  return promise;
 }
 
 export function invalidateSheetCache(sheetName) {

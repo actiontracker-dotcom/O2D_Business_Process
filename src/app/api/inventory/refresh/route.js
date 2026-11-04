@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { invalidateCache, loadInventory } from '@/lib/inventory/inventoryService';
+import { recheckMaterialRequiredOrders } from '@/lib/orders/ordersService';
 import { handleApiError, requireModuleAccess, jsonError } from '@/lib/apiHelpers';
 
 /**
@@ -12,9 +13,8 @@ import { handleApiError, requireModuleAccess, jsonError } from '@/lib/apiHelpers
  * updates stock in the Google Spreadsheet to immediately reflect
  * the latest data in the OTD application.
  *
- * The Inventory sheet IS the Logistics stock source — there is no
- * separate logistics table. This endpoint simply invalidates the
- * cache so the next read fetches the latest sheet data.
+ * Automatically triggers a stock re-check for any active Material Required orders
+ * so orders transition to Processing automatically as soon as stock is refreshed.
  */
 export async function POST() {
   const session = requireModuleAccess('inventory');
@@ -23,11 +23,19 @@ export async function POST() {
     invalidateCache();
     const { records } = await loadInventory({ forceRefresh: true });
 
+    let autoRecheck = null;
+    try {
+      autoRecheck = await recheckMaterialRequiredOrders(session.sub || 'System');
+    } catch (err) {
+      console.warn('[inventory/refresh] Auto stock recheck failed:', err.message);
+    }
+
     return NextResponse.json({
       success: true,
       message: 'Inventory cache refreshed from Logistics stock source.',
       totalParts: records.length,
       refreshedAt: new Date().toISOString(),
+      autoRecheck,
     });
   } catch (err) {
     return handleApiError(err);

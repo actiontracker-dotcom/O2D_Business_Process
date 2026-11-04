@@ -4,6 +4,7 @@ import { buildHeaderIndex, mapRowToRecord, parseText } from '@/lib/googleSheets/
 import { replaceSheetGrid } from '@/lib/googleSheets/googleSheetsService';
 import { INVENTORY_SHEET_NAME } from '@/lib/googleSheets/sheetConfig';
 import { invalidateCache } from '@/lib/inventory/inventoryService';
+import { recheckMaterialRequiredOrders } from '@/lib/orders/ordersService';
 import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 import { logActivity } from '@/lib/activityLog';
 
@@ -123,7 +124,20 @@ export async function POST(request) {
         message: `Imported Excel file into ${INVENTORY_SHEET_NAME} tab (${analysis.validCount} valid rows, ${analysis.duplicateCount} duplicate, ${analysis.invalidCount} invalid)`,
         meta: analysis,
       });
-      return NextResponse.json({ success: true, preview: analysis, path: `google-sheet:${INVENTORY_SHEET_NAME}` });
+
+      let autoRecheck = null;
+      try {
+        autoRecheck = await recheckMaterialRequiredOrders(session.sub || 'System Sync');
+      } catch (err) {
+        console.warn('[inventory/import] Auto stock recheck failed:', err.message);
+      }
+
+      return NextResponse.json({
+        success: true,
+        preview: analysis,
+        path: `google-sheet:${INVENTORY_SHEET_NAME}`,
+        autoRecheck,
+      });
     }
 
     return jsonError('Invalid mode. Use "preview" or "confirm".', 400);
