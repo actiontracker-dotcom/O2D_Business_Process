@@ -11,6 +11,8 @@ import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
   assertTransition, lifecycleAfterDelivery, stageForStatus,
 } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
+import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
 // Never reorders or rewrites existing columns — see ensureColumns.
@@ -108,8 +110,9 @@ export async function getOrders({ status } = {}) {
   });
 }
 
-export async function getOrdersPage({ status, search, customer, division, orderStatus, priority, dateFrom, dateTo, page, limit } = {}) {
+export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
   const { list, totalShortFor } = await queryOrders({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
 
   // Apply search + date filters on the status-filtered list. Filtering happens
   // before pagination so only matching records are counted and sliced.
@@ -125,6 +128,7 @@ export async function getOrdersPage({ status, search, customer, division, orderS
           parseText(row['Sales Person']),
           parseText(row['Quotation No']),
           parseText(row['Division']),
+          parseText(row['Order Remark']),
         ]
           .join(' ')
           .toLowerCase();
@@ -143,6 +147,10 @@ export async function getOrdersPage({ status, search, customer, division, orderS
       }
     }
 
+    if (salesPerson && parseText(row['Sales Person']) !== salesPerson) {
+      return false;
+    }
+
     if (division && parseText(row['Division']) !== division) {
       return false;
     }
@@ -155,20 +163,15 @@ export async function getOrdersPage({ status, search, customer, division, orderS
       return false;
     }
 
-    if (dateFrom || dateTo) {
-      // Use the normalized ISO business date (Order Date). Rows without a
-      // usable date cannot belong to the requested range, so exclude them.
-      const orderDate = normalizeExcelDate(row['Order Date']);
-      if (!orderDate) return false;
-      if (dateFrom && orderDate < dateFrom) return false;
-      if (dateTo && orderDate > dateTo) return false;
+    if (!isDateInRange(row['Order Date'] || row['Created Date'], dateFrom, dateTo)) {
+      return false;
     }
 
     return true;
   });
 
   const total = filtered.length;
-  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 20);
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
@@ -178,9 +181,11 @@ export async function getOrdersPage({ status, search, customer, division, orderS
     return { ...order, totalShort, hasShortage: totalShort > 0 };
   });
 
-  // Extract filter options from the filtered orders
-  const divisions = [...new Set(filtered.map((row) => parseText(row['Division'])).filter(Boolean))];
-  const priorities = [...new Set(filtered.map((row) => parseText(row['Priority'])).filter(Boolean))];
+  // Extract filter options from the list
+  const customers = [...new Set(list.map((row) => parseText(row['Customer Name'])).filter(Boolean))];
+  const divisions = [...new Set(list.map((row) => parseText(row['Division'])).filter(Boolean))];
+  const salesPersons = [...new Set(list.map((row) => parseText(row['Sales Person'])).filter(Boolean))];
+  const priorities = [...new Set(list.map((row) => parseText(row['Priority'])).filter(Boolean))];
 
   return {
     data,
@@ -194,7 +199,9 @@ export async function getOrdersPage({ status, search, customer, division, orderS
       hasPreviousPage: safePage > 1,
     },
     filterOptions: {
+      customers,
       divisions,
+      salesPersons,
       priorities,
     },
   };
@@ -221,24 +228,24 @@ async function queryOrders({ status } = {}) {
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
-    if (wanted === 'material required') {
-      // Service-layer rule: lifecycle in pre-invoice stock states AND shortage
-      // (Short Qty > 0). Covers Won/Processing historical + Material Required.
+    if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders' || wanted === 'processing') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        const preInvoice = st === 'won' || st === 'processing' || st === 'material required';
-        return preInvoice && totalShortFor(row) > 0;
+        return st === 'processing' || st === 'material available' || st === 'won';
+      });
+    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'history') {
+      // Return all orders for historical view
+    } else if (wanted === 'material required' || wanted === 'mr') {
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return st === 'material required' || totalShortFor(row) > 0;
       });
     } else if (wanted === 'ready') {
-      // Legacy tab: full stock available, not yet invoiced. 'material available'
-      // is kept here only so historical records stay discoverable — no new
-      // order can enter that status.
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
       });
     } else if (wanted === 'completed') {
-      // Legacy 'Completed' value: any terminal order (Delivered / Closed)
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st === 'delivered' || st === 'closed' || st === 'completed';
@@ -246,6 +253,12 @@ async function queryOrders({ status } = {}) {
     } else {
       list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
+  } else {
+    // Default active view: return active processing orders
+    list = list.filter((row) => {
+      const st = parseText(row['Order Status']).trim().toLowerCase();
+      return st === 'processing' || st === 'material available' || st === 'won';
+    });
   }
 
   list.sort((a, b) => {
@@ -895,6 +908,17 @@ export async function checkOrderStock(orderId, user = 'System') {
         }
       }
     }
+
+    // Material Request workflow sync (idempotent)
+    if (newOrderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      await createMaterialRequest(orderId, user).catch((err) => {
+        console.warn(`[orders] Auto-create MR failed for ${orderId}:`, err.message);
+      });
+    } else if (newOrderStatus === LIFECYCLE.PROCESSING && currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      await resolveMaterialRequestForOrder(orderId, user).catch((err) => {
+        console.warn(`[orders] Auto-resolve MR failed for ${orderId}:`, err.message);
+      });
+    }
   } else {
     errors.push('Order not found in Orders sheet');
   }
@@ -1111,6 +1135,17 @@ export async function recheckOrderStock(orderId, user = 'System') {
           });
         }
       }
+    }
+
+    // Material Request workflow sync (idempotent)
+    if (newOrderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      await createMaterialRequest(orderId, user).catch((err) => {
+        console.warn(`[orders] Auto-create MR failed for ${orderId}:`, err.message);
+      });
+    } else if (newOrderStatus === LIFECYCLE.PROCESSING && currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      await resolveMaterialRequestForOrder(orderId, user).catch((err) => {
+        console.warn(`[orders] Auto-resolve MR failed for ${orderId}:`, err.message);
+      });
     }
   } else {
     errors.push('Order not found in Orders sheet');

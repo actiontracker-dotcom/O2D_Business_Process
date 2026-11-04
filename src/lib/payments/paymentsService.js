@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
 import { createDispatch, getDispatches } from '@/lib/dispatch/dispatchService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -113,17 +114,137 @@ export async function getPayments({ invoiceId, orderId, status } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
+  const activeWanted = !status || ['active', 'active payments', 'payment'].includes(parseText(status).trim().toLowerCase());
+  if (activeWanted) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+      for (const orow of orderRows) {
+        const oid = parseText(orow['Order ID']);
+        const ost = parseText(orow['Order Status']).trim().toLowerCase();
+        if (oid && ost === 'payment' && !existingOrderIds.has(oid)) {
+          list.push({
+            'Payment ID': `PAY-STAGE-${oid}`,
+            'Invoice ID': '',
+            'Order ID': oid,
+            'Customer ID': parseText(orow['Customer ID']),
+            'Invoice Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
+            'Payment Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
+            'Payment Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
+            'Payment Mode': '',
+            'Transaction Reference': '',
+            'Bank': '',
+            'Payment Status': 'Pending',
+            'Verified By': '',
+            'Verification Date': '',
+            'Remark': '',
+            'Created Date': normalizeExcelDate(orow['Created Date']) || parseText(orow['Created Date']) || '',
+          });
+          lifecycleMap.set(oid, 'Payment');
+          if (parseText(orow['Customer Name'])) {
+            customerMap.set(oid, parseText(orow['Customer Name']));
+          }
+        }
+      }
+    } catch { /* best effort */ }
+  }
+
   if (status) {
-    const wanted = parseText(status).trim();
-    list = filterByMasterOrLegacyStatus(
-      list,
-      wanted,
-      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-      (row) => parseText(row['Payment Status'])
-    );
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'active payments' || wanted === 'payment') {
+      list = list.filter((row) => {
+        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
+        return lc === 'payment';
+      });
+    } else if (wanted === 'all' || wanted === 'all payments' || wanted === 'history') {
+      // Return all payments without filtering by stage
+    } else {
+      list = filterByMasterOrLegacyStatus(
+        list,
+        wanted,
+        (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+        (row) => parseText(row['Payment Status'])
+      );
+    }
   }
 
   return list.map((row) => serializePayment(row, lifecycleMap, customerMap));
+}
+
+export async function getPaymentsPage({ status, search, customer, paymentStatus, paymentMode, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const allPayments = await getPayments({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = allPayments.filter((p) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          p.paymentId,
+          p.invoiceId,
+          p.orderId,
+          p.customerId,
+          p.customerName,
+          p.transactionReference,
+          p.bank,
+          p.remark,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(p.customerName || '').toLowerCase().includes(term) && !(p.customerId || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (paymentStatus && (p.paymentStatus || '').toLowerCase() !== paymentStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (paymentMode && (p.paymentMode || '').toLowerCase() !== paymentMode.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(p.paymentDate || p.verificationDate || p.createdDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(allPayments.map((p) => p.customerName).filter(Boolean))];
+  const statuses = [...new Set(allPayments.map((p) => p.paymentStatus).filter(Boolean))];
+  const modes = [...new Set(allPayments.map((p) => p.paymentMode).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      statuses,
+      modes,
+    },
+  };
 }
 
 export async function getPayment(paymentId) {

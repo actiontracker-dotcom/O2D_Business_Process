@@ -12,6 +12,7 @@ export async function GET(request) {
     const status = searchParams.get('status') || undefined;
     const search = searchParams.get('search') || undefined;
     const customer = searchParams.get('customer') || undefined;
+    const salesPerson = searchParams.get('salesPerson') || undefined;
     const division = searchParams.get('division') || undefined;
     const orderStatus = searchParams.get('orderStatus') || undefined;
     const priority = searchParams.get('priority') || undefined;
@@ -20,7 +21,7 @@ export async function GET(request) {
     const dateTo = searchParams.get('dateTo') || undefined;
     const page = parseIntSafe(searchParams.get('page'), 1);
     const limit = parseIntSafe(searchParams.get('limit'), 20);
-    const result = await getOrdersPage({ status, search, customer, division, orderStatus, priority, dateFrom, dateTo, page, limit });
+    const result = await getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo, page, limit });
     return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);

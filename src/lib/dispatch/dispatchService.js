@@ -5,6 +5,7 @@ import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@
 import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrders, getOrderItems } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, lifecycleAfterDelivery, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -77,17 +78,139 @@ export async function getDispatches({ status, orderId, invoiceId } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
+  const activeWanted = !status || ['active', 'active dispatch', 'dispatch'].includes(parseText(status).trim().toLowerCase());
+  if (activeWanted) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+      for (const orow of orderRows) {
+        const oid = parseText(orow['Order ID']);
+        const ost = parseText(orow['Order Status']).trim().toLowerCase();
+        if (oid && ost === 'dispatch' && !existingOrderIds.has(oid)) {
+          list.push({
+            'Dispatch ID': `DSP-STAGE-${oid}`,
+            'Order ID': oid,
+            'Invoice ID': '',
+            'Dispatch Number': `DSP-${oid.slice(-4)}`,
+            'Dispatch Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
+            'Customer ID': parseText(orow['Customer ID']),
+            'Transporter': '',
+            'Vehicle Number': '',
+            'LR Number': '',
+            'Dispatch Qty': parseNumber(orow['Order Value']) || 1,
+            'Dispatch Status': 'Pending',
+            'Dispatch Address': '',
+            'Prepared By': parseText(orow['Created By']),
+            'Approved By': '',
+            'Remark': '',
+          });
+          lifecycleMap.set(oid, 'Dispatch');
+          if (parseText(orow['Customer Name'])) {
+            customerMap.set(oid, parseText(orow['Customer Name']));
+          }
+        }
+      }
+    } catch { /* best effort */ }
+  }
+
   if (status) {
-    const wanted = parseText(status).trim();
-    list = filterByMasterOrLegacyStatus(
-      list,
-      wanted,
-      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-      (row) => parseText(row['Dispatch Status'])
-    );
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'active dispatch' || wanted === 'dispatch') {
+      list = list.filter((row) => {
+        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
+        return lc === 'dispatch';
+      });
+    } else if (wanted === 'all' || wanted === 'all dispatch' || wanted === 'history') {
+      // Return all dispatches without filtering by stage
+    } else {
+      list = filterByMasterOrLegacyStatus(
+        list,
+        wanted,
+        (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+        (row) => parseText(row['Dispatch Status'])
+      );
+    }
   }
 
   return list.map((row) => serializeDispatch(row, lifecycleMap, customerMap));
+}
+
+export async function getDispatchesPage({ status, search, customer, transporter, dispatchStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const allDispatches = await getDispatches({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = allDispatches.filter((d) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          d.dispatchId,
+          d.dispatchNumber,
+          d.orderId,
+          d.invoiceId,
+          d.customerId,
+          d.customerName,
+          d.transporter,
+          d.vehicleNumber,
+          d.lrNumber,
+          d.remark,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(d.customerName || '').toLowerCase().includes(term) && !(d.customerId || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (transporter && (d.transporter || '').toLowerCase() !== transporter.toLowerCase()) {
+      return false;
+    }
+
+    if (dispatchStatus && (d.dispatchStatus || '').toLowerCase() !== dispatchStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(d.dispatchDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(allDispatches.map((d) => d.customerName).filter(Boolean))];
+  const transporters = [...new Set(allDispatches.map((d) => d.transporter).filter(Boolean))];
+  const statuses = [...new Set(allDispatches.map((d) => d.dispatchStatus).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      transporters,
+      statuses,
+    },
+  };
 }
 
 export async function getDispatch(dispatchId) {

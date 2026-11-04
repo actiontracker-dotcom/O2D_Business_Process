@@ -8,6 +8,7 @@ export const PIPELINE_STAGE_LABELS = [
   'Ready for Billing',
   'MRs',
   'Invoice',
+  'Payment',
   'Dispatch',
   'Pending Deliveries',
   'Delivered',
@@ -20,6 +21,7 @@ export const ACTIVE_PIPELINE_STAGES = new Set([
   'Ready for Billing',
   'MRs',
   'Invoice',
+  'Payment',
   'Dispatch',
   'Pending Deliveries',
 ]);
@@ -171,13 +173,17 @@ export function classifyOrderForPipeline(ord, context = {}) {
     return { bucket: 'Dispatch', notes };
   }
 
-  // 5. Invoice / Payment
-  if (status === 'payment' || status === 'invoice') {
+  // 5. Payment / Invoice
+  if (status === 'payment') {
     const invoices = context.invoices || [];
     const hasInvoice = invoices.length > 0;
-    if (!hasInvoice && status === 'payment') {
+    if (!hasInvoice) {
       notes.push('Payment status without an Invoice record');
     }
+    return { bucket: 'Payment', notes };
+  }
+
+  if (status === 'invoice') {
     return { bucket: 'Invoice', notes };
   }
 
@@ -204,6 +210,7 @@ export function computePipeline(orders = [], contextByOrder = {}) {
     'Ready for Billing': 0,
     MRs: 0,
     Invoice: 0,
+    Payment: 0,
     Dispatch: 0,
     'Pending Deliveries': 0,
     Delivered: 0,

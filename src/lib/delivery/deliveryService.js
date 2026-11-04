@@ -5,6 +5,7 @@ import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@
 import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -103,17 +104,136 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
+  const activeWanted = !status || ['active', 'active delivery', 'delivery'].includes(parseText(status).trim().toLowerCase());
+  if (activeWanted) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+      for (const orow of orderRows) {
+        const oid = parseText(orow['Order ID']);
+        const ost = parseText(orow['Order Status']).trim().toLowerCase();
+        if (oid && ost === 'delivery' && !existingOrderIds.has(oid)) {
+          list.push({
+            'Delivery ID': `DLV-STAGE-${oid}`,
+            'Order ID': oid,
+            'Dispatch ID': '',
+            'Customer ID': parseText(orow['Customer ID']),
+            'Delivery Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
+            'Received By': '',
+            'Receiver Contact': '',
+            'POD Number': '',
+            'POD File': '',
+            'Delivery Status': 'Pending',
+            'Delivery Remark': '',
+            'Verified By': '',
+            'Verification Date': '',
+          });
+          lifecycleMap.set(oid, 'Delivery');
+          if (parseText(orow['Customer Name'])) {
+            customerMap.set(oid, parseText(orow['Customer Name']));
+          }
+        }
+      }
+    } catch { /* best effort */ }
+  }
+
   if (status) {
-    const wanted = parseText(status).trim();
-    list = filterByMasterOrLegacyStatus(
-      list,
-      wanted,
-      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-      (row) => parseText(row['Delivery Status'])
-    );
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'active delivery' || wanted === 'delivery') {
+      list = list.filter((row) => {
+        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
+        return lc === 'delivery';
+      });
+    } else if (wanted === 'completed' || wanted === 'delivered' || wanted === 'completed history') {
+      list = list.filter((row) => {
+        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
+        const st = String(parseText(row['Delivery Status']) || '').trim().toLowerCase();
+        return lc === 'delivered' || st === 'completed' || st === 'verified';
+      });
+    } else if (wanted === 'all' || wanted === 'all delivery' || wanted === 'history') {
+      // Return all deliveries without filtering by stage
+    } else {
+      list = filterByMasterOrLegacyStatus(
+        list,
+        wanted,
+        (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+        (row) => parseText(row['Delivery Status'])
+      );
+    }
   }
 
   return list.map((row) => serializeDelivery(row, lifecycleMap, customerMap));
+}
+
+export async function getDeliveriesPage({ status, search, customer, deliveryStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const allDeliveries = await getDeliveries({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = allDeliveries.filter((dlv) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          dlv.deliveryId,
+          dlv.orderId,
+          dlv.dispatchId,
+          dlv.customerId,
+          dlv.customerName,
+          dlv.receivedBy,
+          dlv.receiverContact,
+          dlv.podNumber,
+          dlv.deliveryRemark,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(dlv.customerName || '').toLowerCase().includes(term) && !(dlv.customerId || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (deliveryStatus && (dlv.deliveryStatus || '').toLowerCase() !== deliveryStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(dlv.deliveryDate || dlv.verificationDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(allDeliveries.map((d) => d.customerName).filter(Boolean))];
+  const statuses = [...new Set(allDeliveries.map((d) => d.deliveryStatus).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      statuses,
+    },
+  };
 }
 
 export async function getDelivery(deliveryId) {

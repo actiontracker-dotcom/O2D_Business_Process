@@ -8,6 +8,9 @@ import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates } from '@/lib/utils/datePresets';
+import Pagination from '@/components/tables/Pagination';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -65,33 +68,90 @@ export default function MaterialRequestsPageClient() {
   const [materialRequests, setMaterialRequests] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('All');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [selectedMR, setSelectedMR] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState('');
   const [formData, setFormData] = useState(null);
-  // 'view' = read-only detail card; 'edit' = existing editable MR form.
   const [modalMode, setModalMode] = useState('view');
-  // Right-click context menu state ({ mrId, x, y }) — MR rows only.
   const [contextMenu, setContextMenu] = useState(null);
   const contextMenuRef = useRef(null);
 
-  const loadMaterialRequests = useCallback(async () => {
+  // Filter states
+  const [search, setSearch] = useState('');
+  const [customer, setCustomer] = useState('');
+  const [department, setDepartment] = useState('');
+  const [mrStatus, setMrStatus] = useState('');
+  const [dateRange, setDateRange] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [filterOptions, setFilterOptions] = useState({ customers: [], departments: [], statuses: [] });
+
+  const loadMaterialRequests = useCallback(async (pageNum = 1) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/material-requests');
+      const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
+      if (search) params.set('search', search);
+      if (customer) params.set('customer', customer);
+      if (department) params.set('department', department);
+      if (mrStatus) params.set('status', mrStatus);
+      if (dateRange) params.set('dateRange', dateRange);
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+
+      const res = await fetch(`/api/material-requests?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load material requests');
       setMaterialRequests(json.data || []);
+      setPagination(json.pagination || null);
+      if (json.filterOptions) {
+        setFilterOptions({
+          customers: json.filterOptions.customers || [],
+          departments: json.filterOptions.departments || [],
+          statuses: json.filterOptions.statuses || [],
+        });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [search, customer, department, mrStatus, dateRange, dateFrom, dateTo]);
+
+  useEffect(() => {
+    loadMaterialRequests(page);
+  }, [loadMaterialRequests, page]);
+
+  const handleDateRangeChange = (preset) => {
+    if (preset === 'All' || preset === 'All Time') {
+      setDateRange('All');
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'Custom Date Range' || preset === 'Custom Date') {
+      setDateRange('Custom Date Range');
+    } else {
+      setDateRange(preset);
+      const computed = computePresetDates(preset);
+      setDateFrom(computed.from);
+      setDateTo(computed.to);
+    }
+    setPage(1);
+  };
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setCustomer('');
+    setDepartment('');
+    setMrStatus('');
+    setDateRange('All');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  };
 
   const loadMRDetail = useCallback(async (mrId, mode = 'view') => {
     setModalMode(mode);
@@ -217,16 +277,7 @@ export default function MaterialRequestsPageClient() {
     } catch (_) { /* ignore */ }
   }, [loadMRDetail]);
 
-  const visibleMRs = useMemo(() => {
-    if (!materialRequests) return [];
-    if (activeTab === 'All') return materialRequests;
-    // Mirrors the Orders "Material Required" tab: pre-invoice stages only
-    // (Material Available / later stages are no longer material-required).
-    if (activeTab === 'Material Required') {
-      return materialRequests.filter((mr) => MATERIAL_REQUIRED_TAB.has(mr.orderLifecycle));
-    }
-    return materialRequests.filter((mr) => (mr.orderLifecycle || '') === activeTab);
-  }, [materialRequests, activeTab]);
+  const visibleMRs = materialRequests || [];
 
   const mrItems = selectedMR?.items || [];
   const itemTotals = mrItems.reduce(
@@ -241,34 +292,27 @@ export default function MaterialRequestsPageClient() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                activeTab === tab
-                  ? 'bg-navy-900 text-white'
-                  : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={loadMaterialRequests}
-          className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
-      </div>
+      <CommonFilterBar
+        stageTitle="Material Request Stage"
+        search={search}
+        onSearchChange={(val) => { setSearch(val); setPage(1); }}
+        searchPlaceholder="Search Order ID, Company, Material, Part No..."
+        dateRange={dateRange}
+        onDateRangeChange={handleDateRangeChange}
+        dateFrom={dateFrom}
+        onDateFromChange={(val) => { setDateFrom(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dateTo={dateTo}
+        onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dropdowns={[
+          { key: 'customer', label: 'Company', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
+          { key: 'department', label: 'Department', value: department, onChange: (val) => { setDepartment(val); setPage(1); }, options: filterOptions.departments },
+          { key: 'mrStatus', label: 'Status', value: mrStatus, onChange: (val) => { setMrStatus(val); setPage(1); }, options: filterOptions.statuses },
+        ]}
+        onClearFilters={handleClearFilters}
+        onApplyFilters={() => loadMaterialRequests(1)}
+        onRefresh={() => loadMaterialRequests(page)}
+        loading={loading}
+      />
 
       {error ? (
         <ErrorState message={error} onRetry={loadMaterialRequests} />
@@ -279,7 +323,7 @@ export default function MaterialRequestsPageClient() {
       ) : visibleMRs.length === 0 ? (
         <div className="table-shell">
           <EmptyState
-            title={activeTab === 'All' ? 'No material requests yet' : `No ${activeTab} material requests`}
+            title="No material requests found"
             description="One Material Request is created per Order from the Material Required stage."
           />
         </div>
@@ -288,10 +332,14 @@ export default function MaterialRequestsPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Order Status</th>
-                <th className="px-4 py-3">Request Date</th>
-                <th className="px-4 py-3">Requested By</th>
+                <th className="px-4 py-3">Order ID</th>
+                <th className="px-4 py-3">Company / Customer</th>
+                <th className="px-4 py-3">Order Date</th>
+                <th className="px-4 py-3">Shortage Materials</th>
+                <th className="px-4 py-3 text-right">Required</th>
+                <th className="px-4 py-3 text-right">Available</th>
+                <th className="px-4 py-3 text-right">Shortage</th>
+                <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
@@ -299,37 +347,37 @@ export default function MaterialRequestsPageClient() {
               {visibleMRs.map((mr) => (
                 <tr
                   key={mr.mrId}
-                  className="hover:bg-slate-50"
+                  className="hover:bg-slate-50 cursor-pointer"
+                  onClick={() => loadMRDetail(mr.mrId, 'view')}
                   onContextMenu={(e) => openContextMenu(e, mr.mrId)}
                 >
-                  <td className="px-4 py-3 text-slate-600">{mr.customerName || '—'}</td>
-                  <td className="px-4 py-3">
-                    {mr.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.orderLifecycle))}>
-                        {mr.orderLifecycle}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
+                  <td className="px-4 py-3 font-semibold text-blue-600 whitespace-nowrap">{mr.orderId || mr.mrId}</td>
+                  <td className="px-4 py-3 font-medium text-slate-800">{mr.customerName || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {mr.requestDate ? formatDisplayDate(mr.requestDate) : '—'}
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{mr.requestedBy || '—'}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={mr.description}>
+                    {mr.description || 'Material Shortage'}
+                  </td>
+                  <td className="px-4 py-3 text-right font-medium text-slate-700">{formatNumber(mr.requiredQty)}</td>
+                  <td className="px-4 py-3 text-right font-medium text-slate-700">{formatNumber(mr.availableQty)}</td>
+                  <td className="px-4 py-3 text-right font-bold text-rose-600">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                      {formatNumber(mr.shortQty)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.orderLifecycle || 'Material Required'))}>
+                      {mr.orderLifecycle || mr.status || 'Material Required'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => loadMRDetail(mr.mrId, 'view')}
-                        className={cn(
-                          'flex items-center gap-1 px-2 py-1 text-xs rounded ring-1 ring-inset transition-colors',
-                          mr.detailsCompleted
-                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 font-medium hover:bg-emerald-100 hover:text-emerald-900'
-                            : 'bg-rose-50 text-rose-700 ring-rose-200 font-semibold hover:bg-rose-100 hover:text-rose-900'
-                        )}
-                        title={mr.detailsCompleted
-                          ? 'View MR details — form completed'
-                          : 'View MR details — form incomplete. Right-click the row and choose Edit MR to complete it.'}
+                        className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium transition-colors"
+                        title="View material shortage details"
                       >
                         <Eye size={14} />
                         <span>View</span>
@@ -340,9 +388,17 @@ export default function MaterialRequestsPageClient() {
               ))}
             </tbody>
           </table>
-          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-            {formatNumber(visibleMRs.length)} material request(s)
-          </p>
+          {pagination && pagination.totalPages > 1 && (
+            <div className="border-t border-slate-200 px-4 py-3">
+              <Pagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                total={pagination.total}
+                limit={pagination.limit}
+                onPageChange={(p) => setPage(p)}
+              />
+            </div>
+          )}
         </div>
       )}
 

@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activityLog';
 import { calculateItemAmounts } from '@/lib/invoices/invoiceItemsService';
 import { setOrderLifecycle, getOrders } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -109,17 +110,133 @@ export async function getInvoices({ status, orderId } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
 
+  const activeWanted = !status || ['active', 'active invoices', 'invoice'].includes(parseText(status).trim().toLowerCase());
+  if (activeWanted) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+      for (const orow of orderRows) {
+        const oid = parseText(orow['Order ID']);
+        const ost = parseText(orow['Order Status']).trim().toLowerCase();
+        if (oid && ost === 'invoice' && !existingOrderIds.has(oid)) {
+          list.push({
+            'Invoice ID': `INV-STAGE-${oid}`,
+            'Invoice Number': `INV-${oid.split('-').pop()}`,
+            'Order ID': oid,
+            'Customer ID': parseText(orow['Customer ID']),
+            'Invoice Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
+            'Billing Type': '',
+            'Billing Address': '',
+            'Shipping Address': '',
+            'GST No': '',
+            'Basic Amount': parseNumber(orow['Order Value']),
+            'GST Amount': parseNumber(orow['GST Amount']),
+            'Other Amount': 0,
+            'Discount': 0,
+            'Total Invoice Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
+            'Invoice Status': 'Draft',
+            'Payment Terms': parseText(orow['Payment Terms']),
+            'Created By': parseText(orow['Created By']),
+            'Created Date': normalizeExcelDate(orow['Created Date']) || parseText(orow['Created Date']) || '',
+            'Remark': parseText(orow['Order Remark']),
+          });
+          lifecycleMap.set(oid, 'Invoice');
+          if (parseText(orow['Customer Name'])) {
+            customerMap.set(oid, parseText(orow['Customer Name']));
+          }
+        }
+      }
+    } catch { /* best effort */ }
+  }
+
   if (status) {
-    const wanted = parseText(status).trim();
-    list = filterByMasterOrLegacyStatus(
-      list,
-      wanted,
-      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-      (row) => parseText(row['Invoice Status'])
-    );
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'active invoices' || wanted === 'invoice') {
+      list = list.filter((row) => {
+        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
+        return lc === 'invoice';
+      });
+    } else if (wanted === 'all' || wanted === 'all invoices' || wanted === 'history') {
+      // Return all invoices without filtering by stage
+    } else {
+      list = filterByMasterOrLegacyStatus(
+        list,
+        wanted,
+        (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
+        (row) => parseText(row['Invoice Status'])
+      );
+    }
   }
 
   return list.map((row) => serializeInvoice(row, lifecycleMap, customerMap));
+}
+
+export async function getInvoicesPage({ status, search, customer, invoiceStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const allInvoices = await getInvoices({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = allInvoices.filter((inv) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          inv.invoiceId,
+          inv.invoiceNumber,
+          inv.orderId,
+          inv.customerId,
+          inv.customerName,
+          inv.remark,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(inv.customerName || '').toLowerCase().includes(term) && !(inv.customerId || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (invoiceStatus && (inv.invoiceStatus || '').toLowerCase() !== invoiceStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(inv.invoiceDate || inv.createdDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(allInvoices.map((i) => i.customerName).filter(Boolean))];
+  const statuses = [...new Set(allInvoices.map((i) => i.invoiceStatus).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      statuses,
+    },
+  };
 }
 
 export async function getInvoice(invoiceId) {

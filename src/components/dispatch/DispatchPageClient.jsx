@@ -8,9 +8,12 @@ import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates } from '@/lib/utils/datePresets';
+import Pagination from '@/components/tables/Pagination';
 
 // Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
+const STATUS_TABS = ['Active Dispatch', 'All Dispatch (History)', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -22,7 +25,9 @@ export default function DispatchPageClient() {
   const [dispatches, setDispatches] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('All');
+  const [activeTab, setActiveTab] = useState('Active Dispatch');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [selectedDispatch, setSelectedDispatch] = useState(null);
   const [dispatchDetail, setDispatchDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -30,20 +35,79 @@ export default function DispatchPageClient() {
   const [updateMessage, setUpdateMessage] = useState('');
   const [formData, setFormData] = useState(null);
 
-  const loadDispatches = useCallback(async () => {
+  // Filter states
+  const [search, setSearch] = useState('');
+  const [customer, setCustomer] = useState('');
+  const [transporterFilter, setTransporterFilter] = useState('');
+  const [dispatchStatusFilter, setDispatchStatusFilter] = useState('');
+  const [dateRange, setDateRange] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [filterOptions, setFilterOptions] = useState({ customers: [], transporters: [], statuses: [] });
+
+  const loadDispatches = useCallback(async (pageNum = 1) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/dispatch');
+      const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
+      params.set('status', activeTab === 'Active Dispatch' ? 'active' : 'all');
+      if (search) params.set('search', search);
+      if (customer) params.set('customer', customer);
+      if (transporterFilter) params.set('transporter', transporterFilter);
+      if (dispatchStatusFilter) params.set('dispatchStatus', dispatchStatusFilter);
+      if (dateRange) params.set('dateRange', dateRange);
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+
+      const res = await fetch(`/api/dispatch?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load dispatches');
       setDispatches(json.data || []);
+      setPagination(json.pagination || null);
+      if (json.filterOptions) {
+        setFilterOptions({
+          customers: json.filterOptions.customers || [],
+          transporters: json.filterOptions.transporters || [],
+          statuses: json.filterOptions.statuses || [],
+        });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeTab, search, customer, transporterFilter, dispatchStatusFilter, dateRange, dateFrom, dateTo]);
+
+  useEffect(() => {
+    loadDispatches(page);
+  }, [loadDispatches, page]);
+
+  const handleDateRangeChange = (preset) => {
+    if (preset === 'All' || preset === 'All Time') {
+      setDateRange('All');
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'Custom Date Range' || preset === 'Custom Date') {
+      setDateRange('Custom Date Range');
+    } else {
+      setDateRange(preset);
+      const computed = computePresetDates(preset);
+      setDateFrom(computed.from);
+      setDateTo(computed.to);
+    }
+    setPage(1);
+  };
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setCustomer('');
+    setTransporterFilter('');
+    setDispatchStatusFilter('');
+    setDateRange('All');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  };
 
   const loadDispatchDetail = useCallback(async (dispatchId) => {
     setDetailLoading(true);
@@ -143,41 +207,31 @@ export default function DispatchPageClient() {
     loadDispatches();
   }, [loadDispatches]);
 
-  const visibleDispatches = dispatches?.filter((d) => {
-    if (activeTab === 'All') return true;
-    return d.orderLifecycle === activeTab;
-  }) || [];
+  const visibleDispatches = dispatches || [];
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                activeTab === tab
-                  ? 'bg-navy-900 text-white'
-                  : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={loadDispatches}
-          className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
-      </div>
+      <CommonFilterBar
+        stageTitle="Active Dispatch Stage"
+        search={search}
+        onSearchChange={(val) => { setSearch(val); setPage(1); }}
+        searchPlaceholder="Search Dispatch ID, Order ID, Transporter, LR No, Vehicle..."
+        dateRange={dateRange}
+        onDateRangeChange={handleDateRangeChange}
+        dateFrom={dateFrom}
+        onDateFromChange={(val) => { setDateFrom(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dateTo={dateTo}
+        onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dropdowns={[
+          { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
+          { key: 'transporter', label: 'Transporter', value: transporterFilter, onChange: (val) => { setTransporterFilter(val); setPage(1); }, options: filterOptions.transporters },
+          { key: 'dispatchStatus', label: 'Dispatch Status', value: dispatchStatusFilter, onChange: (val) => { setDispatchStatusFilter(val); setPage(1); }, options: filterOptions.statuses },
+        ]}
+        onClearFilters={handleClearFilters}
+        onApplyFilters={() => loadDispatches(1)}
+        onRefresh={() => loadDispatches(page)}
+        loading={loading}
+      />
 
       {error ? (
         <ErrorState message={error} onRetry={loadDispatches} />
@@ -188,7 +242,7 @@ export default function DispatchPageClient() {
       ) : visibleDispatches.length === 0 ? (
         <div className="table-shell">
           <EmptyState
-            title={activeTab === 'All' ? 'No dispatches yet' : `No ${activeTab} dispatches`}
+            title="No dispatches found"
             description="Dispatches are created from eligible Orders via the Orders or Invoices page."
           />
         </div>
@@ -233,9 +287,17 @@ export default function DispatchPageClient() {
               ))}
             </tbody>
           </table>
-          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-            {formatNumber(visibleDispatches.length)} dispatch(es)
-          </p>
+          {pagination && pagination.totalPages > 1 && (
+            <div className="border-t border-slate-200 px-4 py-3">
+              <Pagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                total={pagination.total}
+                limit={pagination.limit}
+                onPageChange={(p) => setPage(p)}
+              />
+            </div>
+          )}
         </div>
       )}
 

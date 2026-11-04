@@ -1,8 +1,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getPayments, createPayment, getInvoicePaymentSummary } from '@/lib/payments/paymentsService';
-import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
+import { getPayments, getPaymentsPage, createPayment, getInvoicePaymentSummary } from '@/lib/payments/paymentsService';
+import { handleApiError, jsonError, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
 
 export async function GET(request) {
   const session = requireModuleAccess('payment');
@@ -11,14 +11,25 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const invoiceId = searchParams.get('invoiceId') || undefined;
     const status = searchParams.get('status') || undefined;
+    const search = searchParams.get('search') || undefined;
+    const customer = searchParams.get('customer') || undefined;
+    const paymentStatus = searchParams.get('paymentStatus') || undefined;
+    const paymentMode = searchParams.get('paymentMode') || undefined;
+    const dateRange = searchParams.get('dateRange') || undefined;
+    const dateFrom = searchParams.get('dateFrom') || undefined;
+    const dateTo = searchParams.get('dateTo') || undefined;
+    const page = parseIntSafe(searchParams.get('page'), 1);
+    const limit = parseIntSafe(searchParams.get('limit'), 20);
 
     if (invoiceId) {
       const summary = await getInvoicePaymentSummary(invoiceId);
       return NextResponse.json({ data: summary });
     }
 
-    const data = await getPayments({ status });
-    return NextResponse.json({ data, total: data.length });
+    const result = await getPaymentsPage({
+      status, search, customer, paymentStatus, paymentMode, dateRange, dateFrom, dateTo, page, limit
+    });
+    return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);
   }

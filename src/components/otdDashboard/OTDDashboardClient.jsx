@@ -23,6 +23,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { LIFECYCLE_TABS } from '@/lib/orders/orderLifecycle';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import Pagination from '@/components/tables/Pagination';
 
@@ -137,6 +138,7 @@ const PIPELINE_COLORS = {
   'Ready for Billing': 'bg-emerald-500',
   MRs: 'bg-violet-500',
   Invoice: 'bg-blue-500',
+  Payment: 'bg-indigo-500',
   Dispatch: 'bg-cyan-500',
   'Pending Deliveries': 'bg-teal-500',
   Delivered: 'bg-emerald-500',
@@ -264,20 +266,16 @@ function StatusList({ items }) {
 
 export default function OTDDashboardClient() {
   // ---------- Filters ----------
-  // The default date filter is the current calendar month. The dates are
-  // computed up front (local time) and sent to the API so the very first load
-  // is filtered, instead of relying on the backend's fallback range.
-  const [filters, setFilters] = useState(() => {
-    const preset = computePresetDates('This Month');
-    return {
-      customer: '',
-      division: '',
-      orderStatus: '',
-      priority: '',
-      dateFrom: preset.from,
-      dateTo: preset.to,
-      dateRange: 'This Month',
-    };
+  const [filters, setFilters] = useState({
+    search: '',
+    customer: '',
+    salesPerson: '',
+    division: '',
+    orderStatus: '',
+    priority: '',
+    dateFrom: '',
+    dateTo: '',
+    dateRange: 'All',
   });
   const [showFilters, setShowFilters] = useState(false);
   const [dateError, setDateError] = useState(null);
@@ -322,8 +320,14 @@ export default function OTDDashboardClient() {
   };
 
   const handleDateRangeChange = (range) => {
-    const { from, to } = computePresetDates(range);
-    setFilters((prev) => ({ ...prev, dateRange: range, dateFrom: from, dateTo: to }));
+    if (range === 'All' || range === 'All Time') {
+      setFilters((prev) => ({ ...prev, dateRange: 'All', dateFrom: '', dateTo: '' }));
+    } else if (range === 'Custom Date Range' || range === 'Custom Date') {
+      setFilters((prev) => ({ ...prev, dateRange: 'Custom Date Range' }));
+    } else {
+      const { from, to } = computePresetDates(range);
+      setFilters((prev) => ({ ...prev, dateRange: range, dateFrom: from, dateTo: to }));
+    }
     setPage(1);
     setDateError(null);
   };
@@ -331,8 +335,7 @@ export default function OTDDashboardClient() {
   const handleDateChange = (key, value) => {
     setFilters((prev) => {
       const next = { ...prev, [key]: value };
-      // Manual date entry implies a custom range.
-      if (next.dateRange !== 'Custom Date') next.dateRange = 'Custom Date';
+      if (next.dateRange !== 'Custom Date Range') next.dateRange = 'Custom Date Range';
       return next;
     });
     setPage(1);
@@ -340,15 +343,16 @@ export default function OTDDashboardClient() {
   };
 
   const clearFilters = () => {
-    const preset = computePresetDates('This Month');
     setFilters({
+      search: '',
       customer: '',
+      salesPerson: '',
       division: '',
       orderStatus: '',
       priority: '',
-      dateFrom: preset.from,
-      dateTo: preset.to,
-      dateRange: 'This Month',
+      dateFrom: '',
+      dateTo: '',
+      dateRange: 'All',
     });
     setPage(1);
     setDateError(null);
@@ -404,6 +408,7 @@ export default function OTDDashboardClient() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      if (filtersRef.current.search) params.set('search', filtersRef.current.search);
       if (customerRef.current) params.set('customer', customerRef.current);
       if (filtersRef.current.division) params.set('division', filtersRef.current.division);
       if (filtersRef.current.salesPerson) params.set('salesPerson', filtersRef.current.salesPerson);
@@ -491,188 +496,47 @@ export default function OTDDashboardClient() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowFilters(!showFilters)}
-            className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors',
-              showFilters || hasActiveFilters
-                ? 'bg-[#2F6FEB] text-white hover:bg-[#2560cf]'
-                : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
-            )}
-          >
-            <Filter size={14} />
-            Filters
-            {hasActiveFilters && (
-              <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white/25 px-1 text-[10px] font-semibold">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={loadDashboard}
-            className="flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-slate-50"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-            Refresh
-          </button>
-        </div>
       </div>
 
-      {/* Filters panel */}
-      {showFilters && (
-        <div className="card p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-sm font-medium text-slate-700">Filter dashboard</h3>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="flex items-center gap-1 text-xs font-medium text-rose-600 transition-colors hover:text-rose-700"
-              >
-                <X size={12} />
-                Clear all
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs text-slate-500">Customer</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Search customer name..."
-                  value={filters.customer}
-                  onChange={(e) => handleCustomerChange(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-                />
-                {filters.customer && (
-                  <button
-                    type="button"
-                    onClick={clearCustomer}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              <p className="mt-1 text-[10px] text-slate-400">
-                Search by customer name (partial, case-insensitive)
-              </p>
-            </div>
+      <CommonFilterBar
+        stageTitle="OTD Dashboard"
+        search={filters.search}
+        onSearchChange={(val) => { handleFilterChange('search', val); setPage(1); }}
+        searchPlaceholder="Search Order ID, Customer, Sales Executive..."
+        dateRange={filters.dateRange}
+        onDateRangeChange={handleDateRangeChange}
+        dateFrom={filters.dateFrom}
+        onDateFromChange={(val) => { handleDateChange('dateFrom', val); setPage(1); }}
+        dateTo={filters.dateTo}
+        onDateToChange={(val) => { handleDateChange('dateTo', val); setPage(1); }}
+        dropdowns={[
+          { key: 'customer', label: 'Company / Customer', value: filters.customer, onChange: (val) => { handleCustomerChange(val); }, options: data?.filterOptions?.customers || [] },
+          { key: 'division', label: 'Division', value: filters.division, onChange: (val) => { handleFilterChange('division', val); setPage(1); }, options: data?.filterOptions?.divisions || [] },
+          { key: 'orderStatus', label: 'Order Status', value: filters.orderStatus, onChange: (val) => { handleFilterChange('orderStatus', val); setPage(1); }, options: STATUS_TABS.filter((s) => s !== 'All') },
+          { key: 'priority', label: 'Priority', value: filters.priority, onChange: (val) => { handleFilterChange('priority', val); setPage(1); }, options: data?.filterOptions?.priorities || [] },
+        ]}
+        onClearFilters={clearFilters}
+        onApplyFilters={() => loadDashboard()}
+        onRefresh={loadDashboard}
+        loading={loading}
+      />
 
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Date Range</label>
-              <select
-                value={filters.dateRange}
-                onChange={(e) => handleDateRangeChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                {DATE_RANGE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Date From</label>
-              <input
-                type="date"
-                disabled={filters.dateRange !== '' && filters.dateRange !== 'Custom Date'}
-                value={filters.dateFrom}
-                onChange={(e) => handleDateChange('dateFrom', e.target.value)}
-                className={cn(
-                  'w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15',
-                  (filters.dateRange !== '' && filters.dateRange !== 'Custom Date') ? 'bg-slate-50 text-slate-400' : ''
-                )}
-              />
-              <span className="text-[10px] text-slate-400">{filters.dateFrom ? toDMY(filters.dateFrom) : '—'}</span>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Date To</label>
-              <input
-                type="date"
-                disabled={filters.dateRange !== '' && filters.dateRange !== 'Custom Date'}
-                value={filters.dateTo}
-                onChange={(e) => handleDateChange('dateTo', e.target.value)}
-                className={cn(
-                  'w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15',
-                  (filters.dateRange !== '' && filters.dateRange !== 'Custom Date') ? 'bg-slate-50 text-slate-400' : ''
-                )}
-              />
-              <span className="text-[10px] text-slate-400">{filters.dateTo ? toDMY(filters.dateTo) : '—'}</span>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Division</label>
-              <select
-                value={filters.division}
-                onChange={(e) => handleFilterChange('division', e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                <option value="">All Divisions</option>
-                {data?.filterOptions?.divisions?.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Order Status</label>
-              <select
-                value={filters.orderStatus}
-                onChange={(e) => handleFilterChange('orderStatus', e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                <option value="">All Statuses</option>
-                {STATUS_TABS.filter((s) => s !== 'All').map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-slate-500">Priority</label>
-              <select
-                value={filters.priority}
-                onChange={(e) => handleFilterChange('priority', e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-              >
-                <option value="">All Priorities</option>
-                {data?.filterOptions?.priorities?.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {dateError && (
-            <p className="mt-3 text-[10px] text-rose-600">{dateError}</p>
-          )}
-        </div>
-      )}
-
-      {/* Active range chip (only shown when a user-selected date filter exists) */}
-      {filters.dateRange !== '' && (
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span className="font-semibold text-slate-700">Range:</span>
-          <span className="font-medium text-slate-900">
-            {filters.dateRange === 'Custom Date'
-              ? `${filters.dateFrom ? toDMY(filters.dateFrom) : '—'} → ${filters.dateTo ? toDMY(filters.dateTo) : '—'}`
-              : filters.dateRange}
+      {/* Active range chip */}
+      <div className="flex items-center gap-2 text-xs text-slate-500">
+        <span className="font-semibold text-slate-700">Range:</span>
+        <span className="font-medium text-slate-900">
+          {!filters.dateRange || filters.dateRange === 'All' || filters.dateRange === 'All Time'
+            ? 'All'
+            : filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date'
+            ? `${filters.dateFrom ? toDMY(filters.dateFrom) : '—'} → ${filters.dateTo ? toDMY(filters.dateTo) : '—'}`
+            : filters.dateRange}
+        </span>
+        {filters.dateRange !== 'All' && filters.dateRange !== 'All Time' && filters.dateFrom && filters.dateTo && (
+          <span className="text-[10px] text-slate-400">
+            ({toDMY(filters.dateFrom)} → {toDMY(filters.dateTo)})
           </span>
-          {filters.dateRange !== 'Custom Date' && filters.dateFrom && filters.dateTo && (
-            <span className="text-[10px] text-slate-400">
-              ({toDMY(filters.dateFrom)} → {toDMY(filters.dateTo)})
-            </span>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Content */}
       {error && !isDetailView ? (

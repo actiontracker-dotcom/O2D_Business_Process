@@ -7,6 +7,7 @@ import {
 } from '@/lib/googleSheets/sheetHelpers';
 import { stageForStatus } from '@/lib/orders/orderLifecycle';
 import { parseIntSafe } from '@/lib/apiHelpers';
+import { resolveDateRange, isDateInRange, computePresetDates } from '@/lib/utils/datePresets';
 import {
   ACTIVE_PIPELINE_STAGES,
   PIPELINE_STAGE_LABELS,
@@ -15,7 +16,6 @@ import {
   findDuplicateInvoices,
   findDuplicateItems,
   findOrderValueMismatches,
-  isDateInRange,
   isPendingMR,
   isValidISODate,
   isVerifiedPayment,
@@ -129,98 +129,29 @@ function serializeDelivery(row) {
 }
 
 /**
- * Resolves the effective dateFrom / dateTo.
- * - Custom Date (or explicit dates provided): use the provided values.
- * - Any preset range: compute the dates in UTC to avoid timezone off-by-one.
- * Dates are ISO YYYY-MM-DD strings compared inclusively.
- */
-function computePresetDates(dateRange) {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth(); // 0-indexed
-  const date = now.getUTCDate();
-  const weekday = now.getUTCDay(); // 0 = Sunday .. 6 = Saturday
-
-  const toISO = (d) => {
-    const y = d.getUTCFullYear();
-    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const dd = String(d.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${dd}`;
-  };
-
-  const startOfDay = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-
-  let from = null;
-  let to = null;
-
-  switch (dateRange) {
-    case 'Today': {
-      const d = startOfDay(now);
-      from = toISO(d);
-      to = toISO(d);
-      break;
-    }
-    case 'This Week': {
-      // Current calendar week, Monday to Sunday.
-      const daysSinceMonday = (weekday + 6) % 7;
-      const monday = new Date(Date.UTC(year, month, date - daysSinceMonday));
-      const sunday = new Date(Date.UTC(year, month, date + (6 - daysSinceMonday)));
-      from = toISO(monday);
-      to = toISO(sunday);
-      break;
-    }
-    case 'This Month': {
-      from = toISO(new Date(Date.UTC(year, month, 1)));
-      const lastDay = new Date(Date.UTC(year, month + 1, 0));
-      to = toISO(lastDay);
-      break;
-    }
-    case 'This Year': {
-      from = toISO(new Date(Date.UTC(year, 0, 1)));
-      to = toISO(new Date(Date.UTC(year, 11, 31)));
-      break;
-    }
-    case 'Last Month': {
-      const prevMonth = month === 0 ? 11 : month - 1;
-      const prevYear = month === 0 ? year - 1 : year;
-      from = toISO(new Date(Date.UTC(prevYear, prevMonth, 1)));
-      const lastDay = new Date(Date.UTC(prevYear, prevMonth + 1, 0));
-      to = toISO(lastDay);
-      break;
-    }
-    case 'Last Year': {
-      const ly = year - 1;
-      from = toISO(new Date(Date.UTC(ly, 0, 1)));
-      to = toISO(new Date(Date.UTC(ly, 11, 31)));
-      break;
-    }
-    case 'Custom Date':
-    default:
-      from = null;
-      to = null;
-      break;
-  }
-
-  return { from, to };
-}
-
-function resolveDateRange(dateRange, dateFrom, dateTo) {
-  // When explicit dates are provided (Custom Date or frontend-computed preset)
-  // they take precedence. Otherwise compute from the preset.
-  if (dateFrom || dateTo) {
-    return { dateFrom: dateFrom || null, dateTo: dateTo || null };
-  }
-  const preset = computePresetDates(dateRange || 'This Month');
-  return { dateFrom: preset.from, dateTo: preset.to };
-}
-
-/**
  * Non-date filters (customer / division / status / priority) apply to the
  * parent Order for every metric. Date filtering is applied separately because
  * order metrics use Order Date while activity metrics use their own date.
  */
 function matchesDimensionFilters(order, filters) {
   if (!filters) return true;
+
+  if (filters.search) {
+    const term = String(filters.search).trim().toLowerCase();
+    if (term) {
+      const searchable = [
+        order.orderId,
+        order.orderNumber,
+        order.customerName,
+        order.customerId,
+        order.salesPerson,
+        order.division,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!searchable.includes(term)) return false;
+    }
+  }
 
   if (filters.customer) {
     const term = String(filters.customer).trim().toLowerCase();
@@ -231,6 +162,10 @@ function matchesDimensionFilters(order, filters) {
         return false;
       }
     }
+  }
+
+  if (filters.salesPerson && order.salesPerson !== filters.salesPerson) {
+    return false;
   }
 
   if (filters.division && order.division !== filters.division) {
@@ -551,7 +486,9 @@ function getCardRecords(cardType, {
 
 export async function getOTDDashboard(filters = {}) {
   const {
+    search,
     customer,
+    salesPerson,
     division,
     orderStatus,
     priority,
@@ -627,7 +564,7 @@ export async function getOTDDashboard(filters = {}) {
     orderMap
   );
 
-  const filterParams = { customer, division, orderStatus, priority };
+  const filterParams = { search, customer, salesPerson, division, orderStatus, priority };
   const dimensionOrders = orders.filter((order) => matchesDimensionFilters(order, filterParams));
   const dimensionIds = new Set(dimensionOrders.map((order) => order.orderId));
 

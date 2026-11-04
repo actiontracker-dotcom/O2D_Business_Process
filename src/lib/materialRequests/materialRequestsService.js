@@ -5,6 +5,7 @@ import { parseNumber, parseText, normalizeExcelDate } from '@/lib/googleSheets/s
 import { logActivity } from '@/lib/activityLog';
 import { getOrderWithItems } from '@/lib/orders/ordersService';
 import { filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
+import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -115,9 +116,108 @@ async function buildOrderCustomerMap() {
   return { orderCustomerMap, lifecycleMap };
 }
 
+async function getSynthesizedMREntries(existingOrderIds) {
+  const result = [];
+  try {
+    const [orderRows, itemRows] = await Promise.all([
+      getRows(SHEET_NAMES.ORDERS),
+      getRows(SHEET_NAMES.ORDER_ITEMS),
+    ]);
+
+    const itemsByOrder = new Map();
+    for (const irow of itemRows) {
+      const oid = parseText(irow['Order ID']);
+      if (!oid) continue;
+      if (!itemsByOrder.has(oid)) itemsByOrder.set(oid, []);
+      itemsByOrder.get(oid).push(irow);
+    }
+
+    for (const orow of orderRows) {
+      const oid = parseText(orow['Order ID']);
+      if (!oid) continue;
+      const ost = parseText(orow['Order Status']).trim().toLowerCase();
+      const isMRStage = ost.includes('material required');
+      const isPreInvoice = ost === 'processing' || ost === 'won' || ost === 'material available' || isMRStage;
+
+      if (!isPreInvoice) continue;
+      if (existingOrderIds.has(oid)) continue;
+
+      const orderItems = itemsByOrder.get(oid) || [];
+      const shortItems = orderItems.filter((i) => (parseNumber(i['Short Qty']) || 0) > 0);
+
+      if (isMRStage || shortItems.length > 0) {
+        let sumReq = 0;
+        let sumAvail = 0;
+        let sumShort = 0;
+        const partDescs = [];
+
+        const targetItems = shortItems.length > 0 ? shortItems : orderItems;
+        for (const item of targetItems) {
+          const req = parseNumber(item['Required Qty']) || parseNumber(item['Ordered Qty']) || 0;
+          const avail = parseNumber(item['Available Qty']) || 0;
+          const short = parseNumber(item['Short Qty']) || 0;
+          sumReq += req;
+          sumAvail += avail;
+          sumShort += short;
+          const pno = parseText(item['Part No']);
+          const desc = parseText(item['Description']);
+          if (pno || desc) {
+            partDescs.push(`${desc || pno}${short > 0 ? ` (Short: ${short})` : ''}`);
+          }
+        }
+
+        result.push({
+          mrId: `MR-STAGE-${oid}`,
+          orderId: oid,
+          orderItemId: '',
+          customerName: parseText(orow['Customer Name']) || '—',
+          partNo: shortItems[0] ? parseText(shortItems[0]['Part No']) : '',
+          description: partDescs.join(', ') || 'Material Shortage',
+          requiredQty: sumReq,
+          availableQty: sumAvail,
+          shortQty: sumShort,
+          requiredByDate: normalizeExcelDate(orow['Expected Delivery Date']) || parseText(orow['Expected Delivery Date']) || '',
+          requestDate: normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
+          requestedBy: parseText(orow['Created By']) || 'System',
+          department: parseText(orow['Division']) || 'Orders',
+          requestType: 'Purchase',
+          priority: parseText(orow['Priority']) || 'Normal',
+          adminStatus: '',
+          adminRemark: parseText(orow['Order Remark']) || '',
+          approvalDate: '',
+          status: 'Pending',
+          procurementType: 'Purchase',
+          arrangingFrom: '',
+          arrangementOrderNumber: '',
+          arrangementOrderDate: '',
+          deliveryUnder: '',
+          trackingId: '',
+          estimatedTimeArrival: '',
+          detailsCompleted: false,
+          orderLifecycle: 'Material Required',
+          isOrderLevel: true,
+          items: targetItems.map((item) => ({
+            orderItemId: parseText(item['Order Item ID']),
+            partNo: parseText(item['Part No']),
+            description: parseText(item['Description']),
+            hsnCode: parseText(item['HSN Code']),
+            uom: parseText(item['UOM']),
+            requiredQty: parseNumber(item['Required Qty']) || parseNumber(item['Ordered Qty']) || 0,
+            availableQty: parseNumber(item['Available Qty']) || 0,
+            reservedQty: parseNumber(item['Reserved Qty']) || 0,
+            shortQty: parseNumber(item['Short Qty']) || 0,
+            fulfillmentType: parseText(item['Fulfillment Type']),
+          })),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[materialRequests] Could not synthesize MRs from Orders:', err.message);
+  }
+  return result;
+}
+
 export async function getMaterialRequests({ status, orderId } = {}) {
-  // Independent reads: Material_Requests and Orders touch different sheets and
-  // neither depends on the other's result, so they are fetched concurrently.
   const [rows, { orderCustomerMap, lifecycleMap }] = await Promise.all([
     getRows(SHEET_NAMES.MATERIAL_REQUESTS),
     buildOrderCustomerMap(),
@@ -128,23 +228,110 @@ export async function getMaterialRequests({ status, orderId } = {}) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
   }
 
-  if (status) {
-    const wanted = parseText(status).trim();
-    list = filterByMasterOrLegacyStatus(
-      list,
-      wanted,
-      (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-      (row) => parseText(row['Status'])
-    );
+  const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+  const serializedSheetMRs = list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
+  const synthesizedMRs = await getSynthesizedMREntries(existingOrderIds);
+
+  let combined = [...serializedSheetMRs, ...synthesizedMRs];
+
+  if (orderId) {
+    combined = combined.filter((r) => r.orderId === orderId);
   }
 
-  list.sort((a, b) => {
-    const dateA = normalizeExcelDate(a['Request Date']) || '';
-    const dateB = normalizeExcelDate(b['Request Date']) || '';
+  if (status) {
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'material required' || wanted === 'pending') {
+      combined = combined.filter((r) => r.status.toLowerCase() !== 'cancelled' && r.status.toLowerCase() !== 'completed' && (r.orderLifecycle === 'Material Required' || r.shortQty > 0));
+    } else if (wanted === 'all' || wanted === 'history') {
+      // keep all
+    } else {
+      combined = combined.filter((r) => r.status.toLowerCase() === wanted || (r.orderLifecycle || '').toLowerCase() === wanted);
+    }
+  }
+
+  combined.sort((a, b) => {
+    const dateA = normalizeExcelDate(a.requestDate) || '';
+    const dateB = normalizeExcelDate(b.requestDate) || '';
     return dateB.localeCompare(dateA);
   });
 
-  return list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
+  return combined;
+}
+
+export async function getMaterialRequestsPage({ status, search, customer, department, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const allMRs = await getMaterialRequests({ status });
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = allMRs.filter((mr) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          mr.mrId,
+          mr.orderId,
+          mr.customerName,
+          mr.partNo,
+          mr.description,
+          mr.requestedBy,
+          mr.arrangingFrom,
+          mr.trackingId,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(mr.customerName || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (department && (mr.department || '') !== department) {
+      return false;
+    }
+
+    if (status && (mr.status || mr.adminStatus || '').toLowerCase() !== status.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(mr.requestDate || mr.requiredByDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(allMRs.map((m) => m.customerName).filter((c) => c && c !== '—'))];
+  const departments = [...new Set(allMRs.map((m) => m.department).filter(Boolean))];
+  const statuses = [...new Set(allMRs.map((m) => m.status).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      departments,
+      statuses,
+    },
+  };
 }
 
 /**
@@ -154,6 +341,36 @@ export async function getMaterialRequests({ status, orderId } = {}) {
  * and no second stock calculation system).
  */
 export async function getMaterialRequest(mrId) {
+  if (String(mrId || '').startsWith('MR-STAGE-')) {
+    const orderId = mrId.replace('MR-STAGE-', '');
+    try {
+      const orderData = await getOrderWithItems(orderId, { fresh: false });
+      if (orderData && orderData.order) {
+        const { order, items, summary } = orderData;
+        const shortItems = (items || []).filter((i) => (i.shortQty || 0) > 0);
+        const targetItems = shortItems.length > 0 ? shortItems : (items || []);
+        return {
+          mrId,
+          orderId,
+          customerName: order.customerName || '—',
+          requiredQty: summary?.totalRequired || 0,
+          availableQty: summary?.totalAvailable || 0,
+          shortQty: summary?.totalShort || 0,
+          requestDate: order.orderDate || '',
+          requiredByDate: order.expectedDeliveryDate || '',
+          requestedBy: order.createdBy || 'System',
+          department: order.division || 'Orders',
+          priority: order.priority || 'Normal',
+          status: 'Pending',
+          orderLifecycle: 'Material Required',
+          order,
+          items: targetItems,
+          summary,
+        };
+      }
+    } catch (_) { /* fallback */ }
+  }
+
   const rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
   const row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
   if (!row) return null;
@@ -197,12 +414,30 @@ async function findActiveMRByOrder(orderId) {
     if (
       parseText(rowObj['Order ID']) === orderId &&
       parseText(rowObj['Material Request ID']).trim() !== '' &&
-      parseText(rowObj['Status']).toLowerCase() !== 'cancelled'
+      parseText(rowObj['Status']).toLowerCase() !== 'cancelled' &&
+      parseText(rowObj['Status']).toLowerCase() !== 'completed'
     ) {
       return parseText(rowObj['Material Request ID']);
     }
   }
   return '';
+}
+
+/**
+ * Resolves/completes active Material Request for an order when all materials become available.
+ */
+export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
+  const activeMRId = await findActiveMRByOrder(orderId);
+  if (!activeMRId) return { success: true, resolved: false };
+  return await updateMaterialRequest(
+    activeMRId,
+    {
+      Status: 'Completed',
+      'Admin Remark': 'Auto-resolved: all required materials are now available in inventory.',
+      'Details Completed': 'Yes',
+    },
+    user
+  );
 }
 
 /**

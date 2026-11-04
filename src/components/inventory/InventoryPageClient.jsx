@@ -9,6 +9,8 @@ import EditRecordModal from './EditRecordModal';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useInventoryQuery } from '@/hooks/useInventoryQuery';
 import { useSession } from '@/hooks/useSession';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates } from '@/lib/utils/datePresets';
 
 const EMPTY_FILTERS = {};
 
@@ -24,6 +26,11 @@ export default function InventoryPageClient({ endpoint = '/api/inventory', extra
   const { isAdmin } = useSession();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 350);
+  const [dateRange, setDateRange] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [groupFilter, setGroupFilter] = useState('');
+  const [stockStatusFilter, setStockStatusFilter] = useState('');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [sortBy, setSortBy] = useState('partNo');
@@ -38,11 +45,15 @@ export default function InventoryPageClient({ endpoint = '/api/inventory', extra
       sortDir,
       page,
       pageSize: 25,
+      group: groupFilter || undefined,
+      stockStatus: stockStatusFilter || undefined,
+      lastPurchaseFrom: dateFrom || undefined,
+      lastPurchaseTo: dateTo || undefined,
       ...filters,
       ...extraParams,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [debouncedSearch, sortBy, sortDir, page, JSON.stringify(filters), JSON.stringify(extraParams)]
+    [debouncedSearch, sortBy, sortDir, page, groupFilter, stockStatusFilter, dateFrom, dateTo, JSON.stringify(filters), JSON.stringify(extraParams)]
   );
 
   const { data, pagination, loading, error, refetch } = useInventoryQuery(endpoint, params);
@@ -56,37 +67,56 @@ export default function InventoryPageClient({ endpoint = '/api/inventory', extra
     }
   };
 
-  const activeFilterCount = Object.values(filters).filter((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v))).length;
+  const handleDateRangeChange = (preset) => {
+    if (preset === 'All' || preset === 'All Time') {
+      setDateRange('All');
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'Custom Date Range' || preset === 'Custom Date') {
+      setDateRange('Custom Date Range');
+    } else {
+      setDateRange(preset);
+      const computed = computePresetDates(preset);
+      setDateFrom(computed.from);
+      setDateTo(computed.to);
+    }
+    setPage(1);
+  };
+
+  const handleClearAllFilters = () => {
+    setSearch('');
+    setGroupFilter('');
+    setStockStatusFilter('');
+    setDateRange('All');
+    setDateFrom('');
+    setDateTo('');
+    setFilters(EMPTY_FILTERS);
+    setPage(1);
+  };
 
   return (
     <div className="space-y-4">
       {showFilters && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <SearchInput value={search} onChange={(v) => { setSearch(v); setPage(1); }} />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setFilterDrawerOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <Filter size={14} /> Filters {activeFilterCount > 0 && <span className="rounded-full bg-blue-600 px-1.5 text-[10px] text-white">{activeFilterCount}</span>}
-            </button>
-            <button
-              type="button"
-              onClick={refetch}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <RefreshCw size={14} /> Refresh
-            </button>
-            <a
-              href={`/api/inventory/export?format=xlsx&search=${encodeURIComponent(debouncedSearch)}`}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              title={isAdmin ? 'Export to Excel' : 'Admin login required to export'}
-            >
-              <Download size={14} /> Export
-            </a>
-          </div>
-        </div>
+        <CommonFilterBar
+          stageTitle="Inventory Stock"
+          search={search}
+          onSearchChange={(val) => { setSearch(val); setPage(1); }}
+          searchPlaceholder="Search Part No, Material, Description, SKU..."
+          dateRange={dateRange}
+          onDateRangeChange={handleDateRangeChange}
+          dateFrom={dateFrom}
+          onDateFromChange={(val) => { setDateFrom(val); setDateRange('Custom Date Range'); setPage(1); }}
+          dateTo={dateTo}
+          onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
+          dropdowns={[
+            { key: 'group', label: 'Group', value: groupFilter, onChange: (val) => { setGroupFilter(val); setPage(1); }, options: ['Consumables', 'Raw Material', 'Finished Goods', 'Spares'] },
+            { key: 'stockStatus', label: 'Stock Status', value: stockStatusFilter, onChange: (val) => { setStockStatusFilter(val); setPage(1); }, options: ['In Stock', 'Low Stock', 'Out of Stock'] },
+          ]}
+          onClearFilters={handleClearAllFilters}
+          onApplyFilters={() => refetch()}
+          onRefresh={refetch}
+          loading={loading}
+        />
       )}
 
       <InventoryTable

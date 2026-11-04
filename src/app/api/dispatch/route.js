@@ -1,8 +1,8 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getDispatches, createDispatch, checkDispatchEligibility } from '@/lib/dispatch/dispatchService';
-import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
+import { getDispatches, getDispatchesPage, createDispatch, checkDispatchEligibility } from '@/lib/dispatch/dispatchService';
+import { handleApiError, jsonError, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
 
 export async function GET(request) {
   const session = requireModuleAccess('dispatch');
@@ -10,11 +10,20 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || undefined;
-    const orderId = searchParams.get('orderId') || undefined;
-    const invoiceId = searchParams.get('invoiceId') || undefined;
+    const search = searchParams.get('search') || undefined;
+    const customer = searchParams.get('customer') || undefined;
+    const transporter = searchParams.get('transporter') || undefined;
+    const dispatchStatus = searchParams.get('dispatchStatus') || undefined;
+    const dateRange = searchParams.get('dateRange') || undefined;
+    const dateFrom = searchParams.get('dateFrom') || undefined;
+    const dateTo = searchParams.get('dateTo') || undefined;
+    const page = parseIntSafe(searchParams.get('page'), 1);
+    const limit = parseIntSafe(searchParams.get('limit'), 20);
 
-    const data = await getDispatches({ status, orderId, invoiceId });
-    return NextResponse.json({ data, total: data.length });
+    const result = await getDispatchesPage({
+      status, search, customer, transporter, dispatchStatus, dateRange, dateFrom, dateTo, page, limit
+    });
+    return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);
   }

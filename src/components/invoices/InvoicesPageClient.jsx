@@ -8,9 +8,12 @@ import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates } from '@/lib/utils/datePresets';
+import Pagination from '@/components/tables/Pagination';
 
 // Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
+const STATUS_TABS = ['Active Invoices', 'All Invoices (History)', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -30,7 +33,9 @@ export default function InvoicesPageClient() {
   const [invoices, setInvoices] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('All');
+  const [activeTab, setActiveTab] = useState('Active Invoices');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [invoiceDetail, setInvoiceDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -56,20 +61,75 @@ export default function InvoicesPageClient() {
     remark: '',
   });
 
-  const loadInvoices = useCallback(async () => {
+  // Filter states
+  const [search, setSearch] = useState('');
+  const [customer, setCustomer] = useState('');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('');
+  const [dateRange, setDateRange] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [filterOptions, setFilterOptions] = useState({ customers: [], statuses: [] });
+
+  const loadInvoices = useCallback(async (pageNum = 1) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/invoices');
+      const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
+      params.set('status', activeTab === 'Active Invoices' ? 'active' : 'all');
+      if (search) params.set('search', search);
+      if (customer) params.set('customer', customer);
+      if (invoiceStatusFilter) params.set('invoiceStatus', invoiceStatusFilter);
+      if (dateRange) params.set('dateRange', dateRange);
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+
+      const res = await fetch(`/api/invoices?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load invoices');
       setInvoices(json.data || []);
+      setPagination(json.pagination || null);
+      if (json.filterOptions) {
+        setFilterOptions({
+          customers: json.filterOptions.customers || [],
+          statuses: json.filterOptions.statuses || [],
+        });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeTab, search, customer, invoiceStatusFilter, dateRange, dateFrom, dateTo]);
+
+  useEffect(() => {
+    loadInvoices(page);
+  }, [loadInvoices, page]);
+
+  const handleDateRangeChange = (preset) => {
+    if (preset === 'All' || preset === 'All Time') {
+      setDateRange('All');
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'Custom Date Range' || preset === 'Custom Date') {
+      setDateRange('Custom Date Range');
+    } else {
+      setDateRange(preset);
+      const computed = computePresetDates(preset);
+      setDateFrom(computed.from);
+      setDateTo(computed.to);
+    }
+    setPage(1);
+  };
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setCustomer('');
+    setInvoiceStatusFilter('');
+    setDateRange('All');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  };
 
   const loadPaymentSummary = useCallback(async (invoiceId) => {
     try {
@@ -353,7 +413,12 @@ export default function InvoicesPageClient() {
   }, [loadInvoices]);
 
   const visibleInvoices = invoices?.filter((inv) => {
-    if (activeTab === 'All') return true;
+    if (activeTab === 'Active Invoices') {
+      return inv.orderLifecycle === 'Invoice';
+    }
+    if (activeTab === 'All Invoices (History)' || activeTab === 'All') {
+      return true;
+    }
     return inv.orderLifecycle === activeTab;
   }) || [];
 
@@ -379,34 +444,26 @@ export default function InvoicesPageClient() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                activeTab === tab
-                  ? 'bg-navy-900 text-white'
-                  : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={loadInvoices}
-          className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
-      </div>
+      <CommonFilterBar
+        stageTitle="Active Invoices Stage"
+        search={search}
+        onSearchChange={(val) => { setSearch(val); setPage(1); }}
+        searchPlaceholder="Search Invoice Number, Order ID, Company, Customer..."
+        dateRange={dateRange}
+        onDateRangeChange={handleDateRangeChange}
+        dateFrom={dateFrom}
+        onDateFromChange={(val) => { setDateFrom(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dateTo={dateTo}
+        onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dropdowns={[
+          { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
+          { key: 'invoiceStatus', label: 'Invoice Status', value: invoiceStatusFilter, onChange: (val) => { setInvoiceStatusFilter(val); setPage(1); }, options: filterOptions.statuses },
+        ]}
+        onClearFilters={handleClearFilters}
+        onApplyFilters={() => loadInvoices(1)}
+        onRefresh={() => loadInvoices(page)}
+        loading={loading}
+      />
 
       {error ? (
         <ErrorState message={error} onRetry={loadInvoices} />
@@ -417,7 +474,7 @@ export default function InvoicesPageClient() {
       ) : visibleInvoices.length === 0 ? (
         <div className="table-shell">
           <EmptyState
-            title={activeTab === 'All' ? 'No invoices yet' : `No ${activeTab} invoices`}
+            title="No invoices found"
             description="Invoices are created from Orders when all items are Ready for billing."
           />
         </div>
@@ -470,9 +527,17 @@ export default function InvoicesPageClient() {
               ))}
             </tbody>
           </table>
-          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-            {formatNumber(visibleInvoices.length)} invoice(s)
-          </p>
+          {pagination && pagination.totalPages > 1 && (
+            <div className="border-t border-slate-200 px-4 py-3">
+              <Pagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                total={pagination.total}
+                limit={pagination.limit}
+                onPageChange={(p) => setPage(p)}
+              />
+            </div>
+          )}
         </div>
       )}
 

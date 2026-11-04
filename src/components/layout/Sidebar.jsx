@@ -22,7 +22,7 @@ const ICON_MAP = {
 };
 
 const SECTION_ORDER = [
-  { title: 'OTD', modules: ['otd', 'order'] },
+  { title: 'OTD', modules: ['otd', 'order', 'materialRequest'] },
   { title: 'FULFILLMENT', modules: ['invoice', 'payment', 'dispatch', 'delivery'] },
   { title: 'INVENTORY', modules: ['inventory'] },
   { title: 'ADMINISTRATION', modules: ['admin'] },
@@ -77,6 +77,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
     const icons = {
       otd: 'LayoutDashboard',
       order: 'ShoppingBag',
+      materialRequest: 'ClipboardList',
       invoice: 'FileText',
       payment: 'CreditCard',
       dispatch: 'Truck',

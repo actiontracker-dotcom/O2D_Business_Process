@@ -8,9 +8,12 @@ import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
+import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates } from '@/lib/utils/datePresets';
+import Pagination from '@/components/tables/Pagination';
 
 // Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
+const STATUS_TABS = ['Active Payments', 'All Payments (History)', ...LIFECYCLE_TABS];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -22,7 +25,9 @@ export default function PaymentsPageClient() {
   const [payments, setPayments] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('All');
+  const [activeTab, setActiveTab] = useState('Active Payments');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
   const [paymentDetail, setPaymentDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -31,20 +36,79 @@ export default function PaymentsPageClient() {
   const [formData, setFormData] = useState(null);
   const [verifying, setVerifying] = useState(false);
 
-  const loadPayments = useCallback(async () => {
+  // Filter states
+  const [search, setSearch] = useState('');
+  const [customer, setCustomer] = useState('');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
+  const [paymentModeFilter, setPaymentModeFilter] = useState('');
+  const [dateRange, setDateRange] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [filterOptions, setFilterOptions] = useState({ customers: [], statuses: [], modes: [] });
+
+  const loadPayments = useCallback(async (pageNum = 1) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/payments');
+      const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
+      params.set('status', activeTab === 'Active Payments' ? 'active' : 'all');
+      if (search) params.set('search', search);
+      if (customer) params.set('customer', customer);
+      if (paymentStatusFilter) params.set('paymentStatus', paymentStatusFilter);
+      if (paymentModeFilter) params.set('paymentMode', paymentModeFilter);
+      if (dateRange) params.set('dateRange', dateRange);
+      if (dateFrom) params.set('dateFrom', dateFrom);
+      if (dateTo) params.set('dateTo', dateTo);
+
+      const res = await fetch(`/api/payments?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load payments');
       setPayments(json.data || []);
+      setPagination(json.pagination || null);
+      if (json.filterOptions) {
+        setFilterOptions({
+          customers: json.filterOptions.customers || [],
+          statuses: json.filterOptions.statuses || [],
+          modes: json.filterOptions.modes || [],
+        });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeTab, search, customer, paymentStatusFilter, paymentModeFilter, dateRange, dateFrom, dateTo]);
+
+  useEffect(() => {
+    loadPayments(page);
+  }, [loadPayments, page]);
+
+  const handleDateRangeChange = (preset) => {
+    if (preset === 'All' || preset === 'All Time') {
+      setDateRange('All');
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'Custom Date Range' || preset === 'Custom Date') {
+      setDateRange('Custom Date Range');
+    } else {
+      setDateRange(preset);
+      const computed = computePresetDates(preset);
+      setDateFrom(computed.from);
+      setDateTo(computed.to);
+    }
+    setPage(1);
+  };
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setCustomer('');
+    setPaymentStatusFilter('');
+    setPaymentModeFilter('');
+    setDateRange('All');
+    setDateFrom('');
+    setDateTo('');
+    setPage(1);
+  };
 
   const loadPaymentDetail = useCallback(async (paymentId) => {
     setDetailLoading(true);
@@ -179,41 +243,31 @@ export default function PaymentsPageClient() {
     loadPayments();
   }, [loadPayments]);
 
-  const visiblePayments = payments?.filter((p) => {
-    if (activeTab === 'All') return true;
-    return p.orderLifecycle === activeTab;
-  }) || [];
+  const visiblePayments = payments || [];
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setActiveTab(tab)}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                activeTab === tab
-                  ? 'bg-navy-900 text-white'
-                  : 'bg-white text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50'
-              )}
-            >
-              {tab}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={loadPayments}
-          className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-slate-50"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
-      </div>
+      <CommonFilterBar
+        stageTitle="Active Payments Stage"
+        search={search}
+        onSearchChange={(val) => { setSearch(val); setPage(1); }}
+        searchPlaceholder="Search Payment ID, Invoice ID, Order ID, Company, Ref..."
+        dateRange={dateRange}
+        onDateRangeChange={handleDateRangeChange}
+        dateFrom={dateFrom}
+        onDateFromChange={(val) => { setDateFrom(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dateTo={dateTo}
+        onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
+        dropdowns={[
+          { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
+          { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: filterOptions.statuses },
+          { key: 'paymentMode', label: 'Payment Mode', value: paymentModeFilter, onChange: (val) => { setPaymentModeFilter(val); setPage(1); }, options: filterOptions.modes },
+        ]}
+        onClearFilters={handleClearFilters}
+        onApplyFilters={() => loadPayments(1)}
+        onRefresh={() => loadPayments(page)}
+        loading={loading}
+      />
 
       {error ? (
         <ErrorState message={error} onRetry={loadPayments} />
@@ -224,7 +278,7 @@ export default function PaymentsPageClient() {
       ) : visiblePayments.length === 0 ? (
         <div className="table-shell">
           <EmptyState
-            title={activeTab === 'All' ? 'No payments yet' : `No ${activeTab} payments`}
+            title="No payments found"
             description="Payments are recorded against Invoices from the Invoice detail page."
           />
         </div>
@@ -273,9 +327,17 @@ export default function PaymentsPageClient() {
               ))}
             </tbody>
           </table>
-          <p className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-            {formatNumber(visiblePayments.length)} payment(s)
-          </p>
+          {pagination && pagination.totalPages > 1 && (
+            <div className="border-t border-slate-200 px-4 py-3">
+              <Pagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                total={pagination.total}
+                limit={pagination.limit}
+                onPageChange={(p) => setPage(p)}
+              />
+            </div>
+          )}
         </div>
       )}
 
