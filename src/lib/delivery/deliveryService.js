@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
@@ -42,13 +42,18 @@ async function buildLifecycleMap(orderIds) {
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
-    for (const r of rows) {
-      const oid = parseText(r['Order ID']);
+    for (const rowArray of dataRows) {
+      const rowObj = {};
+      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+        if (original) rowObj[original] = rowArray[colIndex];
+        if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
+      });
+      const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
       if (oid && wanted.has(oid)) {
-        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
-        const cname = parseText(r['Customer Name']);
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(rowObj['Order Status'] || rowObj['order status'])));
+        const cname = parseText(rowObj['Customer Name'] || rowObj['customer name']);
         if (cname) customerMap.set(oid, cname);
       }
     }
@@ -85,8 +90,16 @@ function serializeDocument(row) {
 }
 
 export async function getDeliveries({ status, orderId, dispatchId } = {}) {
-  const rows = await getRows(SHEET_NAMES.DELIVERY);
-  let list = rows.filter((r) => String(r['Delivery ID'] || '').trim() !== '');
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.DELIVERY);
+  const rows = dataRows.map((r) => {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+      if (original) obj[original] = r[colIndex];
+      if (baseNormalized) obj[baseNormalized] = r[colIndex];
+    });
+    return obj;
+  });
+  let list = rows.filter((r) => String(r['Delivery ID'] || r['delivery id'] || '').trim() !== '');
 
   if (orderId) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
@@ -104,45 +117,13 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
-  const activeWanted = !status || ['active', 'active delivery', 'delivery'].includes(parseText(status).trim().toLowerCase());
-  if (activeWanted) {
-    try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
-      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-      for (const orow of orderRows) {
-        const oid = parseText(orow['Order ID']);
-        const ost = parseText(orow['Order Status']).trim().toLowerCase();
-        if (oid && ost === 'delivery' && !existingOrderIds.has(oid)) {
-          list.push({
-            'Delivery ID': `DLV-STAGE-${oid}`,
-            'Order ID': oid,
-            'Dispatch ID': '',
-            'Customer ID': parseText(orow['Customer ID']),
-            'Delivery Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
-            'Received By': '',
-            'Receiver Contact': '',
-            'POD Number': '',
-            'POD File': '',
-            'Delivery Status': 'Pending',
-            'Delivery Remark': '',
-            'Verified By': '',
-            'Verification Date': '',
-          });
-          lifecycleMap.set(oid, 'Delivery');
-          if (parseText(orow['Customer Name'])) {
-            customerMap.set(oid, parseText(orow['Customer Name']));
-          }
-        }
-      }
-    } catch { /* best effort */ }
-  }
-
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active delivery' || wanted === 'delivery') {
       list = list.filter((row) => {
         const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        return lc === 'delivery';
+        const st = String(parseText(row['Delivery Status']) || '').trim().toLowerCase();
+        return lc === 'delivery' || st === 'pending';
       });
     } else if (wanted === 'completed' || wanted === 'delivered' || wanted === 'completed history') {
       list = list.filter((row) => {
@@ -273,10 +254,21 @@ export async function checkDeliveryEligibility(dispatchId) {
   const orderId = parseText(dispatchRow['Order ID']);
   if (orderId) {
     try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
-      const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
+      const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+      let orderRow = null;
+      for (const r of dataRows) {
+        const obj = {};
+        headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+          if (original) obj[original] = r[colIndex];
+          if (baseNormalized) obj[baseNormalized] = r[colIndex];
+        });
+        if (parseText(obj['Order ID'] || obj['order id']) === orderId) {
+          orderRow = obj;
+          break;
+        }
+      }
       if (orderRow) {
-        const orderStatus = normalizeLifecycle(parseText(orderRow['Order Status']));
+        const orderStatus = normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status']));
         if (isTerminal(orderStatus)) {
           errors.push(`Order is ${orderStatus}`);
         } else if (orderStatus !== LIFECYCLE.DELIVERY) {

@@ -15,6 +15,7 @@ import {
   computePipeline,
   isPendingMR,
   isVerifiedPayment,
+  orderHasCompletedDelivery,
   roundMoney,
   sumVerifiedPayments,
 } from './otdMetrics.mjs';
@@ -212,7 +213,14 @@ function buildContextByOrder(orders, itemsByOrder, mrsByOrder, invoicesByOrder, 
   return context;
 }
 
-function getCardRecords(cardType, { orderCohort, pipelineAssignments }) {
+function getCardRecords(cardType, {
+  orderCohort,
+  cohortInvoices = [],
+  cohortPayments = [],
+  cohortDispatches = [],
+  cohortDeliveries = [],
+  pipelineAssignments,
+}) {
   const inStage = (stage) =>
     orderCohort.filter((order) => pipelineAssignments.get(order.orderId) === stage);
 
@@ -221,9 +229,7 @@ function getCardRecords(cardType, { orderCohort, pipelineAssignments }) {
       return [...orderCohort];
     case 'pendingOrders':
       return orderCohort.filter((order) =>
-        ['Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery'].includes(
-          pipelineAssignments.get(order.orderId)
-        )
+        ['Processing', 'Material Required'].includes(pipelineAssignments.get(order.orderId))
       );
     case 'processing':
       return inStage('Processing');
@@ -232,20 +238,23 @@ function getCardRecords(cardType, { orderCohort, pipelineAssignments }) {
       return inStage('Material Required');
     case 'invoice':
     case 'pendingInvoices':
-      return inStage('Invoice');
+      return [...cohortInvoices];
     case 'payment':
     case 'outstandingPayments':
-      return inStage('Payment');
+      return [...cohortPayments];
     case 'dispatch':
     case 'readyForDispatch':
     case 'dispatchedOrders':
-      return inStage('Dispatch');
+      return [...cohortDispatches];
     case 'delivery':
     case 'pendingDeliveries':
-      return inStage('Delivery');
+      return [...cohortDeliveries];
     case 'delivered':
     case 'deliveredOrders':
-      return inStage('Delivered');
+      return cohortDeliveries.filter((d) => {
+        const st = String(d.deliveryStatus || d['Delivery Status'] || '').trim().toLowerCase();
+        return st === 'completed' || st === 'delivered' || st === 'verified';
+      });
     case 'closed':
     case 'closedOrders':
       return [...inStage('Closed'), ...inStage('Cancelled')];
@@ -347,6 +356,11 @@ export async function getOTDDashboard(filters = {}) {
   const cohortItems = items.filter((item) => orderCohortIds.has(item.orderId));
   const cohortMRs = mrs.filter((mr) => orderCohortIds.has(mr.orderId));
   const cohortInvoices = invoices.filter((invoice) => orderCohortIds.has(invoice.orderId));
+  const cohortPayments = payments.filter(
+    (payment) =>
+      (payment.orderId && orderCohortIds.has(payment.orderId)) ||
+      (payment.invoiceId && cohortInvoices.some((inv) => inv.invoiceId === payment.invoiceId))
+  );
   const cohortDispatches = dispatches.filter((dispatch) => orderCohortIds.has(dispatch.orderId));
   const cohortDeliveries = deliveries.filter((delivery) => orderCohortIds.has(delivery.orderId));
 
@@ -373,11 +387,11 @@ export async function getOTDDashboard(filters = {}) {
   const totalOrders = orderCohort.length;
   const processing = stageCount('Processing');
   const materialRequired = stageCount('Material Required');
-  const invoice = stageCount('Invoice');
-  const payment = stageCount('Payment');
-  const dispatch = stageCount('Dispatch');
-  const delivery = stageCount('Delivery');
-  const delivered = stageCount('Delivered');
+  const invoice = cohortInvoices.length;
+  const payment = cohortPayments.length;
+  const dispatch = cohortDispatches.length;
+  const delivery = cohortDeliveries.length;
+  const delivered = cohortDeliveries.filter(orderHasCompletedDelivery).length;
   const closed = stageCount('Closed');
   const cancelled = pipeline.cancelled;
 
@@ -449,6 +463,10 @@ export async function getOTDDashboard(filters = {}) {
   if (cardType) {
     const allRecords = getCardRecords(cardType, {
       orderCohort,
+      cohortInvoices,
+      cohortPayments,
+      cohortDispatches,
+      cohortDeliveries,
       pipelineAssignments: pipeline.assignments,
     });
 

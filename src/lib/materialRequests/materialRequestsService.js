@@ -232,11 +232,7 @@ export async function getMaterialRequests({ status, orderId } = {}) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
   }
 
-  const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-  const serializedSheetMRs = list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
-  const synthesizedMRs = await getSynthesizedMREntries(existingOrderIds);
-
-  let combined = [...serializedSheetMRs, ...synthesizedMRs];
+  let combined = list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
 
   if (orderId) {
     combined = combined.filter((r) => r.orderId === orderId);

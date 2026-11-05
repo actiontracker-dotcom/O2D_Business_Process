@@ -22,6 +22,27 @@ function todayISODate() {
   return d.toISOString().slice(0, 10);
 }
 
+function currentKolkataTimestamp() {
+  const now = new Date();
+  const options = {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  };
+  const formatter = new Intl.DateTimeFormat('en-GB', options);
+  const parts = formatter.formatToParts(now);
+  const partMap = {};
+  parts.forEach(({ type, value }) => {
+    partMap[type] = value;
+  });
+  return `${partMap.day}/${partMap.month}/${partMap.year} ${partMap.hour}:${partMap.minute}:${partMap.second}`;
+}
+
 function serializeInvoice(row, lifecycleMap, customerMap) {
   const orderId = parseText(row['Order ID']);
   const lifecycle = lifecycleMap?.get(orderId) || '';
@@ -45,7 +66,7 @@ function serializeInvoice(row, lifecycleMap, customerMap) {
     invoiceStatus: parseText(row['Invoice Status']) || 'Draft',
     paymentTerms: parseText(row['Payment Terms']),
     createdBy: parseText(row['Created By']),
-    createdDate: normalizeExcelDate(row['Created Date']) || parseText(row['Created Date']) || '',
+    createdDate: parseText(row['Created Date'] || row['created date']) || '',
     remark: parseText(row['Remark']),
     // Common Order lifecycle resolved via Order ID (single source of truth)
     orderLifecycle: lifecycle || undefined,
@@ -95,8 +116,16 @@ function serializeOrder(row) {
 }
 
 export async function getInvoices({ status, orderId } = {}) {
-  const rows = await getRows(SHEET_NAMES.INVOICES);
-  let list = rows.filter((r) => String(r['Invoice ID'] || '').trim() !== '');
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES);
+  const rows = dataRows.map((r) => {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+      if (original) obj[original] = r[colIndex];
+      if (baseNormalized) obj[baseNormalized] = r[colIndex];
+    });
+    return obj;
+  });
+  let list = rows.filter((r) => String(r['Invoice ID'] || r['invoice id'] || '').trim() !== '');
 
   if (orderId) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
@@ -109,45 +138,6 @@ export async function getInvoices({ status, orderId } = {}) {
   });
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-
-  const activeWanted = !status || ['active', 'active invoices', 'invoice'].includes(parseText(status).trim().toLowerCase());
-  if (activeWanted) {
-    try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
-      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-      for (const orow of orderRows) {
-        const oid = parseText(orow['Order ID']);
-        const ost = parseText(orow['Order Status']).trim().toLowerCase();
-        if (oid && ost === 'invoice' && !existingOrderIds.has(oid)) {
-          list.push({
-            'Invoice ID': `INV-STAGE-${oid}`,
-            'Invoice Number': `INV-${oid.split('-').pop()}`,
-            'Order ID': oid,
-            'Customer ID': parseText(orow['Customer ID']),
-            'Invoice Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
-            'Billing Type': '',
-            'Billing Address': '',
-            'Shipping Address': '',
-            'GST No': '',
-            'Basic Amount': parseNumber(orow['Order Value']),
-            'GST Amount': parseNumber(orow['GST Amount']),
-            'Other Amount': 0,
-            'Discount': 0,
-            'Total Invoice Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
-            'Invoice Status': 'Draft',
-            'Payment Terms': parseText(orow['Payment Terms']),
-            'Created By': parseText(orow['Created By']),
-            'Created Date': normalizeExcelDate(orow['Created Date']) || parseText(orow['Created Date']) || '',
-            'Remark': parseText(orow['Order Remark']),
-          });
-          lifecycleMap.set(oid, 'Invoice');
-          if (parseText(orow['Customer Name'])) {
-            customerMap.set(oid, parseText(orow['Customer Name']));
-          }
-        }
-      }
-    } catch { /* best effort */ }
-  }
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
@@ -391,7 +381,7 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
     'Invoice Status': 'Draft',
     'Payment Terms': order.paymentTerms,
     'Created By': user,
-    'Created Date': today,
+    'Created Date': currentKolkataTimestamp(),
     'Remark': '',
   };
 
@@ -552,6 +542,49 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
     'Invoice Status': 'Sent',
     'Remark': parseText(row['Remark']) || '',
   });
+
+  // Idempotently create real Payments record
+  try {
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS);
+    let existingPayment = false;
+    for (const r of dataRows) {
+      const rowObj = {};
+      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+        if (original) rowObj[original] = r[colIndex];
+        if (baseNormalized) rowObj[baseNormalized] = r[colIndex];
+      });
+      const invId = parseText(rowObj['Invoice ID'] || rowObj['invoice id']);
+      const ordId = parseText(rowObj['Order ID'] || rowObj['order id']);
+      if (invId === invoiceId || ordId === invoice.orderId) {
+        existingPayment = true;
+        break;
+      }
+    }
+    if (!existingPayment) {
+      const today = todaySheetDate();
+      const paymentId = await generateId(SHEET_NAMES.PAYMENTS);
+      const paymentRow = {
+        'Payment ID': paymentId,
+        'Invoice ID': invoiceId,
+        'Order ID': invoice.orderId,
+        'Customer ID': invoice.customerId || '',
+        'Invoice Amount': invoice.totalInvoiceAmount || 0,
+        'Payment Amount': invoice.totalInvoiceAmount || 0,
+        'Payment Date': today,
+        'Payment Mode': '',
+        'Transaction Reference': '',
+        'Bank': '',
+        'Payment Status': 'Pending',
+        'Verified By': '',
+        'Verification Date': '',
+        'Remark': '',
+        'Created Date': today,
+      };
+      await appendRows(SHEET_NAMES.PAYMENTS, [paymentRow]);
+    }
+  } catch (err) {
+    console.warn('[invoices] Failed to create payment row:', err.message);
+  }
 
   const life = await setOrderLifecycle(invoice.orderId, LIFECYCLE.PAYMENT, user);
   if (!life.success) {

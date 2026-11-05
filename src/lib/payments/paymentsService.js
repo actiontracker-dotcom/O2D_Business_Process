@@ -45,13 +45,18 @@ async function buildLifecycleMap(orderIds) {
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
-    for (const r of rows) {
-      const oid = parseText(r['Order ID']);
+    for (const rowArray of dataRows) {
+      const rowObj = {};
+      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+        if (original) rowObj[original] = rowArray[colIndex];
+        if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
+      });
+      const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
       if (oid && wanted.has(oid)) {
-        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
-        const cname = parseText(r['Customer Name']);
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(rowObj['Order Status'] || rowObj['order status'])));
+        const cname = parseText(rowObj['Customer Name'] || rowObj['customer name']);
         if (cname) customerMap.set(oid, cname);
       }
     }
@@ -95,8 +100,16 @@ function calculatePaymentStatus(invoiceAmount, payments) {
 }
 
 export async function getPayments({ invoiceId, orderId, status } = {}) {
-  const rows = await getRows(SHEET_NAMES.PAYMENTS);
-  let list = rows.filter((r) => String(r['Payment ID'] || '').trim() !== '');
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS);
+  const rows = dataRows.map((r) => {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+      if (original) obj[original] = r[colIndex];
+      if (baseNormalized) obj[baseNormalized] = r[colIndex];
+    });
+    return obj;
+  });
+  let list = rows.filter((r) => String(r['Payment ID'] || r['payment id'] || r['Invoice ID'] || r['invoice id'] || r['Order ID'] || r['order id'] || '').trim() !== '');
 
   if (invoiceId) {
     list = list.filter((r) => parseText(r['Invoice ID']) === invoiceId);
@@ -114,47 +127,13 @@ export async function getPayments({ invoiceId, orderId, status } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
-  const activeWanted = !status || ['active', 'active payments', 'payment'].includes(parseText(status).trim().toLowerCase());
-  if (activeWanted) {
-    try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
-      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-      for (const orow of orderRows) {
-        const oid = parseText(orow['Order ID']);
-        const ost = parseText(orow['Order Status']).trim().toLowerCase();
-        if (oid && ost === 'payment' && !existingOrderIds.has(oid)) {
-          list.push({
-            'Payment ID': `PAY-STAGE-${oid}`,
-            'Invoice ID': '',
-            'Order ID': oid,
-            'Customer ID': parseText(orow['Customer ID']),
-            'Invoice Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
-            'Payment Amount': parseNumber(orow['Total Order Amount']) || parseNumber(orow['Order Value']) || 0,
-            'Payment Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
-            'Payment Mode': '',
-            'Transaction Reference': '',
-            'Bank': '',
-            'Payment Status': 'Pending',
-            'Verified By': '',
-            'Verification Date': '',
-            'Remark': '',
-            'Created Date': normalizeExcelDate(orow['Created Date']) || parseText(orow['Created Date']) || '',
-          });
-          lifecycleMap.set(oid, 'Payment');
-          if (parseText(orow['Customer Name'])) {
-            customerMap.set(oid, parseText(orow['Customer Name']));
-          }
-        }
-      }
-    } catch { /* best effort */ }
-  }
-
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active payments' || wanted === 'payment') {
       list = list.filter((row) => {
         const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        return lc === 'payment';
+        const st = String(parseText(row['Payment Status']) || '').trim().toLowerCase();
+        return lc === 'payment' || st === 'pending';
       });
     } else if (wanted === 'all' || wanted === 'all payments' || wanted === 'history') {
       // Return all payments without filtering by stage
@@ -389,7 +368,7 @@ export async function updatePayment(paymentId, updates, user = 'System') {
 
   const newStatus = safeUpdates['Payment Status'] || '';
 
-  // Payment verification advances the common Order lifecycle → Dispatch
+  // Payment verification advances the common Order lifecycle → Dispatch & creates real Dispatch record
   if (newStatus && ['verified', 'cleared'].includes(newStatus.toLowerCase())) {
     try {
       const paymentRow = dataRows[rowIndex];
@@ -398,6 +377,7 @@ export async function updatePayment(paymentId, updates, user = 'System') {
         rowObj[original] = paymentRow[colIndex];
       });
       const orderId = parseText(rowObj['Order ID']);
+      const invoiceId = parseText(rowObj['Invoice ID']);
       if (orderId) {
         const orderRows = await getRows(SHEET_NAMES.ORDERS);
         const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
@@ -408,9 +388,11 @@ export async function updatePayment(paymentId, updates, user = 'System') {
             await setOrderLifecycle(orderId, LIFECYCLE.DISPATCH, user);
           }
         }
+        // Idempotently create real Dispatch row
+        await ensureDispatchAfterPaymentVerify({ orderId, invoiceId, paymentId, user });
       }
     } catch (err) {
-      console.warn('[payments] Lifecycle transition failed:', err.message);
+      console.warn('[payments] Lifecycle transition to Dispatch failed:', err.message);
     }
   }
 

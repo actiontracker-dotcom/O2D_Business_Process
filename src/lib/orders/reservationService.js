@@ -270,7 +270,7 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
     itemsUpdatedCount = res.rowsUpdated;
   }
 
-  // 8. Write Order Updates to Orders Sheet
+  // 8. Write Order Updates to Orders Sheet & Sync Material Requests
   let ordersUpdatedCount = 0;
   for (const update of orderUpdates) {
     await updateRow(SHEET_NAMES.ORDERS, update.rowIndex, {
@@ -280,6 +280,17 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       'Updated Date': today,
     });
     ordersUpdatedCount++;
+
+    // Sync Material Request records idempotently
+    try {
+      if (update.newStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+        await createMaterialRequest(update.orderId, user);
+      } else if (update.newStatus === LIFECYCLE.PROCESSING && update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+        await resolveMaterialRequestForOrder(update.orderId, user);
+      }
+    } catch (mrErr) {
+      console.warn(`[reservation] MR sync failed for ${update.orderId}:`, mrErr.message);
+    }
   }
 
   if (itemsUpdatedCount > 0 || ordersUpdatedCount > 0) {

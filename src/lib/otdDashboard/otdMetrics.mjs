@@ -124,12 +124,15 @@ export function orderReadyForDispatch(ord, dispatches = []) {
 /**
  * Classifies an Order into EXACTLY ONE current lifecycle stage bucket.
  * Guarantees mutually exclusive assignment across all active stages.
+ * Stage classification requires actual lifecycle records for child stages.
  */
 export function classifyOrderForPipeline(ord, context = {}) {
   const notes = [];
-  const statusRaw = String(ord.orderStatus || ord['Order Status'] || '').trim();
+  const statusRaw = String(ord.orderStatus || ord['Order Status'] || ord.currentStage || ord['Current Stage'] || '').trim();
   const status = statusRaw.toLowerCase();
 
+  const invoices = context.invoices || [];
+  const payments = context.payments || [];
   const dispatches = context.dispatches || [];
   const deliveries = context.deliveries || [];
 
@@ -145,28 +148,56 @@ export function classifyOrderForPipeline(ord, context = {}) {
   }
 
   // 2. Delivery completed
-  if (hasDelivery || status === 'delivered') {
+  if (hasDelivery) {
+    return { bucket: 'Delivered', notes };
+  }
+  if (status === 'delivered') {
+    if (!hasDelivery) {
+      notes.push(`Delivered status without a completed Delivery record`);
+      if (deliveries.length > 0) return { bucket: 'Delivery', notes };
+      return { bucket: 'Processing', notes };
+    }
     return { bucket: 'Delivered', notes };
   }
 
   // 3. Pending Deliveries / Delivery Stage
-  if (status === 'delivery' || status === 'pending deliveries') {
+  if (deliveries.length > 0) {
     return { bucket: 'Delivery', notes };
+  }
+  if (status === 'delivery' || status === 'pending deliveries') {
+    notes.push(`Order stage is Delivery but no Delivery record exists`);
+    if (dispatches.length > 0) return { bucket: 'Dispatch', notes };
+    return { bucket: 'Processing', notes };
   }
 
   // 4. Dispatch Stage
-  if (status === 'dispatch') {
+  if (dispatches.length > 0) {
     return { bucket: 'Dispatch', notes };
+  }
+  if (status === 'dispatch') {
+    notes.push(`Order stage is Dispatch but no Dispatch record exists`);
+    if (payments.length > 0) return { bucket: 'Payment', notes };
+    if (invoices.length > 0) return { bucket: 'Invoice', notes };
+    return { bucket: 'Processing', notes };
   }
 
   // 5. Payment Stage
-  if (status === 'payment') {
+  if (payments.length > 0) {
     return { bucket: 'Payment', notes };
+  }
+  if (status === 'payment') {
+    notes.push(`Order stage is Payment but no Payments record exists`);
+    if (invoices.length > 0) return { bucket: 'Invoice', notes };
+    return { bucket: 'Processing', notes };
   }
 
   // 6. Invoice Stage
-  if (status === 'invoice') {
+  if (invoices.length > 0) {
     return { bucket: 'Invoice', notes };
+  }
+  if (status === 'invoice') {
+    notes.push(`Order stage is Invoice but no Invoices record exists`);
+    return { bucket: 'Processing', notes };
   }
 
   // 7. Material Required Stage
@@ -174,11 +205,7 @@ export function classifyOrderForPipeline(ord, context = {}) {
     return { bucket: 'Material Required', notes };
   }
 
-  // 8. Processing Stage (default active starting stage)
-  if (status === 'processing' || status === 'won' || status === 'new' || status === 'material available' || status === 'ready for billing' || status === '') {
-    return { bucket: 'Processing', notes };
-  }
-
+  // 8. Processing / Material Available Stage
   return { bucket: 'Processing', notes };
 }
 

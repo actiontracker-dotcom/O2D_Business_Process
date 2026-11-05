@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrders, getOrderItems } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, lifecycleAfterDelivery, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
+import { createDelivery, getDeliveries } from '@/lib/delivery/deliveryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -44,13 +45,18 @@ async function buildLifecycleMap(orderIds) {
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
-    for (const r of rows) {
-      const oid = parseText(r['Order ID']);
+    for (const rowArray of dataRows) {
+      const rowObj = {};
+      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+        if (original) rowObj[original] = rowArray[colIndex];
+        if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
+      });
+      const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
       if (oid && wanted.has(oid)) {
-        lifecycleMap.set(oid, normalizeLifecycle(parseText(r['Order Status'])));
-        const cname = parseText(r['Customer Name']);
+        lifecycleMap.set(oid, normalizeLifecycle(parseText(rowObj['Order Status'] || rowObj['order status'])));
+        const cname = parseText(rowObj['Customer Name'] || rowObj['customer name']);
         if (cname) customerMap.set(oid, cname);
       }
     }
@@ -59,8 +65,16 @@ async function buildLifecycleMap(orderIds) {
 }
 
 export async function getDispatches({ status, orderId, invoiceId } = {}) {
-  const rows = await getRows(SHEET_NAMES.DISPATCH);
-  let list = rows.filter((r) => String(r['Dispatch ID'] || '').trim() !== '');
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.DISPATCH);
+  const rows = dataRows.map((r) => {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+      if (original) obj[original] = r[colIndex];
+      if (baseNormalized) obj[baseNormalized] = r[colIndex];
+    });
+    return obj;
+  });
+  let list = rows.filter((r) => String(r['Dispatch ID'] || r['dispatch id'] || '').trim() !== '');
 
   if (orderId) {
     list = list.filter((r) => parseText(r['Order ID']) === orderId);
@@ -78,47 +92,13 @@ export async function getDispatches({ status, orderId, invoiceId } = {}) {
 
   const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
 
-  const activeWanted = !status || ['active', 'active dispatch', 'dispatch'].includes(parseText(status).trim().toLowerCase());
-  if (activeWanted) {
-    try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
-      const existingOrderIds = new Set(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
-      for (const orow of orderRows) {
-        const oid = parseText(orow['Order ID']);
-        const ost = parseText(orow['Order Status']).trim().toLowerCase();
-        if (oid && ost === 'dispatch' && !existingOrderIds.has(oid)) {
-          list.push({
-            'Dispatch ID': `DSP-STAGE-${oid}`,
-            'Order ID': oid,
-            'Invoice ID': '',
-            'Dispatch Number': `DSP-${oid.slice(-4)}`,
-            'Dispatch Date': normalizeExcelDate(orow['Order Date']) || parseText(orow['Order Date']) || '',
-            'Customer ID': parseText(orow['Customer ID']),
-            'Transporter': '',
-            'Vehicle Number': '',
-            'LR Number': '',
-            'Dispatch Qty': parseNumber(orow['Order Value']) || 1,
-            'Dispatch Status': 'Pending',
-            'Dispatch Address': '',
-            'Prepared By': parseText(orow['Created By']),
-            'Approved By': '',
-            'Remark': '',
-          });
-          lifecycleMap.set(oid, 'Dispatch');
-          if (parseText(orow['Customer Name'])) {
-            customerMap.set(oid, parseText(orow['Customer Name']));
-          }
-        }
-      }
-    } catch { /* best effort */ }
-  }
-
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active dispatch' || wanted === 'dispatch') {
       list = list.filter((row) => {
         const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        return lc === 'dispatch';
+        const st = String(parseText(row['Dispatch Status']) || '').trim().toLowerCase();
+        return lc === 'dispatch' || st === 'pending';
       });
     } else if (wanted === 'all' || wanted === 'all dispatch' || wanted === 'history') {
       // Return all dispatches without filtering by stage
@@ -228,8 +208,19 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
     return { eligible: false, errors: ['Order ID is required'] };
   }
 
-  const orderRows = await getRows(SHEET_NAMES.ORDERS);
-  const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
+  let orderRow = null;
+  for (const r of dataRows) {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+      if (original) obj[original] = r[colIndex];
+      if (baseNormalized) obj[baseNormalized] = r[colIndex];
+    });
+    if (parseText(obj['Order ID'] || obj['order id']) === orderId) {
+      orderRow = obj;
+      break;
+    }
+  }
 
   if (!orderRow) {
     return { eligible: false, errors: ['Order not found'] };
@@ -398,6 +389,15 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
         const orderStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'])) : '';
         if (orderStatus && !isTerminal(orderStatus) && assertTransition(orderStatus, LIFECYCLE.DELIVERY).ok) {
           await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user);
+        }
+        // Idempotently create real Delivery record
+        try {
+          const existingList = await getDeliveries({ dispatchId });
+          if (existingList.length === 0) {
+            await createDelivery({ dispatchId }, user);
+          }
+        } catch (delErr) {
+          console.warn('[dispatch] Could not create Delivery row:', delErr.message);
         }
         // Track dispatched qty on Order_Items (partial fulfillment).
         // Allocation logic unchanged; all rows are verified by Order Item ID

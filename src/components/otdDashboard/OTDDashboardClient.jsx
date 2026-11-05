@@ -103,12 +103,12 @@ const CARDS = [
   { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600', recordType: 'orders' },
   { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
   { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600', recordType: 'orders' },
-  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600', recordType: 'orders' },
-  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-amber-50 text-amber-600', recordType: 'orders' },
-  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'orders' },
-  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600', recordType: 'orders' },
-  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
-  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600', recordType: 'orders' },
+  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600', recordType: 'invoices' },
+  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-amber-50 text-amber-600', recordType: 'payments' },
+  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'dispatches' },
+  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600', recordType: 'deliveries' },
+  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'deliveries' },
+  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-[#2F6FEB]/10 text-slate-600', recordType: 'orders' },
   { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
 ];
 
@@ -172,14 +172,34 @@ const DETAIL_COLUMNS = {
     { key: 'status', label: 'Status' },
   ],
   invoices: [
+    { key: 'invoiceNumber', label: 'Invoice No' },
+    { key: 'customerName', label: 'Customer' },
     { key: 'invoiceDate', label: 'Invoice Date', format: 'date' },
     { key: 'totalInvoiceAmount', label: 'Total Amount', format: 'currency' },
-    { key: 'verifiedPaidAmount', label: 'Paid', format: 'currency' },
-    { key: 'outstanding', label: 'Balance', format: 'currency' },
     { key: 'invoiceStatus', label: 'Status' },
   ],
+  payments: [
+    { key: 'paymentId', label: 'Payment ID' },
+    { key: 'customerName', label: 'Customer' },
+    { key: 'paymentDate', label: 'Payment Date', format: 'date' },
+    { key: 'paymentAmount', label: 'Amount', format: 'currency' },
+    { key: 'paymentMode', label: 'Mode' },
+    { key: 'paymentStatus', label: 'Status' },
+  ],
+  dispatches: [
+    { key: 'dispatchNumber', label: 'Dispatch No' },
+    { key: 'customerName', label: 'Customer' },
+    { key: 'dispatchDate', label: 'Dispatch Date', format: 'date' },
+    { key: 'transporter', label: 'Transporter' },
+    { key: 'dispatchQty', label: 'Qty' },
+    { key: 'dispatchStatus', label: 'Status' },
+  ],
   deliveries: [
+    { key: 'deliveryId', label: 'Delivery ID' },
+    { key: 'customerName', label: 'Customer' },
     { key: 'deliveryDate', label: 'Delivery Date', format: 'date' },
+    { key: 'receivedBy', label: 'Received By' },
+    { key: 'podNumber', label: 'POD No' },
     { key: 'deliveryStatus', label: 'Status' },
   ],
 };
@@ -793,8 +813,8 @@ export default function OTDDashboardClient() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {detailRecords.map((record) => (
-                    <tr key={record.orderId || record.invoiceId || record.mrId || record.deliveryId} className="hover:bg-slate-50">
+                  {detailRecords.map((record, idx) => (
+                    <tr key={record.invoiceId || record.paymentId || record.dispatchId || record.deliveryId || record.mrId || record.orderId || `row-${idx}`} className="hover:bg-slate-50">
                       {columns.map((col) => (
                         <td key={col.key} className="px-4 py-3 text-slate-700">
                           {renderCell(record[col.key], col)}

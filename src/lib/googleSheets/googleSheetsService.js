@@ -188,7 +188,9 @@ export async function appendRows(sheetName, rows) {
     const values = rows.map((row) =>
       headerRow.map((_, colIndex) => {
         const desc = headerIndex[colIndex];
-        const v = desc ? row[desc.original] : undefined;
+        if (!desc) return '';
+        const v = row[desc.original] !== undefined ? row[desc.original]
+          : (desc.baseNormalized && row[desc.baseNormalized] !== undefined ? row[desc.baseNormalized] : row[desc.normalized]);
         return v === undefined || v === null ? '' : String(v);
       })
     );

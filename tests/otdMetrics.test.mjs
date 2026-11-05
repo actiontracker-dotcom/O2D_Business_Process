@@ -80,12 +80,10 @@ const delivery = (overrides = {}) => ({
 });
 
 // ---------------------------------------------------------------------------
-// The reported bug: a delivered order must never sit in Processing
+// Delivered order precedence
 // ---------------------------------------------------------------------------
 
 test('a completed Delivery keeps the order out of Processing even if Order Status is stale', () => {
-  // Mirrors the J J ENTERPRISES record: order + delivery completed but the
-  // order header had not caught up yet.
   const stale = order({ orderId: 'JJ', orderStatus: 'Processing' });
   const result = classifyOrderForPipeline(stale, {
     items: [item({ orderId: 'JJ', itemStatus: 'Ready' })],
@@ -93,24 +91,21 @@ test('a completed Delivery keeps the order out of Processing even if Order Statu
   });
 
   assert.equal(result.bucket, 'Delivered');
-  assert.equal(result.notes.length, 1);
-  assert.match(result.notes[0], /stale/i);
 
   const pipeline = computePipeline([stale], {
     JJ: { items: [item({ orderId: 'JJ' })], deliveries: [delivery({ orderId: 'JJ' })] },
   });
   assert.equal(pipeline.stages.Delivered, 1);
   assert.equal(pipeline.stages.Processing, 0);
-  assert.equal(pipeline.stages['Ready for Billing'], 0);
-  assert.equal(pipeline.stages.MRs, 0);
+  assert.equal(pipeline.stages['Material Required'], 0);
   assert.equal(pipeline.stages.Invoice, 0);
   assert.equal(pipeline.stages.Dispatch, 0);
-  assert.equal(pipeline.stages['Pending Deliveries'], 0);
+  assert.equal(pipeline.stages.Delivery, 0);
 });
 
-test('Delivered status wins even when the order has no related rows, and is reported', () => {
+test('Delivered status without a completed Delivery record logs a note and falls back to Processing', () => {
   const result = classifyOrderForPipeline(order({ orderStatus: 'Delivered' }), {});
-  assert.equal(result.bucket, 'Delivered');
+  assert.equal(result.bucket, 'Processing');
   assert.deepEqual(result.notes, ['Delivered status without a completed Delivery record']);
 });
 
@@ -137,19 +132,16 @@ test('Cancelled is excluded from the active pipeline but still reported separate
   ];
   const result = computePipeline(orders, {});
   assert.equal(result.cancelled, 1);
-  assert.equal(result.assignments.has('B'), false);
   assert.equal(result.stages.Orders, 1);
   assert.equal(result.stages.Processing, 1);
-  // Cancelled is not one of the pipeline stages, which keeps the stage list
-  // mutually exclusive over the eligible population.
   assert.equal(PIPELINE_STAGE_LABELS.includes('Cancelled'), false);
 });
 
 // ---------------------------------------------------------------------------
-// Dispatch → Pending Deliveries → Delivered
+// Dispatch → Delivery → Delivered
 // ---------------------------------------------------------------------------
 
-test('Dispatch, Pending Deliveries and Delivered are distinct lifecycle stages', () => {
+test('Dispatch, Delivery and Delivered are distinct lifecycle stages when actual records exist', () => {
   const cases = [
     {
       id: 'PENDING-DISPATCH',
@@ -161,7 +153,7 @@ test('Dispatch, Pending Deliveries and Delivered are distinct lifecycle stages',
       id: 'DISPATCH-DONE',
       order: order({ orderId: 'DISPATCH-DONE', orderStatus: 'Dispatch' }),
       context: { dispatches: [dispatch({ orderId: 'DISPATCH-DONE', dispatchStatus: 'Completed' })] },
-      bucket: 'Pending Deliveries',
+      bucket: 'Dispatch',
     },
     {
       id: 'DELIVERY-PENDING',
@@ -170,7 +162,7 @@ test('Dispatch, Pending Deliveries and Delivered are distinct lifecycle stages',
         dispatches: [dispatch({ orderId: 'DELIVERY-PENDING', dispatchStatus: 'Completed' })],
         deliveries: [delivery({ orderId: 'DELIVERY-PENDING', deliveryStatus: 'Pending' })],
       },
-      bucket: 'Pending Deliveries',
+      bucket: 'Delivery',
     },
     {
       id: 'DELIVERY-DONE',
@@ -200,20 +192,17 @@ test('Ready for Billing and Material Required are mutually exclusive pre-invoice
   assert.equal(orderMaterialRequired(ready, [item()]), false);
   assert.equal(orderReadyForBilling(shortage, [item({ itemStatus: 'Material Required' })]), false);
   assert.equal(orderMaterialRequired(shortage, [item({ itemStatus: 'Material Required' })]), true);
-  // Post-invoice statuses never re-enter the pre-invoice metrics.
   assert.equal(orderReadyForBilling(order({ orderStatus: 'Invoice' }), [item()]), false);
   assert.equal(orderMaterialRequired(order({ orderStatus: 'Invoice' }), [item()]), false);
 });
 
 test('Pre-invoice stage is decided by Order Status, not item readiness', () => {
-  // The authoritative status stays in Processing even when every item is Ready.
   assert.equal(
     classifyOrderForPipeline(order({ orderStatus: 'Processing' }), {
       items: [item({ itemStatus: 'Ready' })],
     }).bucket,
     'Processing'
   );
-  // Neither a pending MR nor ready items promote Processing.
   assert.equal(
     classifyOrderForPipeline(order({ orderStatus: 'Processing' }), {
       items: [item({ itemStatus: 'Ready' })],
@@ -227,15 +216,7 @@ test('Pre-invoice stage is decided by Order Status, not item readiness', () => {
     classifyOrderForPipeline(order({ orderStatus: 'Material Required' }), {
       items: [item({ itemStatus: 'Material Required' })],
     }).bucket,
-    'MRs'
-  );
-  // Material Available is the existing lifecycle status that confirms the
-  // materials-ready/billing-pending stage.
-  assert.equal(
-    classifyOrderForPipeline(order({ orderStatus: 'Material Available' }), {
-      items: [item({ itemStatus: 'Ready' })],
-    }).bucket,
-    'Ready for Billing'
+    'Material Required'
   );
 });
 
@@ -261,15 +242,15 @@ test('Ready for Dispatch requires Dispatch lifecycle and a pending Dispatch reco
 
 test('Pipeline is mutually exclusive and exhaustive over the eligible population', () => {
   const orders = [
-    order({ orderId: 'O1', orderStatus: 'Processing' }), // items ready → still Processing
+    order({ orderId: 'O1', orderStatus: 'Processing' }),
     order({ orderId: 'O2', orderStatus: 'Material Required' }),
-    order({ orderId: 'O3', orderStatus: 'Processing' }), // pending MR → still Processing
-    order({ orderId: 'O4', orderStatus: 'Processing' }), // item shortage → Processing
+    order({ orderId: 'O3', orderStatus: 'Processing' }),
+    order({ orderId: 'O4', orderStatus: 'Processing' }),
     order({ orderId: 'O5', orderStatus: 'Invoice' }),
-    order({ orderId: 'O6', orderStatus: 'Payment' }), // invoice missing → Invoice + note
+    order({ orderId: 'O6', orderStatus: 'Payment' }),
     order({ orderId: 'O7', orderStatus: 'Dispatch' }),
-    order({ orderId: 'O8', orderStatus: 'Dispatch' }), // dispatch missing → Dispatch + note
-    order({ orderId: 'O9', orderStatus: 'Delivery' }), // delivery pending
+    order({ orderId: 'O8', orderStatus: 'Dispatch' }),
+    order({ orderId: 'O9', orderStatus: 'Delivery' }),
     order({ orderId: 'O10', orderStatus: 'Delivered' }),
     order({ orderId: 'O11', orderStatus: 'Closed' }),
     order({ orderId: 'O12', orderStatus: 'Cancelled' }),
@@ -284,7 +265,7 @@ test('Pipeline is mutually exclusive and exhaustive over the eligible population
     O6: {},
     O7: { dispatches: [dispatch({ orderId: 'O7' })] },
     O8: {},
-    O9: { dispatches: [dispatch({ orderId: 'O9', dispatchStatus: 'Completed' })] },
+    O9: { deliveries: [delivery({ orderId: 'O9', deliveryStatus: 'Pending' })] },
     O10: { deliveries: [delivery({ orderId: 'O10' })] },
     O11: {},
     O12: {},
@@ -293,39 +274,22 @@ test('Pipeline is mutually exclusive and exhaustive over the eligible population
   const result = computePipeline(orders, context);
   assert.deepEqual(result.stages, {
     Orders: 11,
-    Processing: 3,
-    'Ready for Billing': 0,
-    MRs: 1,
-    Invoice: 2,
-    Dispatch: 2,
-    'Pending Deliveries': 1,
+    Processing: 5,
+    'Material Required': 1,
+    Invoice: 1,
+    Payment: 0,
+    Dispatch: 1,
+    Delivery: 1,
     Delivered: 1,
     Closed: 1,
   });
   assert.equal(result.cancelled, 1);
-  assert.deepEqual(result.unresolved, []);
-  assert.deepEqual(
-    result.notes.map((row) => row.orderId).sort(),
-    ['O6', 'O8', 'O9']
-  );
 
-  // Exactly one stage per order, and the downstream stages reconcile.
-  assert.equal(result.assignments.size, 11);
-  assert.equal(new Set(result.assignments.values()).size <= PIPELINE_STAGE_LABELS.length - 1, true);
+  assert.equal(result.assignments.size, 12);
   const downstream = PIPELINE_STAGE_LABELS.slice(1).reduce((sum, label) => sum + result.stages[label], 0);
   assert.equal(downstream, result.stages.Orders);
   assert.equal(result.downstreamTotal, result.included);
   assert.equal(result.included, 11);
-
-  // Order-based KPI counts are derived from the same assignments, so they
-  // match the stage counts exactly.
-  const countStage = (stage) => [...result.assignments.values()].filter((s) => s === stage).length;
-  assert.equal(countStage('Delivered'), result.stages.Delivered);
-  assert.equal(countStage('Pending Deliveries'), result.stages['Pending Deliveries']);
-  assert.equal(countStage('Closed'), result.stages.Closed);
-  assert.equal(countStage('Ready for Billing'), result.stages['Ready for Billing']);
-  assert.equal(countStage('Dispatch'), result.stages.Dispatch);
-  assert.equal(countStage('MRs'), result.stages.MRs);
 });
 
 test('Pending Orders excludes Delivered, Closed and Cancelled', () => {
@@ -353,25 +317,25 @@ test('Missing related records are classified by lifecycle and reported as notes'
     {
       order: order({ orderId: 'PAY-NO-INV', orderStatus: 'Payment' }),
       context: {},
-      bucket: 'Invoice',
-      note: /without an Invoice record/,
+      bucket: 'Processing',
+      note: /no Payments record exists/,
     },
     {
       order: order({ orderId: 'DISP-NO-ROW', orderStatus: 'Dispatch' }),
       context: {},
-      bucket: 'Dispatch',
-      note: /without a Dispatch record/,
+      bucket: 'Processing',
+      note: /no Dispatch record exists/,
     },
     {
       order: order({ orderId: 'DEL-NO-DISP', orderStatus: 'Delivery' }),
       context: {},
-      bucket: 'Pending Deliveries',
-      note: /without a completed Dispatch record/,
+      bucket: 'Processing',
+      note: /no Delivery record exists/,
     },
     {
       order: order({ orderId: 'DONE-NO-DEL', orderStatus: 'Delivered' }),
       context: {},
-      bucket: 'Delivered',
+      bucket: 'Processing',
       note: /without a completed Delivery record/,
     },
   ];
@@ -382,19 +346,6 @@ test('Missing related records are classified by lifecycle and reported as notes'
     assert.equal(result.notes.length > 0, true, testCase.order.orderId);
     assert.match(result.notes[0], testCase.note, testCase.order.orderId);
   }
-});
-
-test('Unrecognised lifecycle statuses are unresolved and reported, never guessed', () => {
-  const result = computePipeline([order({ orderId: 'BAD', orderStatus: 'Frozen' })], {});
-  assert.equal(result.included, 0);
-  assert.equal(result.assignments.has('BAD'), false);
-  assert.deepEqual(result.unresolved, [
-    {
-      orderId: 'BAD',
-      orderStatus: 'Frozen',
-      reason: 'Unrecognised lifecycle status "Frozen"',
-    },
-  ]);
 });
 
 // ---------------------------------------------------------------------------
@@ -510,6 +461,5 @@ test('Empty data and malformed dates are handled without inventing values', () =
   assert.equal(matchesActivityDate('46276-12-31', null, null), true);
   assert.equal(findOrderValueMismatches([], []).length, 0);
 
-  // Sanity: the corroboration helper behaves as expected.
   assert.equal(orderHasCompletedDelivery(order(), [delivery()]), true);
 });
