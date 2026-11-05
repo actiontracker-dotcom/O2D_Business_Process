@@ -57,6 +57,7 @@ export const TAB_SCHEMAS = {
     'Basic Amount', 'GST Amount', 'Total Amount', 'Availability', 'Required Qty',
     'Available Qty', 'Reserved Qty', 'Short Qty', 'Fulfillment Type', 'Item Status',
     'Expected Date', 'Remark', 'External Source', 'External Ref', 'External Item Index',
+    'Manual Reserved Qty',
   ],
   [SHEET_NAMES.MATERIAL_REQUESTS]: [
     'Material Request ID', 'Order ID', 'Order Item ID', 'Part No', 'Description',

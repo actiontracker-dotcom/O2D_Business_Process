@@ -440,7 +440,40 @@ export async function ensureColumns(sheetName, columns) {
         requestBody: { values: [missing] },
       });
     } catch (err) {
-      throw new GoogleSheetsError(`Failed to add columns to "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+      if (err.message && err.message.includes('exceeds grid limits')) {
+        try {
+          const meta = await client.spreadsheets.get({ spreadsheetId });
+          const sheetObj = meta.data.sheets.find((s) => s.properties.title.toLowerCase() === sheetName.toLowerCase());
+          if (sheetObj) {
+            await client.spreadsheets.batchUpdate({
+              spreadsheetId,
+              requestBody: {
+                requests: [
+                  {
+                    appendDimension: {
+                      sheetId: sheetObj.properties.sheetId,
+                      dimension: 'COLUMNS',
+                      length: missing.length + 5,
+                    },
+                  },
+                ],
+              },
+            });
+            await client.spreadsheets.values.update({
+              spreadsheetId,
+              range: a1(sheetName, `${columnIndexToLetter(startCol)}1:${columnIndexToLetter(endCol)}1`),
+              valueInputOption: 'RAW',
+              requestBody: { values: [missing] },
+            });
+          } else {
+            throw err;
+          }
+        } catch (retryErr) {
+          throw new GoogleSheetsError(`Failed to add columns to "${sheetName}": ${retryErr.message}`, 'WRITE_FAILED');
+        }
+      } else {
+        throw new GoogleSheetsError(`Failed to add columns to "${sheetName}": ${err.message}`, 'WRITE_FAILED');
+      }
     }
 
     invalidateSheetCache(sheetName);

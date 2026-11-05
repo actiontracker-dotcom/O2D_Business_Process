@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar, ArrowRightLeft } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -12,6 +12,7 @@ import { useSession } from '@/hooks/useSession';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { LIFECYCLE, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
+import TransferReservationModal from './TransferReservationModal';
 
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
@@ -157,6 +158,7 @@ export default function OrdersPageClient() {
   const [timeline, setTimeline] = useState(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
   const [timelineError, setTimelineError] = useState(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
   const modalRef = useRef(null);
   const pageRef = useRef(1);
   const tabRef = useRef('Active Orders');
@@ -739,6 +741,19 @@ export default function OrdersPageClient() {
 
   return (
     <div className="space-y-4">
+      {role === 'Admin' && (
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setTransferModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:text-blue-600 transition shadow-sm"
+          >
+            <ArrowRightLeft className="w-3.5 h-3.5 text-blue-600" />
+            <span>Transfer Reserved Stock</span>
+          </button>
+        </div>
+      )}
+
       <CommonFilterBar
         stageTitle="Order Processing Stage"
         search={search}
@@ -1416,6 +1431,13 @@ export default function OrdersPageClient() {
         </div>,
         document.body
       )}
+
+      {/* Admin Transfer Reservation Modal */}
+      <TransferReservationModal
+        isOpen={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        onSuccess={() => loadOrders(page)}
+      />
     </div>
   );
 }

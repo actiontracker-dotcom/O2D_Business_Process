@@ -25,7 +25,9 @@ export function invalidateCache() {
  * the exact same row.
  */
 export async function loadInventory({ forceRefresh = false } = {}) {
-  if (!forceRefresh && isCacheFresh()) {
+  if (forceRefresh) {
+    invalidateCache();
+  } else if (isCacheFresh()) {
     return { records: cache.data, headerRow: cache.headerRow, headerIndex: cache.headerIndex };
   }
 

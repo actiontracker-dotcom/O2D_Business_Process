@@ -231,8 +231,10 @@ export function rowsToObjects(rows) {
  */
 export function objectToRow(obj, headerRow, headerIndex) {
   const row = new Array(headerRow.length).fill('');
-  headerIndex.forEach(({ colIndex, baseNormalized, normalized }) => {
-    const val = obj[baseNormalized] !== undefined ? obj[baseNormalized] : obj[normalized];
+  headerIndex.forEach(({ colIndex, original, baseNormalized, normalized }) => {
+    const val = obj[original] !== undefined ? obj[original]
+      : obj[baseNormalized] !== undefined ? obj[baseNormalized]
+      : obj[normalized];
     if (val !== undefined && val !== null) row[colIndex] = val;
   });
   return row;

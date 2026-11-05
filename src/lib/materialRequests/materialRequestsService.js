@@ -39,8 +39,9 @@ async function ensureMaterialRequestColumns() {
 
 function rowToObject(rowArray, headerIndex) {
   const rowObj = {};
-  headerIndex.forEach(({ colIndex, original }) => {
-    rowObj[original] = rowArray[colIndex];
+  headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
+    if (original) rowObj[original] = rowArray[colIndex];
+    if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
   });
   return rowObj;
 }
@@ -104,7 +105,7 @@ async function buildOrderCustomerMap() {
   const orderCustomerMap = new Map();
   const lifecycleMap = new Map();
   try {
-    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
+    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
     for (const row of dataRows) {
       const rowObj = rowToObject(row, headerIndex);
       const oid = parseText(rowObj['Order ID']);
@@ -119,23 +120,26 @@ async function buildOrderCustomerMap() {
 async function getSynthesizedMREntries(existingOrderIds) {
   const result = [];
   try {
-    const [orderRows, itemRows] = await Promise.all([
-      getRows(SHEET_NAMES.ORDERS),
-      getRows(SHEET_NAMES.ORDER_ITEMS),
+    const [ordersRead, itemsRead] = await Promise.all([
+      readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true }),
+      readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true }),
     ]);
+
+    const orderRows = ordersRead.dataRows.map((row) => rowToObject(row, ordersRead.headerIndex));
+    const itemRows = itemsRead.dataRows.map((row) => rowToObject(row, itemsRead.headerIndex));
 
     const itemsByOrder = new Map();
     for (const irow of itemRows) {
-      const oid = parseText(irow['Order ID']);
+      const oid = parseText(irow['Order ID'] || irow['order id']);
       if (!oid) continue;
       if (!itemsByOrder.has(oid)) itemsByOrder.set(oid, []);
       itemsByOrder.get(oid).push(irow);
     }
 
     for (const orow of orderRows) {
-      const oid = parseText(orow['Order ID']);
+      const oid = parseText(orow['Order ID'] || orow['order id']);
       if (!oid) continue;
-      const ost = parseText(orow['Order Status']).trim().toLowerCase();
+      const ost = parseText(orow['Order Status'] || orow['order status']).trim().toLowerCase();
       const isMRStage = ost.includes('material required');
       const isPreInvoice = ost === 'processing' || ost === 'won' || ost === 'material available' || isMRStage;
 
@@ -143,7 +147,7 @@ async function getSynthesizedMREntries(existingOrderIds) {
       if (existingOrderIds.has(oid)) continue;
 
       const orderItems = itemsByOrder.get(oid) || [];
-      const shortItems = orderItems.filter((i) => (parseNumber(i['Short Qty']) || 0) > 0);
+      const shortItems = orderItems.filter((i) => (parseNumber(i['Short Qty'] || i['short qty']) || 0) > 0);
 
       if (isMRStage || shortItems.length > 0) {
         let sumReq = 0;
@@ -241,7 +245,12 @@ export async function getMaterialRequests({ status, orderId } = {}) {
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'material required' || wanted === 'pending') {
-      combined = combined.filter((r) => r.status.toLowerCase() !== 'cancelled' && r.status.toLowerCase() !== 'completed' && (r.orderLifecycle === 'Material Required' || r.shortQty > 0));
+      combined = combined.filter((r) => {
+        const st = (r.status || '').toLowerCase();
+        const lc = (r.orderLifecycle || '').toLowerCase();
+        const isPostInvoice = ['invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed', 'cancelled'].includes(lc);
+        return st !== 'cancelled' && st !== 'completed' && !isPostInvoice && (lc === 'material required' || (r.shortQty || 0) > 0);
+      });
     } else if (wanted === 'all' || wanted === 'history') {
       // keep all
     } else {
@@ -293,8 +302,13 @@ export async function getMaterialRequestsPage({ status, search, customer, depart
       return false;
     }
 
-    if (status && (mr.status || mr.adminStatus || '').toLowerCase() !== status.toLowerCase()) {
-      return false;
+    if (status) {
+      const wanted = String(status).trim().toLowerCase();
+      if (wanted !== 'active' && wanted !== 'material required' && wanted !== 'all' && wanted !== 'history') {
+        if ((mr.status || mr.adminStatus || '').toLowerCase() !== wanted) {
+          return false;
+        }
+      }
     }
 
     if (!isDateInRange(mr.requestDate || mr.requiredByDate, dateFrom, dateTo)) {
@@ -408,7 +422,7 @@ export async function getMaterialRequest(mrId) {
  * Returns the MR ID or '' — used for idempotent, order-level duplicate prevention.
  */
 async function findActiveMRByOrder(orderId) {
-  const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
+  const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS);
   for (const rowArray of dataRows) {
     const rowObj = rowToObject(rowArray, headerIndex);
     if (

@@ -13,6 +13,7 @@ import {
 } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
+import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
 // Never reorders or rewrites existing columns — see ensureColumns.
@@ -249,14 +250,15 @@ async function queryOrders({ status } = {}) {
     if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders' || wanted === 'processing') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return st === 'processing' || st === 'material available' || st === 'won';
+        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
       });
     } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'history') {
       // Return all orders for historical view
     } else if (wanted === 'material required' || wanted === 'mr') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return st === 'material required' || totalShortFor(row) > 0;
+        return (st === 'material required' || totalShortFor(row) > 0) &&
+          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st);
       });
     } else if (wanted === 'ready') {
       list = list.filter((row) => {
@@ -272,10 +274,10 @@ async function queryOrders({ status } = {}) {
       list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
   } else {
-    // Default active view: return active processing orders
+    // Default active view: return active processing orders with full stock available
     list = list.filter((row) => {
       const st = parseText(row['Order Status']).trim().toLowerCase();
-      return st === 'processing' || st === 'material available' || st === 'won';
+      return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
     });
   }
 
@@ -762,456 +764,24 @@ function serializeOrderItem(row) {
  * Returns { orderId, itemsChecked, itemsUpdated, orderUpdated, stageChanged, errors }
  */
 export async function checkOrderStock(orderId, user = 'System') {
-  const today = todaySheetDate();
-
-  // 1. Load order items
+  const result = await recalculateAllStockReservations({ forceFresh: true, user });
+  const orderObj = await getOrderById(orderId);
   const orderItems = await getOrderItems(orderId);
-  if (orderItems.length === 0) {
-    return { orderId, itemsChecked: 0, itemsUpdated: 0, orderUpdated: false, stageChanged: false, errors: ['Order has no items'] };
-  }
-
-  // 2. Load inventory (uses cached data from inventoryService)
-  const { records: inventoryRecords } = await loadInventory();
-
-  // Build a map for quick lookup: partNo (trimmed, case-insensitive) -> totalQty
-  const inventoryMap = new Map();
-  for (const record of inventoryRecords) {
-    if (record.hasPartNo) {
-      const key = record.partNo.trim().toLowerCase();
-      if (!inventoryMap.has(key)) {
-        inventoryMap.set(key, record.calc.totalQty);
-      }
-    }
-  }
-
-  // 3. Check each order item against inventory
-  const itemUpdates = [];
-  let allItemsFullyAvailable = true;
-  let anyItemPartiallyAvailable = false;
-  const errors = [];
-
-  for (const item of orderItems) {
-    const requiredQty = item.requiredQty || item.orderedQty || 0;
-    const partNo = item.partNo ? item.partNo.trim() : '';
-    const partNoKey = partNo.toLowerCase();
-
-    let availableQty = 0;
-    if (partNo && inventoryMap.has(partNoKey)) {
-      availableQty = inventoryMap.get(partNoKey);
-    }
-
-    const reservedQty = Math.min(requiredQty, availableQty);
-    const shortQty = Math.max(requiredQty - availableQty, 0);
-
-    let fulfillmentType = '';
-    let itemStatus = '';
-
-    if (shortQty === 0) {
-      fulfillmentType = 'Full Stock';
-      itemStatus = 'Ready';
-    } else if (availableQty > 0) {
-      fulfillmentType = 'Partial Stock';
-      itemStatus = 'Material Required';
-      anyItemPartiallyAvailable = true;
-      allItemsFullyAvailable = false;
-    } else {
-      fulfillmentType = 'Material Required';
-      itemStatus = 'Material Required';
-      allItemsFullyAvailable = false;
-    }
-
-    // Only update if values have changed (idempotency)
-    const hasChanged =
-      item.availableQty !== availableQty ||
-      item.reservedQty !== reservedQty ||
-      item.shortQty !== shortQty ||
-      item.fulfillmentType !== fulfillmentType ||
-      item.itemStatus !== itemStatus;
-
-    if (hasChanged) {
-      itemUpdates.push({
-        rowIndex: item.__rowIndex,
-        values: {
-          'Available Qty': availableQty,
-          'Reserved Qty': reservedQty,
-          'Short Qty': shortQty,
-          'Fulfillment Type': fulfillmentType,
-          'Item Status': itemStatus,
-        },
-      });
-    }
-  }
-
-  // 4. Write item updates to sheet — ONE fresh verification read + ONE batched
-  // write for the whole order (instead of a full sheet re-read per item).
-  let itemsUpdated = 0;
-  if (itemUpdates.length > 0) {
-    const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
-    const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
-    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
-    const verified = [];
-    for (const update of itemUpdates) {
-      // Verify the row still matches the expected Order Item ID before updating
-      if (idCol) {
-        const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
-        const expectedItem = itemsById.get(currentId);
-        if (currentId && expectedItem) {
-          // expectedId makes the batch re-verify the exact item at write time.
-          verified.push({ rowIndex: update.rowIndex, values: update.values, expectedId: currentId });
-        }
-      }
-    }
-    if (verified.length > 0) {
-      const batch = await updateRows(SHEET_NAMES.ORDER_ITEMS, verified, { expectedIdColumn: 'Order Item ID' });
-      itemsUpdated = batch.rowsUpdated;
-    }
-  }
-
-  // 5. Load current order row, then determine stage — NEVER rewrite lifecycle
-  // for protected statuses (Cancelled/Delivered/Closed and post-invoice stages).
-  // Stock check only manages the pre-invoice stock decision segment.
-  let orderUpdated = false;
-  const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
-  let orderRowIndex = -1;
-  let currentStatus = LIFECYCLE.PROCESSING;
-  let currentStage = 'Order Received';
-  for (let i = 0; i < orderDataRows.length; i++) {
-    const rowObj = {};
-    orderHeaderIndex.forEach(({ colIndex, original }) => {
-      rowObj[original] = orderDataRows[i][colIndex];
-    });
-    if (parseText(rowObj['Order ID']) === orderId) {
-      orderRowIndex = i;
-      currentStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
-      currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
-      break;
-    }
-  }
-
-  let newOrderStatus = currentStatus;
-  let newCurrentStage = currentStage;
-
-  if (!isStockCheckProtected(currentStatus)) {
-    if (!allItemsFullyAvailable) {
-      newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
-    } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      newOrderStatus = LIFECYCLE.PROCESSING;
-    }
-    // Won is a business status from the Customers pipeline — preserve it.
-    if (currentStatus === LIFECYCLE.WON) {
-      newOrderStatus = LIFECYCLE.WON;
-    }
-    // Stage mirrors the master status — no separate vocabulary.
-    newCurrentStage = stageForStatus(newOrderStatus);
-  } else if (currentStatus === LIFECYCLE.CLOSED) {
-    newCurrentStage = stageForStatus(LIFECYCLE.CLOSED);
-  }
-
-  let statusChanged = false;
-  let stageChanged = false;
-
-  if (orderRowIndex >= 0) {
-    statusChanged = currentStatus !== newOrderStatus;
-    stageChanged = currentStage !== newCurrentStage;
-
-    if (statusChanged || stageChanged) {
-      // Safety: never write an invalid transition from stock check
-      if (statusChanged) {
-        const check = assertTransition(currentStatus, newOrderStatus);
-        if (!check.ok) {
-          newOrderStatus = currentStatus;
-          statusChanged = false;
-        }
-      }
-      if (statusChanged || stageChanged) {
-        await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
-          'Order Status': newOrderStatus,
-          'Current Stage': newCurrentStage,
-          'Updated By': user,
-          'Updated Date': today,
-        });
-        orderUpdated = true;
-
-        if (statusChanged) {
-          queueNotificationEvent({
-            orderId,
-            eventType: 'STATUS_CHANGED',
-            previousStatus: currentStatus,
-            newStatus: newOrderStatus,
-            user,
-          }).catch((err) => {
-            console.warn(`[orders] Failed to queue stock check notification for ${orderId}:`, err.message);
-          });
-        }
-      }
-    }
-
-    // Material Request workflow sync (idempotent)
-    if (newOrderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      await createMaterialRequest(orderId, user).catch((err) => {
-        console.warn(`[orders] Auto-create MR failed for ${orderId}:`, err.message);
-      });
-    } else if (newOrderStatus === LIFECYCLE.PROCESSING && currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      await resolveMaterialRequestForOrder(orderId, user).catch((err) => {
-        console.warn(`[orders] Auto-resolve MR failed for ${orderId}:`, err.message);
-      });
-    }
-  } else {
-    errors.push('Order not found in Orders sheet');
-  }
-
-  // 7. Log activity
-  if (itemsUpdated > 0 || orderUpdated) {
-    logActivity({
-      type: 'Stock Checked',
-      user,
-      message: `Stock checked for order ${orderId}: ${orderItems.length} item(s) checked, ${itemsUpdated} updated, stage: ${newCurrentStage}`,
-      meta: {
-        entityType: 'Orders',
-        department: 'Orders',
-        entityId: orderId,
-        oldStatus: statusChanged ? currentStatus : '',
-        newStatus: statusChanged ? newOrderStatus : '',
-      },
-    });
-  }
 
   return {
     orderId,
     itemsChecked: orderItems.length,
-    itemsUpdated,
-    orderUpdated,
-    stageChanged: newCurrentStage !== currentStage,
-    newStage: newCurrentStage,
-    newStatus: newOrderStatus,
-    errors,
+    itemsUpdated: result.itemsUpdated,
+    orderUpdated: result.ordersUpdated > 0,
+    stageChanged: result.movedToProcessing.includes(orderId) || result.movedToMR.includes(orderId),
+    newStage: orderObj ? stageForStatus(orderObj.orderStatus) : '',
+    newStatus: orderObj ? orderObj.orderStatus : '',
+    errors: [],
   };
 }
 
-/**
- * Re-checks stock for all items in an order using FRESH inventory data
- * (bypasses the 30-second cache). Use this after Logistics manually
- * updates the Inventory sheet to get the latest stock values.
- *
- * The Inventory sheet IS the Logistics stock source — OTD never writes
- * to it. This function only reads the latest data and updates Order_Items
- * with recalculated Available/Reserved/Short quantities.
- */
 export async function recheckOrderStock(orderId, user = 'System') {
-  const today = todaySheetDate();
-
-  // 1. Load order items (fresh read)
-  const orderItems = await getOrderItems(orderId);
-  if (orderItems.length === 0) {
-    return { orderId, itemsChecked: 0, itemsUpdated: 0, orderUpdated: false, stageChanged: false, errors: ['Order has no items'] };
-  }
-
-  // 2. Force-fresh inventory read (bypasses cache — latest Logistics data)
-  const { records: inventoryRecords } = await loadInventory({ forceRefresh: true });
-
-  const inventoryMap = new Map();
-  for (const record of inventoryRecords) {
-    if (record.hasPartNo) {
-      const key = record.partNo.trim().toLowerCase();
-      if (!inventoryMap.has(key)) {
-        inventoryMap.set(key, record.calc.totalQty);
-      }
-    }
-  }
-
-  // 3. Re-check each order item against fresh inventory
-  const itemUpdates = [];
-  let allItemsFullyAvailable = true;
-  const errors = [];
-
-  for (const item of orderItems) {
-    const requiredQty = item.requiredQty || item.orderedQty || 0;
-    const partNo = item.partNo ? item.partNo.trim() : '';
-    const partNoKey = partNo.toLowerCase();
-
-    let availableQty = 0;
-    if (partNo && inventoryMap.has(partNoKey)) {
-      availableQty = inventoryMap.get(partNoKey);
-    }
-
-    const reservedQty = Math.min(requiredQty, availableQty);
-    const shortQty = Math.max(requiredQty - availableQty, 0);
-
-    let fulfillmentType = '';
-    let itemStatus = '';
-
-    if (shortQty === 0) {
-      fulfillmentType = 'Full Stock';
-      itemStatus = 'Ready';
-    } else if (availableQty > 0) {
-      fulfillmentType = 'Partial Stock';
-      itemStatus = 'Material Required';
-      allItemsFullyAvailable = false;
-    } else {
-      fulfillmentType = 'Material Required';
-      itemStatus = 'Material Required';
-      allItemsFullyAvailable = false;
-    }
-
-    const hasChanged =
-      item.availableQty !== availableQty ||
-      item.reservedQty !== reservedQty ||
-      item.shortQty !== shortQty ||
-      item.fulfillmentType !== fulfillmentType ||
-      item.itemStatus !== itemStatus;
-
-    if (hasChanged) {
-      itemUpdates.push({
-        rowIndex: item.__rowIndex,
-        values: {
-          'Available Qty': availableQty,
-          'Reserved Qty': reservedQty,
-          'Short Qty': shortQty,
-          'Fulfillment Type': fulfillmentType,
-          'Item Status': itemStatus,
-        },
-      });
-    }
-  }
-
-  // 4. Write item updates to sheet — ONE fresh verification read + ONE batched
-  // write for the whole order (instead of a full sheet re-read per item).
-  let itemsUpdated = 0;
-  if (itemUpdates.length > 0) {
-    const itemsById = new Map(orderItems.map((item) => [item.orderItemId, item]));
-    const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
-    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
-    const verified = [];
-    for (const update of itemUpdates) {
-      if (idCol) {
-        const currentId = parseText(dataRows[update.rowIndex]?.[idCol.colIndex] ?? '');
-        const expectedItem = itemsById.get(currentId);
-        if (currentId && expectedItem) {
-          // expectedId makes the batch re-verify the exact item at write time.
-          verified.push({ rowIndex: update.rowIndex, values: update.values, expectedId: currentId });
-        }
-      }
-    }
-    if (verified.length > 0) {
-      const batch = await updateRows(SHEET_NAMES.ORDER_ITEMS, verified, { expectedIdColumn: 'Order Item ID' });
-      itemsUpdated = batch.rowsUpdated;
-    }
-  }
-
-  // 5. Load current order row, then determine stage — NEVER rewrite lifecycle
-  // for protected statuses (same protection as checkOrderStock).
-  let orderUpdated = false;
-  const { headerRow: orderHeaderRow, headerIndex: orderHeaderIndex, dataRows: orderDataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
-  let orderRowIndex = -1;
-  let currentStatus = LIFECYCLE.PROCESSING;
-  let currentStage = 'Order Received';
-  for (let i = 0; i < orderDataRows.length; i++) {
-    const rowObj = {};
-    orderHeaderIndex.forEach(({ colIndex, original }) => {
-      rowObj[original] = orderDataRows[i][colIndex];
-    });
-    if (parseText(rowObj['Order ID']) === orderId) {
-      orderRowIndex = i;
-      currentStatus = normalizeLifecycle(parseText(rowObj['Order Status']));
-      currentStage = parseText(rowObj['Current Stage']) || 'Order Received';
-      break;
-    }
-  }
-
-  let newOrderStatus = currentStatus;
-  let newCurrentStage = currentStage;
-
-  if (!isStockCheckProtected(currentStatus)) {
-    if (!allItemsFullyAvailable) {
-      newOrderStatus = LIFECYCLE.MATERIAL_REQUIRED;
-    } else if (currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      newOrderStatus = LIFECYCLE.PROCESSING;
-    }
-    if (currentStatus === LIFECYCLE.WON) {
-      newOrderStatus = LIFECYCLE.WON;
-    }
-    // Stage mirrors the master status — no separate vocabulary.
-    newCurrentStage = stageForStatus(newOrderStatus);
-  } else if (currentStatus === LIFECYCLE.CLOSED) {
-    newCurrentStage = stageForStatus(LIFECYCLE.CLOSED);
-  }
-
-  let statusChanged = false;
-  let stageChanged = false;
-
-  if (orderRowIndex >= 0) {
-    statusChanged = currentStatus !== newOrderStatus;
-    stageChanged = currentStage !== newCurrentStage;
-
-    if (statusChanged || stageChanged) {
-      if (statusChanged) {
-        const check = assertTransition(currentStatus, newOrderStatus);
-        if (!check.ok) {
-          newOrderStatus = currentStatus;
-          statusChanged = false;
-        }
-      }
-      if (statusChanged || stageChanged) {
-        await updateRow(SHEET_NAMES.ORDERS, orderRowIndex, {
-          'Order Status': newOrderStatus,
-          'Current Stage': newCurrentStage,
-          'Updated By': user,
-          'Updated Date': today,
-        });
-        orderUpdated = true;
-
-        if (statusChanged) {
-          queueNotificationEvent({
-            orderId,
-            eventType: 'STATUS_CHANGED',
-            previousStatus: currentStatus,
-            newStatus: newOrderStatus,
-            user,
-          }).catch((err) => {
-            console.warn(`[orders] Failed to queue recheck stock notification for ${orderId}:`, err.message);
-          });
-        }
-      }
-    }
-
-    // Material Request workflow sync (idempotent)
-    if (newOrderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      await createMaterialRequest(orderId, user).catch((err) => {
-        console.warn(`[orders] Auto-create MR failed for ${orderId}:`, err.message);
-      });
-    } else if (newOrderStatus === LIFECYCLE.PROCESSING && currentStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-      await resolveMaterialRequestForOrder(orderId, user).catch((err) => {
-        console.warn(`[orders] Auto-resolve MR failed for ${orderId}:`, err.message);
-      });
-    }
-  } else {
-    errors.push('Order not found in Orders sheet');
-  }
-
-  // 7. Log activity
-  logActivity({
-    type: 'Stock Re-checked',
-    user,
-    message: `Stock re-checked for order ${orderId} (fresh read): ${orderItems.length} item(s) checked, ${itemsUpdated} updated, stage: ${newCurrentStage}`,
-    meta: {
-      entityType: 'Orders',
-      department: 'Orders',
-      entityId: orderId,
-      oldStatus: statusChanged ? currentStatus : '',
-      newStatus: statusChanged ? newOrderStatus : '',
-    },
-  });
-
-  return {
-    orderId,
-    itemsChecked: orderItems.length,
-    itemsUpdated,
-    orderUpdated,
-    stageChanged: newCurrentStage !== currentStage,
-    newStage: newCurrentStage,
-    newStatus: newOrderStatus,
-    errors,
-  };
+  return checkOrderStock(orderId, user);
 }
 
 /**
@@ -1225,49 +795,11 @@ export async function recheckOrderStock(orderId, user = 'System') {
  */
 export async function recheckMaterialRequiredOrders(user = 'System') {
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
-    const mrOrders = rows.filter((r) => {
-      const oid = parseText(r['Order ID']);
-      const st = parseText(r['Order Status']).trim().toLowerCase();
-      return oid !== '' && (st === 'material required' || st === 'mr');
-    });
-
-    if (mrOrders.length === 0) {
-      return { checkedOrders: 0, movedOrders: [], errors: [] };
-    }
-
-    const movedOrders = [];
-    const errors = [];
-
-    for (const row of mrOrders) {
-      const orderId = parseText(row['Order ID']);
-      if (!orderId) continue;
-      try {
-        const result = await recheckOrderStock(orderId, user);
-        if (result.newStatus === LIFECYCLE.PROCESSING && result.orderUpdated) {
-          movedOrders.push(orderId);
-        }
-        if (result.errors && result.errors.length > 0) {
-          errors.push(...result.errors.map((e) => `[${orderId}] ${e}`));
-        }
-      } catch (err) {
-        errors.push(`[${orderId}] ${err.message}`);
-      }
-    }
-
-    if (movedOrders.length > 0) {
-      logActivity({
-        type: 'MR Orders Auto-Rechecked',
-        user,
-        message: `Auto-rechecked ${mrOrders.length} Material Required order(s). ${movedOrders.length} order(s) moved to Processing: ${movedOrders.join(', ')}`,
-        meta: { entityType: 'Orders', department: 'Orders', movedOrders },
-      });
-    }
-
+    const result = await recalculateAllStockReservations({ forceFresh: true, user });
     return {
-      checkedOrders: mrOrders.length,
-      movedOrders,
-      errors,
+      checkedOrders: result.checkedOrders,
+      movedOrders: result.movedToProcessing,
+      errors: [],
     };
   } catch (err) {
     console.warn('[orders] Error rechecking Material Required orders:', err.message);
