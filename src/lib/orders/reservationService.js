@@ -234,11 +234,35 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
     let targetStatus = ord.status;
     if (orderHasShortage) {
       targetStatus = LIFECYCLE.MATERIAL_REQUIRED;
-    } else if (ord.status === LIFECYCLE.MATERIAL_REQUIRED) {
-      targetStatus = LIFECYCLE.PROCESSING;
-    }
-    if (ord.status === LIFECYCLE.WON) {
-      targetStatus = LIFECYCLE.WON;
+      try {
+        const shortageItems = items.filter((i) => (parseNumberOrZero(i['Short Qty'] || i['short qty']) || 0) > 0);
+        const targetItems = shortageItems.length > 0 ? shortageItems : items;
+        const summary = {
+          totalRequired: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Required Qty'] || i['required qty']) || parseNumberOrZero(i['Ordered Qty'] || i['ordered qty'])), 0),
+          totalAvailable: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Reserved Qty'] || i['reserved qty'])), 0),
+          totalShort: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Short Qty'] || i['short qty'])), 0),
+          hasShortage: true,
+        };
+        const mappedItems = items.map((i) => ({
+          orderItemId: parseText(i['Order Item ID'] || i['order item id']),
+          partNo: parseText(i['Part No'] || i['part no']),
+          description: parseText(i['Description'] || i['description']),
+          requiredQty: parseNumberOrZero(i['Required Qty'] || i['required qty']) || parseNumberOrZero(i['Ordered Qty'] || i['ordered qty']),
+          reservedQty: parseNumberOrZero(i['Reserved Qty'] || i['reserved qty']),
+          availableQty: parseNumberOrZero(i['Available Qty'] || i['available qty']),
+          shortQty: parseNumberOrZero(i['Short Qty'] || i['short qty']),
+        }));
+        await createMaterialRequest(ord.orderId, user, { order: ord, items: mappedItems, summary });
+      } catch (mrErr) {
+        console.warn(`[reservation] MR sync failed for ${ord.orderId}:`, mrErr.message);
+      }
+    } else if (
+      ord.status === LIFECYCLE.MATERIAL_REQUIRED ||
+      ord.status === LIFECYCLE.PROCESSING ||
+      ord.status === LIFECYCLE.WON ||
+      ord.status === LIFECYCLE.MATERIAL_AVAILABLE
+    ) {
+      targetStatus = LIFECYCLE.MATERIAL_AVAILABLE;
     }
 
     const statusChanged = ord.status !== targetStatus;
@@ -252,7 +276,9 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
           newStatus: targetStatus,
           newStage: stageForStatus(targetStatus),
         });
-        if (targetStatus === LIFECYCLE.PROCESSING) movedToProcessing.push(ord.orderId);
+        if (targetStatus === LIFECYCLE.PROCESSING || targetStatus === LIFECYCLE.MATERIAL_AVAILABLE) {
+          movedToProcessing.push(ord.orderId);
+        }
         if (targetStatus === LIFECYCLE.MATERIAL_REQUIRED) movedToMR.push(ord.orderId);
       }
     }
@@ -283,9 +309,10 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
 
     // Sync Material Request records idempotently
     try {
-      if (update.newStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-        await createMaterialRequest(update.orderId, user);
-      } else if (update.newStatus === LIFECYCLE.PROCESSING && update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED) {
+      if (
+        (update.newStatus === LIFECYCLE.PROCESSING || update.newStatus === LIFECYCLE.MATERIAL_AVAILABLE) &&
+        update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED
+      ) {
         await resolveMaterialRequestForOrder(update.orderId, user);
       }
     } catch (mrErr) {

@@ -49,13 +49,13 @@ function validatePayload(payload) {
  *
  * Returns { orderId, customerId, orderCreated, itemsCreated, itemsUpdated, skippedItems }.
  */
-export async function syncQuotation(quotationPayload, performedBy = 'System') {
-  const run = syncQueue.then(() => doSyncQuotation(quotationPayload, performedBy));
+export async function syncQuotation(quotationPayload, performedBy = 'System', options = {}) {
+  const run = syncQueue.then(() => doSyncQuotation(quotationPayload, performedBy, options));
   syncQueue = run.catch(() => {});
   return run;
 }
 
-async function doSyncQuotation(payload, performedBy) {
+async function doSyncQuotation(payload, performedBy, options = {}) {
   const { valid, error } = validatePayload(payload);
   if (!valid) throw new Error(error);
 
@@ -229,19 +229,24 @@ async function doSyncQuotation(payload, performedBy) {
     // identical to the historical sequential per-item flow.
     const itemUpdates = [];
     const rowsToCreate = [];
+    const matchedRowIndexes = new Set();
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
       const itemIndex = item.itemIndex !== undefined ? item.itemIndex : idx;
 
-      // Match existing item by Quotation No + Item Index
-      const existing = existingItems.find((r) => {
+      // Match existing item by Quotation No + Item Index, or by position / partNo within this order
+      const existing = existingItems.find((r, eIdx) => {
+        if (r.__rowIndex !== undefined && matchedRowIndexes.has(r.__rowIndex)) return false;
         const ref = parseText(r['External Ref']);
-        const eIdx = parseText(r['External Item Index']);
-        return ref === quotationNo && String(eIdx) === String(itemIndex);
+        const extIdx = parseText(r['External Item Index']);
+        if (ref && extIdx !== '') {
+          return ref === quotationNo && String(extIdx) === String(itemIndex);
+        }
+        return String(eIdx) === String(itemIndex) || (item.partNo && parseText(r['Part No']).trim().toLowerCase() === item.partNo.trim().toLowerCase());
       });
 
       if (existing) {
-        // Update writable fields only — never overwrite process-only fields
+        if (existing.__rowIndex !== undefined) matchedRowIndexes.add(existing.__rowIndex);
         const update = buildItemFieldUpdate(existing, item);
         if (update) itemUpdates.push(update);
         itemsUpdated++;
@@ -265,7 +270,7 @@ async function doSyncQuotation(payload, performedBy) {
   }
 
   // ── 4. Auto stock check → stage set from shortage (protected statuses preserved) ──
-  if (!orderTerminal) {
+  if (!orderTerminal && !options.skipStockCheck) {
     try {
       await checkOrderStock(orderIdFinal, performedBy);
     } catch (err) {

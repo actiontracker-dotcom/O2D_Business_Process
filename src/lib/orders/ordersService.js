@@ -260,6 +260,11 @@ async function queryOrders({ status } = {}) {
         return (st === 'material required' || totalShortFor(row) > 0) &&
           !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st);
       });
+    } else if (wanted === 'material available' || wanted === 'available') {
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'material available' || st === 'processing' || st === 'won') && totalShortFor(row) === 0;
+      });
     } else if (wanted === 'ready') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();

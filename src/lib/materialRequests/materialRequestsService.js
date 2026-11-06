@@ -458,7 +458,7 @@ export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
  *   created; the existing MR ID is returned instead.
  * - Legacy part-level MR rows are never modified.
  */
-export async function createMaterialRequest(orderId, user = 'System') {
+export async function createMaterialRequest(orderId, user = 'System', options = {}) {
   const today = todaySheetDate();
   const normalizedOrderId = parseText(orderId);
 
@@ -466,42 +466,72 @@ export async function createMaterialRequest(orderId, user = 'System') {
     return { success: false, error: 'orderId is required.' };
   }
 
-  // Reuse the existing order/stock logic — never a second shortage system.
-  let orderData = null;
-  try {
-    orderData = await getOrderWithItems(normalizedOrderId);
-  } catch (_) {
-    orderData = null;
-  }
+  let order = options.order || null;
+  let items = options.items || null;
+  let summary = options.summary || null;
 
-  if (!orderData || !orderData.order) {
-    return { success: false, error: 'Order not found.' };
-  }
+  if (!items || !summary) {
+    let orderData = null;
+    try {
+      orderData = await getOrderWithItems(normalizedOrderId);
+    } catch (_) {
+      orderData = null;
+    }
 
-  const { order, items, summary } = orderData;
+    if (!orderData || !orderData.order) {
+      return { success: false, error: 'Order not found.' };
+    }
+    order = orderData.order;
+    items = orderData.items;
+    summary = orderData.summary;
+  }
 
   // Terminal-order protection — never raise MR on Cancelled/Delivered/Closed
-  if (['Cancelled', 'Delivered', 'Closed'].includes(order.orderStatus)) {
-    return { success: false, error: `Order is ${order.orderStatus} — cannot create a Material Request.` };
+  const orderStatus = order ? (order.orderStatus || order['Order Status'] || '') : '';
+  if (['Cancelled', 'Delivered', 'Closed'].includes(orderStatus)) {
+    return { success: false, error: `Order is ${orderStatus} — cannot create a Material Request.` };
   }
 
   if (!items || items.length === 0) {
     return { success: false, error: 'Order has no items. Nothing to request.' };
   }
 
-  if (!summary || !summary.hasShortage) {
+  const shortageItems = items.filter((i) => (i.shortQty || 0) > 0);
+  if (shortageItems.length === 0 && (!summary || !summary.hasShortage)) {
     return {
       success: false,
       error: 'No material shortage for this order — a Material Request is not required.',
     };
   }
 
+  const targetItems = shortageItems.length > 0 ? shortageItems : items;
+
+  const totalRequired = targetItems.reduce((sum, i) => sum + (i.requiredQty || i.orderedQty || 0), 0);
+  const totalAvailable = targetItems.reduce((sum, i) => sum + (i.reservedQty || i.availableQty || 0), 0);
+  const totalShort = targetItems.reduce((sum, i) => sum + (i.shortQty || 0), 0);
+  const partNoStr = shortageItems.map((i) => i.partNo).filter(Boolean).join(', ');
+  const descriptionStr = shortageItems.map((i) => i.description || i.partNo).filter(Boolean).join(', ');
+
   const duplicateMRId = await findActiveMRByOrder(normalizedOrderId);
   if (duplicateMRId) {
+    await updateMaterialRequest(
+      duplicateMRId,
+      {
+        'Required Qty': totalRequired,
+        'Available Qty': totalAvailable,
+        'Short Qty': totalShort,
+        'Part No': partNoStr,
+        'Description': descriptionStr,
+      },
+      user
+    );
     return {
-      success: false,
-      error: `Material Request already exists: ${duplicateMRId}`,
+      success: true,
+      mrId: duplicateMRId,
+      orderId: normalizedOrderId,
+      shortQty: totalShort,
       existingMRId: duplicateMRId,
+      updated: true,
     };
   }
 
@@ -515,17 +545,17 @@ export async function createMaterialRequest(orderId, user = 'System') {
     'Order ID': normalizedOrderId,
     // Order-level header row: no single part association.
     'Order Item ID': '',
-    'Part No': '',
-    'Description': '',
-    'Required Qty': summary.totalRequired || 0,
-    'Available Qty': summary.totalAvailable || 0,
-    'Short Qty': summary.totalShort || 0,
+    'Part No': partNoStr,
+    'Description': descriptionStr,
+    'Required Qty': totalRequired,
+    'Available Qty': totalAvailable,
+    'Short Qty': totalShort,
     'Required By Date': '',
     'Request Date': today,
     'Requested By': user,
-    'Department': '',
-    'Request Type': '',
-    'Priority': '',
+    'Department': order.division || 'Orders',
+    'Request Type': 'Purchase',
+    'Priority': order.priority || 'Normal',
     'Admin Status': '',
     'Admin Remark': '',
     'Approval Date': '',
@@ -541,17 +571,16 @@ export async function createMaterialRequest(orderId, user = 'System') {
 
   await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, [mrRow]);
 
-  const shortItems = items.filter((i) => (i.shortQty || 0) > 0).length;
   logActivity({
     type: 'Material Request Created',
     user,
-    message: `Material Request ${mrId} created for Order ${normalizedOrderId} (Customer: ${order.customerName || '—'}, ${items.length} item(s), ${shortItems} short, total short ${summary.totalShort})`,
+    message: `Material Request ${mrId} created for Order ${normalizedOrderId} (Customer: ${order.customerName || '—'}, ${items.length} item(s), ${shortageItems.length} short, shortage qty ${totalShort})`,
     meta: {
       entityType: 'Material Requests',
       department: 'Orders',
       entityId: mrId,
       orderId: normalizedOrderId,
-      totalShort: summary.totalShort,
+      totalShort,
       itemsCount: items.length,
     },
   });
@@ -575,7 +604,7 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     await ensureMaterialRequestColumns();
   }
 
-  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: false });
 
   let rowIndex = -1;
   let oldStatus = '';
@@ -598,7 +627,8 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     'Required By Date', 'Admin Status', 'Admin Remark', 'Status',
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
-    'Details Completed',
+    'Details Completed', 'Required Qty', 'Available Qty', 'Short Qty',
+    'Part No', 'Description',
   ];
   const safeUpdates = {};
 
