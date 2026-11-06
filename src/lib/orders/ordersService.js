@@ -197,7 +197,31 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   const data = filtered.slice(start, start + safeLimit).map((row) => {
     const order = serializeOrder(row);
     const totalShort = totalShortFor(row);
-    return { ...order, totalShort, hasShortage: totalShort > 0 };
+    const oid = parseText(row['Order ID']);
+
+    const st = parseText(row['Order Status']).trim();
+    const updatedDate = normalizeExcelDate(row['Updated Date']) || parseText(row['Updated Date']) || '';
+    const orderDate = normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '';
+
+    let deliveryCompletedDate = '';
+    let cancellationDate = '';
+    let cancellationReason = '';
+
+    if (st === 'Delivered' || st === 'Closed') {
+      deliveryCompletedDate = updatedDate || orderDate;
+    } else if (st === 'Cancelled') {
+      cancellationDate = updatedDate || orderDate;
+      cancellationReason = parseText(row['Order Remark']) || 'Cancelled';
+    }
+
+    return {
+      ...order,
+      totalShort,
+      hasShortage: totalShort > 0,
+      deliveryCompletedDate,
+      cancellationDate,
+      cancellationReason,
+    };
   });
 
   // Extract filter options from the list
@@ -206,9 +230,27 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   const salesPersons = [...new Set(list.map((row) => parseText(row['Sales Person'])).filter(Boolean))];
   const priorities = [...new Set(list.map((row) => parseText(row['Priority'])).filter(Boolean))];
 
+  const deliveredCount = filtered.filter((r) =>
+    ['delivered', 'closed', 'completed'].includes(parseText(r['Order Status']).trim().toLowerCase())
+  ).length;
+
+  const cancelledCount = filtered.filter((r) =>
+    parseText(r['Order Status']).trim().toLowerCase() === 'cancelled'
+  ).length;
+
+  const totalArchivedValue = filtered.reduce((sum, r) =>
+    sum + (parseNumber(r['Total Order Amount']) || parseNumber(r['Order Value']) || 0), 0
+  );
+
   return {
     data,
     total,
+    summary: {
+      totalCount: total,
+      deliveredCount,
+      cancelledCount,
+      totalArchivedValue,
+    },
     pagination: {
       page: safePage,
       limit: safeLimit,
@@ -274,6 +316,11 @@ async function queryOrders({ status } = {}) {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st === 'delivered' || st === 'closed' || st === 'completed';
+      });
+    } else if (wanted === 'archive' || wanted === 'all_archive' || wanted === 'all-orders' || wanted === 'all_orders') {
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return st === 'delivered' || st === 'closed' || st === 'cancelled';
       });
     } else {
       list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);

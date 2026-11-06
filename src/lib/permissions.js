@@ -11,14 +11,14 @@
  */
 
 // Valid business module keys (canonical)
-export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd', 'materialRequest'];
+export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd', 'materialRequest', 'allOrders'];
 
 // Legacy role to module keys mapping (for backward compatibility with existing sheet data)
 export const LEGACY_ROLE_TO_MODULES = {
-  'order': ['order', 'inventory', 'otd'],
-  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd'],
-  'logistics': ['order', 'dispatch', 'delivery', 'inventory', 'otd'],
-  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd'],
+  'order': ['order', 'inventory', 'otd', 'allOrders'],
+  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders'],
+  'logistics': ['order', 'dispatch', 'delivery', 'inventory', 'otd', 'allOrders'],
+  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders'],
 };
 
 // Business module definitions
@@ -26,7 +26,7 @@ export const MODULES = {
   order: {
     key: 'order',
     label: 'Orders',
-    routes: ['/orders'],
+    routes: ['/orders', '/orders/all'],
     apis: ['/api/orders'],
     description: 'Order management',
   },
@@ -36,6 +36,13 @@ export const MODULES = {
     routes: ['/orders/material-requests'],
     apis: ['/api/material-requests'],
     description: 'Material request management',
+  },
+  allOrders: {
+    key: 'allOrders',
+    label: 'All Orders',
+    routes: ['/orders/all'],
+    apis: ['/api/orders'],
+    description: 'All orders archive and history',
   },
   invoice: {
     key: 'invoice',
