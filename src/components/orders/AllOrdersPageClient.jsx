@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   RefreshCw, Eye, PackageCheck, XCircle, FileText, CheckCircle2,
   Calendar, Building2, User, Search, Filter, X, ArrowRight,
@@ -9,7 +10,6 @@ import {
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
-import TrackerTimeline from './TrackerTimeline';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { computePresetDates } from '@/lib/utils/datePresets';
@@ -27,21 +27,8 @@ function statusBadgeClass(status) {
   return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
-async function fetchOrderDetail(orderId) {
-  const res = await fetch(`/api/orders/${orderId}`);
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error || 'Failed to load order details');
-  return json.data;
-}
-
-async function fetchOrderTimeline(orderId) {
-  const res = await fetch(`/api/orders/${orderId}/timeline`);
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error || 'Failed to load timeline');
-  return json.data;
-}
-
 export default function AllOrdersPageClient() {
+  const router = useRouter();
   const [orders, setOrders] = useState(null);
   const [archiveSummary, setArchiveSummary] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -60,12 +47,41 @@ export default function AllOrdersPageClient() {
   const [dateTo, setDateTo] = useState('');
   const [filterOptions, setFilterOptions] = useState({ customers: [], divisions: [] });
 
-  // Detail Modal state
-  const [selectedOrder, setSelectedOrder] = useState(null);
-  const [orderDetail, setOrderDetail] = useState(null);
-  const [timeline, setTimeline] = useState(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState(null);
+  // Restore filter state from sessionStorage on mount
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('O2D_STATE_allOrders');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.search !== undefined) setSearch(parsed.search);
+        if (parsed.customer !== undefined) setCustomer(parsed.customer);
+        if (parsed.division !== undefined) setDivision(parsed.division);
+        if (parsed.finalStatus !== undefined) setFinalStatus(parsed.finalStatus);
+        if (parsed.dateRange !== undefined) setDateRange(parsed.dateRange);
+        if (parsed.dateFrom !== undefined) setDateFrom(parsed.dateFrom);
+        if (parsed.dateTo !== undefined) setDateTo(parsed.dateTo);
+        if (parsed.activeTab !== undefined) setActiveTab(parsed.activeTab);
+        if (parsed.page !== undefined) setPage(parsed.page);
+      }
+    } catch (_) {}
+  }, []);
+
+  const navigateToArchiveDetail = (orderId) => {
+    try {
+      sessionStorage.setItem('O2D_STATE_allOrders', JSON.stringify({
+        page,
+        activeTab,
+        search,
+        customer,
+        division,
+        finalStatus,
+        dateRange,
+        dateFrom,
+        dateTo,
+      }));
+    } catch (_) {}
+    router.push(`/orders/all/${orderId}`);
+  };
 
   const filtersRef = useRef({ search, customer, division, finalStatus, dateRange, dateFrom, dateTo });
   filtersRef.current = { search, customer, division, finalStatus, dateRange, dateFrom, dateTo };
@@ -151,33 +167,6 @@ export default function AllOrdersPageClient() {
     setDateFrom('');
     setDateTo('');
     setPage(1);
-  };
-
-  const openOrderDetail = async (order) => {
-    setSelectedOrder(order);
-    setDetailLoading(true);
-    setDetailError(null);
-    setOrderDetail(null);
-    setTimeline(null);
-
-    try {
-      const [detailData, timelineData] = await Promise.all([
-        fetchOrderDetail(order.orderId),
-        fetchOrderTimeline(order.orderId).catch(() => null),
-      ]);
-      setOrderDetail(detailData);
-      setTimeline(timelineData);
-    } catch (err) {
-      setDetailError(err.message);
-    } finally {
-      setDetailLoading(false);
-    }
-  };
-
-  const closeOrderDetail = () => {
-    setSelectedOrder(null);
-    setOrderDetail(null);
-    setTimeline(null);
   };
 
   // KPI aggregates from API response (calculated across all archived DB records)
@@ -333,11 +322,11 @@ export default function AllOrdersPageClient() {
                     const isDelivered = row.orderStatus === 'Delivered' || row.orderStatus === 'Closed';
 
                     return (
-                      <tr key={row.orderId} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={row.orderId} className="hover:bg-slate-50/80 transition-colors cursor-pointer" onClick={() => navigateToArchiveDetail(row.orderId)}>
                         <td className="px-4 py-3 font-semibold text-slate-900">
                           <button
                             type="button"
-                            onClick={() => openOrderDetail(row)}
+                            onClick={(e) => { e.stopPropagation(); navigateToArchiveDetail(row.orderId); }}
                             className="text-blue-600 hover:text-blue-800 hover:underline font-mono"
                           >
                             {row.orderNumber || row.orderId}
@@ -372,10 +361,10 @@ export default function AllOrdersPageClient() {
                         <td className="px-4 py-3 max-w-[180px] truncate text-slate-500" title={row.cancellationReason}>
                           {isCancelled ? (row.cancellationReason || 'Cancelled') : 'Delivery Completed'}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
-                            onClick={() => openOrderDetail(row)}
+                            onClick={() => navigateToArchiveDetail(row.orderId)}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
                           >
                             <Eye size={13} className="text-slate-500" /> View History
@@ -399,149 +388,6 @@ export default function AllOrdersPageClient() {
               onPageChange={(p) => setPage(p)}
             />
           )}
-        </div>
-      )}
-
-      {/* Order Detail & Complete Timeline Modal */}
-      {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm overflow-y-auto">
-          <div className="relative my-8 w-full max-w-4xl rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-200 max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Order History: {selectedOrder.orderNumber || selectedOrder.orderId}
-                  </h2>
-                  <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset', statusBadgeClass(selectedOrder.orderStatus))}>
-                    {selectedOrder.orderStatus}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Customer: <span className="font-medium text-slate-800">{selectedOrder.customerName || '—'}</span> ·
-                  Order Date: <span className="font-medium text-slate-800">{formatDisplayDate(selectedOrder.orderDate) || '—'}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={closeOrderDetail}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="mt-6 space-y-6">
-              {detailLoading ? (
-                <div className="flex flex-col items-center justify-center py-12 text-slate-500">
-                  <RefreshCw size={24} className="animate-spin text-blue-600" />
-                  <p className="mt-2 text-xs font-medium">Loading complete order history & timeline...</p>
-                </div>
-              ) : detailError ? (
-                <ErrorState message={detailError} onRetry={() => openOrderDetail(selectedOrder)} />
-              ) : (
-                <>
-                  {/* Order Financials Summary */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl bg-slate-50 p-4 border border-slate-200">
-                    <div>
-                      <p className="text-[11px] text-slate-500">Order Value</p>
-                      <p className="text-sm font-semibold text-slate-900">{formatCurrency(orderDetail?.order?.orderValue)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500">GST Amount</p>
-                      <p className="text-sm font-semibold text-slate-900">{formatCurrency(orderDetail?.order?.gstAmount)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500">Total Order Amount</p>
-                      <p className="text-sm font-semibold text-blue-700">{formatCurrency(orderDetail?.order?.totalOrderAmount)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500">Quotation Ref</p>
-                      <p className="text-sm font-semibold text-slate-800">{orderDetail?.order?.quotationNo || '—'}</p>
-                    </div>
-                  </div>
-
-                  {/* Chronological Tracker Timeline */}
-                  <div className="space-y-2">
-                    <h3 className="text-sm font-bold text-slate-900">Chronological Order Timeline</h3>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4">
-                      <TrackerTimeline timeline={timeline} />
-                    </div>
-                  </div>
-
-                  {/* Order Line Items */}
-                  <div className="space-y-2">
-                    <h3 className="text-sm font-bold text-slate-900">Order Items</h3>
-                    <div className="overflow-hidden rounded-xl border border-slate-200">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200">
-                          <tr>
-                            <th className="px-3 py-2">Part No</th>
-                            <th className="px-3 py-2">Description</th>
-                            <th className="px-3 py-2 text-right">Qty</th>
-                            <th className="px-3 py-2 text-right">Unit Price</th>
-                            <th className="px-3 py-2 text-right">Basic Amount</th>
-                            <th className="px-3 py-2 text-right">Total Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {orderDetail?.items?.map((item) => (
-                            <tr key={item.orderItemId || item.partNo}>
-                              <td className="px-3 py-2 font-mono font-medium text-slate-900">{item.partNo}</td>
-                              <td className="px-3 py-2 text-slate-600">{item.description || '—'}</td>
-                              <td className="px-3 py-2 text-right font-medium">{item.orderedQty || item.requiredQty}</td>
-                              <td className="px-3 py-2 text-right">{formatCurrency(item.unitPrice)}</td>
-                              <td className="px-3 py-2 text-right">{formatCurrency(item.basicAmount)}</td>
-                              <td className="px-3 py-2 text-right font-semibold text-slate-900">{formatCurrency(item.totalAmount)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Related Records Summary (Invoice, Payment, Dispatch, Delivery) */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {orderDetail?.invoice && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                        <p className="text-xs font-semibold text-slate-900">Invoice Reference</p>
-                        <p className="text-xs text-slate-600">
-                          Number: <span className="font-mono font-medium text-slate-900">{orderDetail.invoice.invoiceNumber}</span>
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          Status: <span className="font-medium text-slate-800">{orderDetail.invoice.invoiceStatus}</span> · Amount: {formatCurrency(orderDetail.invoice.totalInvoiceAmount)}
-                        </p>
-                      </div>
-                    )}
-
-                    {orderDetail?.materialRequest && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
-                        <p className="text-xs font-semibold text-slate-900">Material Request Reference</p>
-                        <p className="text-xs text-slate-600">
-                          MR ID: <span className="font-mono font-medium text-slate-900">{orderDetail.materialRequest.mrId}</span>
-                        </p>
-                        <p className="text-xs text-slate-600">
-                          Status: <span className="font-medium text-slate-800">{orderDetail.materialRequest.status}</span> · Shortage Qty: {orderDetail.materialRequest.shortQty}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="mt-6 flex justify-end border-t border-slate-200 pt-4">
-              <button
-                type="button"
-                onClick={closeOrderDetail}
-                className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 transition-colors"
-              >
-                Close
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>
