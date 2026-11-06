@@ -229,7 +229,9 @@ function getCardRecords(cardType, {
       return [...orderCohort];
     case 'pendingOrders':
       return orderCohort.filter((order) =>
-        ['Processing', 'Material Required'].includes(pipelineAssignments.get(order.orderId))
+        ['Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery'].includes(
+          pipelineAssignments.get(order.orderId)
+        )
       );
     case 'processing':
       return inStage('Processing');
@@ -238,17 +240,17 @@ function getCardRecords(cardType, {
       return inStage('Material Required');
     case 'invoice':
     case 'pendingInvoices':
-      return [...cohortInvoices];
+      return inStage('Invoice');
     case 'payment':
     case 'outstandingPayments':
-      return [...cohortPayments];
+      return inStage('Payment');
     case 'dispatch':
     case 'readyForDispatch':
     case 'dispatchedOrders':
-      return [...cohortDispatches];
+      return inStage('Dispatch');
     case 'delivery':
     case 'pendingDeliveries':
-      return [...cohortDeliveries];
+      return inStage('Delivery');
     case 'delivered':
     case 'deliveredOrders':
       return cohortDeliveries.filter((d) => {
@@ -387,11 +389,11 @@ export async function getOTDDashboard(filters = {}) {
   const totalOrders = orderCohort.length;
   const processing = stageCount('Processing');
   const materialRequired = stageCount('Material Required');
-  const invoice = cohortInvoices.length;
-  const payment = cohortPayments.length;
-  const dispatch = cohortDispatches.length;
-  const delivery = cohortDeliveries.length;
-  const delivered = cohortDeliveries.filter(orderHasCompletedDelivery).length;
+  const invoice = stageCount('Invoice');
+  const payment = stageCount('Payment');
+  const dispatch = stageCount('Dispatch');
+  const delivery = stageCount('Delivery');
+  const delivered = stageCount('Delivered');
   const closed = stageCount('Closed');
   const cancelled = pipeline.cancelled;
 
