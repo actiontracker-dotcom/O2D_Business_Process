@@ -166,8 +166,10 @@ export default function OrdersPageClient() {
     router.push(`/orders/${orderId}`);
   };
 
-  const filtersRef = useRef({ search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo });
-  filtersRef.current = { search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo };
+  const debouncedSearch = useDebouncedValue(search, 350);
+
+  const filtersRef = useRef({ search: debouncedSearch, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search: debouncedSearch, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo };
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderDetail, setOrderDetail] = useState(null);
@@ -697,7 +699,7 @@ export default function OrdersPageClient() {
 
   useEffect(() => {
     loadOrders(page, activeTab);
-  }, [page, activeTab, loadOrders, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo]);
+  }, [page, activeTab, loadOrders, debouncedSearch, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo]);
 
   // Fix K: ESC key close modal
   useEffect(() => {

@@ -14,6 +14,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import { cn } from '@/lib/utils/cn';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 const STATUS_TABS = ['All Archive', 'Delivered', 'Cancelled'];
 
@@ -39,6 +40,7 @@ export default function AllOrdersPageClient() {
 
   // Filter states
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [customer, setCustomer] = useState('');
   const [division, setDivision] = useState('');
   const [finalStatus, setFinalStatus] = useState('');
@@ -83,10 +85,13 @@ export default function AllOrdersPageClient() {
     router.push(`/orders/all/${orderId}`);
   };
 
-  const filtersRef = useRef({ search, customer, division, finalStatus, dateRange, dateFrom, dateTo });
-  filtersRef.current = { search, customer, division, finalStatus, dateRange, dateFrom, dateTo };
+  const filtersRef = useRef({ search: debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search: debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo };
+
+  const seqRef = useRef(0);
 
   const loadArchiveOrders = useCallback(async (pageNum = 1, tab = activeTab) => {
+    const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -114,6 +119,7 @@ export default function AllOrdersPageClient() {
       const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load archived orders');
+      if (seq !== seqRef.current) return;
 
       setOrders(json.data || []);
       setPagination(json.pagination || null);
@@ -127,15 +133,16 @@ export default function AllOrdersPageClient() {
         });
       }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
   }, [activeTab]);
 
   useEffect(() => {
     loadArchiveOrders(page, activeTab);
-  }, [loadArchiveOrders, page, activeTab]);
+  }, [loadArchiveOrders, page, activeTab, debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo]);
 
   const handleTabChange = (tab) => {
     setActiveTab(tab);

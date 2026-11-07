@@ -2,48 +2,134 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ShieldCheck, Lock, User, Package, Cog, Truck, PackageCheck, AlertCircle, Loader2 } from 'lucide-react';
+import {
+  ShieldCheck,
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+  Package,
+  Cog,
+  Truck,
+  PackageCheck,
+  AlertCircle,
+  Loader2,
+  BookmarkCheck,
+  X,
+  UserCheck,
+} from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
 import { getDefaultLandingPage } from '@/lib/permissions';
+
+// ---------------------------------------------------------------------------
+// Testing-Only Credential Storage Helpers (Browser LocalStorage)
+// Isolated helper functions so this can be easily swapped/removed for production.
+// ---------------------------------------------------------------------------
+const SAVED_LOGINS_KEY = 'otd_saved_credentials_v1';
+
+function getSavedLogins() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SAVED_LOGINS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLoginCredential(email, password, fullName = '') {
+  if (typeof window === 'undefined' || !email || !password) return;
+  try {
+    const cleanEmail = String(email).trim().toLowerCase();
+    const existing = getSavedLogins().filter(
+      (item) => String(item.email).trim().toLowerCase() !== cleanEmail
+    );
+    const updated = [
+      { email: cleanEmail, password, fullName: fullName || cleanEmail },
+      ...existing,
+    ].slice(0, 5);
+    localStorage.setItem(SAVED_LOGINS_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function removeSavedLoginCredential(email) {
+  if (typeof window === 'undefined') return [];
+  try {
+    const cleanEmail = String(email).trim().toLowerCase();
+    const updated = getSavedLogins().filter(
+      (item) => String(item.email).trim().toLowerCase() !== cleanEmail
+    );
+    localStorage.setItem(SAVED_LOGINS_KEY, JSON.stringify(updated));
+    return updated;
+  } catch {
+    return [];
+  }
+}
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading: sessionLoading, refresh } = useSession();
-  const [username, setUsername] = useState('');
+
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [savedLogins, setSavedLogins] = useState([]);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const redirectTo = searchParams.get('redirect');
 
   useEffect(() => {
+    setSavedLogins(getSavedLogins());
+  }, []);
+
+  useEffect(() => {
     if (!sessionLoading && user) {
-      // If there's an explicit redirect parameter, use it
-      // Otherwise, determine the default landing page based on user's module access
       const destination = redirectTo || getDefaultLandingPage(user);
       router.replace(destination);
     }
   }, [user, sessionLoading, router, redirectTo]);
 
+  const handleSelectSavedLogin = (saved) => {
+    setEmail(saved.email);
+    setPassword(saved.password);
+    setRememberMe(true);
+    setError(null);
+  };
+
+  const handleRemoveSavedLogin = (e, targetEmail) => {
+    e.stopPropagation();
+    const updated = removeSavedLoginCredential(targetEmail);
+    setSavedLogins(updated);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
+
+    const cleanEmail = String(email).trim().toLowerCase();
+
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ email: cleanEmail, password }),
       });
+
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Login failed');
-      // Populate the shared session cache before navigating so the first paint
-      // of the destination page is already authenticated (no empty-sidebar
-      // flash while the session request is still in flight).
+
+      if (rememberMe) {
+        saveLoginCredential(cleanEmail, password, json.user?.fullName);
+        setSavedLogins(getSavedLogins());
+      }
+
       const refreshedUser = await refresh();
-      // Use the explicitly requested redirect, or determine the default landing
-      // page based on the user's module access.
       const destination = redirectTo || getDefaultLandingPage(refreshedUser);
       router.push(destination);
       router.refresh();
@@ -164,7 +250,7 @@ function LoginForm() {
               />
             </svg>
             <div className="-mt-[70px] flex justify-between">
-              {nodes.map(({ icon: Icon, label }, i) => (
+              {nodes.map(({ icon: Icon, label }) => (
                 <div key={label} className="flex flex-col items-center gap-2">
                   <div
                     className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#0A1128] text-[#7FA8FF]"
@@ -190,27 +276,27 @@ function LoginForm() {
           <div className="mb-8">
             <h2 className="text-2xl font-semibold text-slate-900">Welcome back</h2>
             <p className="mt-2 text-sm text-slate-500">
-              Sign in with your OTD credentials to continue.
+              Sign in with your registered email ID to continue.
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
             <div>
-              <label htmlFor="username" className="mb-1.5 block text-xs font-medium text-slate-600">
-                Username
+              <label htmlFor="email" className="mb-1.5 block text-xs font-medium text-slate-600">
+                Email ID
               </label>
               <div className="relative">
-                <User size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Mail size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
-                  id="username"
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   required
                   className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
-                  autoComplete="username"
+                  autoComplete="email"
                   autoFocus
-                  placeholder="Enter your username"
+                  placeholder="Enter registered email ID"
                 />
               </div>
             </div>
@@ -223,16 +309,78 @@ function LoginForm() {
                 <Lock size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   id="password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
+                  className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-10 pr-10 text-sm text-slate-900 outline-none transition-colors focus:border-[#2F6FEB] focus:ring-2 focus:ring-[#2F6FEB]/15"
                   autoComplete="current-password"
                   placeholder="Enter your password"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none"
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
             </div>
+
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#2F6FEB] focus:ring-[#2F6FEB]"
+                />
+                Remember Me (Save login)
+              </label>
+            </div>
+
+            {savedLogins.length > 0 && (
+              <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                  <span className="flex items-center gap-1 text-[#2F6FEB]">
+                    <BookmarkCheck size={13} /> Saved Credentials (Testing)
+                  </span>
+                  <span className="text-[10px] text-slate-400">Click to autofill</span>
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {savedLogins.map((saved) => (
+                    <div
+                      key={saved.email}
+                      onClick={() => handleSelectSavedLogin(saved)}
+                      className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs transition-all hover:border-[#2F6FEB] hover:bg-blue-50/80 hover:shadow-xs cursor-pointer group"
+                    >
+                      <div className="flex items-center gap-2 truncate pr-2">
+                        <UserCheck size={14} className="text-[#2F6FEB] shrink-0" />
+                        <div className="truncate">
+                          <p className="font-semibold text-slate-800 truncate leading-tight">
+                            {saved.email}
+                          </p>
+                          {saved.fullName && (
+                            <p className="text-[10px] text-slate-400 truncate">
+                              {saved.fullName}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => handleRemoveSavedLogin(e, saved.email)}
+                        className="p-1 text-slate-400 opacity-70 hover:opacity-100 hover:text-rose-600 transition-opacity"
+                        title="Remove saved login"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {error && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">

@@ -131,6 +131,29 @@ export async function findUserByUsername(username) {
   return normalizeUser(rows[0]);
 }
 
+export async function findUserByEmail(email) {
+  if (!email) return null;
+  const target = String(email).trim().toLowerCase();
+  const rows = await findRows(SHEET, (r) => {
+    const e = String(r['Email'] || '').trim().toLowerCase();
+    return e === target;
+  });
+  if (rows.length === 0) return null;
+  return normalizeUser(rows[0]);
+}
+
+export async function findUserByEmailOrUsername(identifier) {
+  if (!identifier) return null;
+  const target = String(identifier).trim().toLowerCase();
+  const rows = await findRows(SHEET, (r) => {
+    const email = String(r['Email'] || '').trim().toLowerCase();
+    const username = String(r['Username'] || '').trim().toLowerCase();
+    return email === target || username === target;
+  });
+  if (rows.length === 0) return null;
+  return normalizeUser(rows[0]);
+}
+
 export async function findUserById(userId) {
   const row = await findById(SHEET, 'User ID', userId);
   if (!row) return null;

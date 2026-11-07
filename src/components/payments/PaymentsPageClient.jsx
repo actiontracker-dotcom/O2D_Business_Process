@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw, Eye } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
@@ -12,6 +12,7 @@ import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/order
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['Active Payments', 'All Payments (History)', ...LIFECYCLE_TABS];
@@ -33,6 +34,7 @@ export default function PaymentsPageClient() {
 
   // Filter states
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [customer, setCustomer] = useState('');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
   const [paymentModeFilter, setPaymentModeFilter] = useState('');
@@ -77,13 +79,16 @@ export default function PaymentsPageClient() {
     router.push(`/payments/${paymentId}`);
   };
 
+  const seqRef = useRef(0);
+
   const loadPayments = useCallback(async (pageNum = 1) => {
+    const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
       params.set('status', activeTab === 'Active Payments' ? 'active' : 'all');
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       if (customer) params.set('customer', customer);
       if (paymentStatusFilter) params.set('paymentStatus', paymentStatusFilter);
       if (paymentModeFilter) params.set('paymentMode', paymentModeFilter);
@@ -94,6 +99,7 @@ export default function PaymentsPageClient() {
       const res = await fetch(`/api/payments?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load payments');
+      if (seq !== seqRef.current) return;
       setPayments(json.data || []);
       setPagination(json.pagination || null);
       if (json.filterOptions) {
@@ -104,11 +110,12 @@ export default function PaymentsPageClient() {
         });
       }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
-  }, [activeTab, search, customer, paymentStatusFilter, paymentModeFilter, dateRange, dateFrom, dateTo]);
+  }, [activeTab, debouncedSearch, customer, paymentStatusFilter, paymentModeFilter, dateRange, dateFrom, dateTo]);
 
   useEffect(() => {
     loadPayments(page);

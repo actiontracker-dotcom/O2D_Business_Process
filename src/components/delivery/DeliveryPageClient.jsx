@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw, Eye } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
@@ -11,6 +11,7 @@ import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/order
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['Active Delivery', 'Delivered History', 'All Delivery (History)', ...LIFECYCLE_TABS];
@@ -32,6 +33,7 @@ export default function DeliveryPageClient() {
 
   // Filter states
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [customer, setCustomer] = useState('');
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState('');
   const [dateRange, setDateRange] = useState('All');
@@ -73,13 +75,16 @@ export default function DeliveryPageClient() {
     router.push(`/delivery/${deliveryId}`);
   };
 
+  const seqRef = useRef(0);
+
   const loadDeliveries = useCallback(async (pageNum = 1) => {
+    const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
       params.set('status', activeTab === 'Active Delivery' ? 'active' : 'all');
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       if (customer) params.set('customer', customer);
       if (deliveryStatusFilter) params.set('deliveryStatus', deliveryStatusFilter);
       if (dateRange) params.set('dateRange', dateRange);
@@ -89,6 +94,7 @@ export default function DeliveryPageClient() {
       const res = await fetch(`/api/delivery?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load deliveries');
+      if (seq !== seqRef.current) return;
       setDeliveries(json.data || []);
       setPagination(json.pagination || null);
       if (json.filterOptions) {
@@ -98,11 +104,12 @@ export default function DeliveryPageClient() {
         });
       }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
-  }, [activeTab, search, customer, deliveryStatusFilter, dateRange, dateFrom, dateTo]);
+  }, [activeTab, debouncedSearch, customer, deliveryStatusFilter, dateRange, dateFrom, dateTo]);
 
   useEffect(() => {
     loadDeliveries(page);

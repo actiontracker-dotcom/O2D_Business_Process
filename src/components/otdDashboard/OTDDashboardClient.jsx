@@ -481,6 +481,7 @@ export default function OTDDashboardClient() {
   const [dateError, setDateError] = useState(null);
 
   const debouncedCustomer = useDebouncedValue(filters.customer, 350);
+  const debouncedSearch = useDebouncedValue(filters.search, 350);
 
   // ---------- Detail / pagination state ----------
   const [data, setData] = useState(null);
@@ -498,6 +499,8 @@ export default function OTDDashboardClient() {
   selectedCardRef.current = selectedCard;
   const customerRef = useRef(debouncedCustomer);
   customerRef.current = debouncedCustomer;
+  const searchRef = useRef(debouncedSearch);
+  searchRef.current = debouncedSearch;
   const dateErrorRef = useRef(dateError);
   dateErrorRef.current = dateError;
   const seqRef = useRef(0);
@@ -606,7 +609,7 @@ export default function OTDDashboardClient() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (filtersRef.current.search) params.set('search', filtersRef.current.search);
+      if (searchRef.current) params.set('search', searchRef.current);
       if (customerRef.current) params.set('customer', customerRef.current);
       if (filtersRef.current.division) params.set('division', filtersRef.current.division);
       if (filtersRef.current.salesPerson) params.set('salesPerson', filtersRef.current.salesPerson);
@@ -637,7 +640,7 @@ export default function OTDDashboardClient() {
   }, [
     loadDashboard,
     debouncedCustomer,
-    filters.search,
+    debouncedSearch,
     filters.dateRange,
     filters.dateFrom,
     filters.dateTo,

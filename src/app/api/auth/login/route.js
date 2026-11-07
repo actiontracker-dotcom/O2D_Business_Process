@@ -5,9 +5,10 @@ import { jsonError } from '@/lib/apiHelpers';
 
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
-  const { username, password } = body;
+  const { email, username, password } = body;
 
-  const { user, error } = await authenticateUser(username, password);
+  const identifier = email || username;
+  const { user, error } = await authenticateUser(identifier, password);
 
   if (error) {
     const status = error.includes('inactive') ? 403 : 401;
@@ -20,8 +21,8 @@ export async function POST(request) {
 
   logActivity({
     type: 'User Login',
-    user: user.username,
-    message: `${user.fullName || user.username} (${user.role}) logged in`,
+    user: user.email || user.username,
+    message: `${user.fullName || user.email || user.username} (${user.role}) logged in`,
   }).catch(() => {});
 
   return res;

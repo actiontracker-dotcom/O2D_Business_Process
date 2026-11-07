@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw, Eye } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
@@ -11,6 +11,7 @@ import { LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecyc
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -29,6 +30,7 @@ export default function MaterialRequestsPageClient() {
 
   // Filter states
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [customer, setCustomer] = useState('');
   const [department, setDepartment] = useState('');
   const [mrStatus, setMrStatus] = useState('');
@@ -71,12 +73,15 @@ export default function MaterialRequestsPageClient() {
     router.push(`/orders/material-requests/${mrId}`);
   };
 
+  const seqRef = useRef(0);
+
   const loadMaterialRequests = useCallback(async (pageNum = 1) => {
+    const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       if (customer) params.set('customer', customer);
       if (department) params.set('department', department);
       if (mrStatus) params.set('status', mrStatus);
@@ -87,6 +92,7 @@ export default function MaterialRequestsPageClient() {
       const res = await fetch(`/api/material-requests?${params.toString()}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load material requests');
+      if (seq !== seqRef.current) return;
       setMaterialRequests(json.data || []);
       setPagination(json.pagination || null);
       if (json.filterOptions) {
@@ -97,11 +103,12 @@ export default function MaterialRequestsPageClient() {
         });
       }
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
-  }, [search, customer, department, mrStatus, dateRange, dateFrom, dateTo]);
+  }, [debouncedSearch, customer, department, mrStatus, dateRange, dateFrom, dateTo]);
 
   useEffect(() => {
     loadMaterialRequests(page);
