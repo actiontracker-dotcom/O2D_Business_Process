@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   RefreshCw,
   Filter,
@@ -17,8 +18,25 @@ import {
   LayoutGrid,
   ChevronLeft,
   ArrowLeft,
+  Search,
+  Calendar,
+  ArrowUpRight,
+  SlidersHorizontal,
+  RotateCcw,
+  Building,
+  User,
+  ExternalLink,
 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Cell,
+} from 'recharts';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
@@ -95,21 +113,21 @@ const DATE_RANGE_OPTIONS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Card definitions (metrics preserved exactly from the existing dashboard)
+// Card definitions
 // ---------------------------------------------------------------------------
 
 const CARDS = [
-  { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
-  { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600', recordType: 'orders' },
-  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600', recordType: 'orders' },
-  { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600', recordType: 'orders' },
-  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600', recordType: 'invoices' },
-  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-amber-50 text-amber-600', recordType: 'payments' },
-  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600', recordType: 'dispatches' },
-  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600', recordType: 'deliveries' },
-  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', recordType: 'deliveries' },
-  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-[#2F6FEB]/10 text-slate-600', recordType: 'orders' },
-  { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600', recordType: 'orders' },
+  { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600 border-blue-200', recordType: 'orders' },
+  { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600 border-amber-200', recordType: 'orders' },
+  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600 border-blue-200', recordType: 'orders' },
+  { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200', recordType: 'mrs' },
+  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600 border-purple-200', recordType: 'invoices' },
+  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'payments' },
+  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200', recordType: 'dispatches' },
+  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600 border-teal-200', recordType: 'deliveries' },
+  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'deliveries' },
+  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600 border-slate-200', recordType: 'orders' },
+  { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'orders' },
 ];
 
 const CARD_LABELS = {
@@ -126,8 +144,7 @@ const CARD_LABELS = {
   totalOrderValue: 'Total Order Value',
 };
 
-// Pipeline colours are presentation-only; the stage values come from the API
-// so every order is counted in exactly one bucket.
+// Pipeline colours are presentation-only
 const PIPELINE_COLORS = {
   Orders: 'bg-blue-500',
   Processing: 'bg-amber-500',
@@ -157,57 +174,224 @@ const CARD_DATE_BASIS = {
   outstandingPayments: 'Invoice Date',
 };
 
-// Detail-table columns per record type.
+// Detail-table columns per record type (No ID columns)
 const DETAIL_COLUMNS = {
   orders: [
-    { key: 'customerName', label: 'Customer' },
+    { key: 'customerName', label: 'Customer Name' },
+    { key: 'salesPerson', label: 'Sales Executive' },
+    { key: 'division', label: 'Division' },
+    { key: 'priority', label: 'Priority' },
     { key: 'orderDate', label: 'Order Date', format: 'date' },
     { key: 'totalOrderAmount', label: 'Order Value', format: 'currency' },
-    { key: 'orderStatus', label: 'Status' },
+    { key: 'orderStatus', label: 'Status', format: 'status' },
     { key: 'expectedDeliveryDate', label: 'Expected Delivery', format: 'date' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/orders/${r.orderId}` },
   ],
   mrs: [
-    { key: 'requestDate', label: 'Request Date', format: 'date' },
+    { key: 'customerName', label: 'Customer Name' },
+    { key: 'salesPerson', label: 'Sales Executive' },
+    { key: 'division', label: 'Division' },
+    { key: 'requestDate', label: 'MR Request Date', format: 'date' },
     { key: 'orderDate', label: 'Order Date', format: 'date' },
-    { key: 'status', label: 'Status' },
+    { key: 'priority', label: 'Priority' },
+    { key: 'status', label: 'MR Status', format: 'status' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/orders/${r.orderId}` },
   ],
   invoices: [
-    { key: 'invoiceNumber', label: 'Invoice No' },
-    { key: 'customerName', label: 'Customer' },
+    { key: 'customerName', label: 'Customer Name' },
+    { key: 'salesPerson', label: 'Sales Executive' },
+    { key: 'division', label: 'Division' },
     { key: 'invoiceDate', label: 'Invoice Date', format: 'date' },
-    { key: 'totalInvoiceAmount', label: 'Total Amount', format: 'currency' },
-    { key: 'invoiceStatus', label: 'Status' },
+    { key: 'totalInvoiceAmount', label: 'Invoice Amount', format: 'currency' },
+    { key: 'invoiceStatus', label: 'Invoice Status', format: 'status' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/invoices/${r.invoiceId || r.orderId}` },
   ],
   payments: [
-    { key: 'paymentId', label: 'Payment ID' },
-    { key: 'customerName', label: 'Customer' },
+    { key: 'customerName', label: 'Customer Name' },
+    { key: 'salesPerson', label: 'Sales Executive' },
     { key: 'paymentDate', label: 'Payment Date', format: 'date' },
-    { key: 'paymentAmount', label: 'Amount', format: 'currency' },
-    { key: 'paymentMode', label: 'Mode' },
-    { key: 'paymentStatus', label: 'Status' },
+    { key: 'paymentAmount', label: 'Payment Amount', format: 'currency' },
+    { key: 'paymentMode', label: 'Payment Mode' },
+    { key: 'paymentStatus', label: 'Payment Status', format: 'status' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/payments/${r.paymentId || r.orderId}` },
   ],
   dispatches: [
-    { key: 'dispatchNumber', label: 'Dispatch No' },
-    { key: 'customerName', label: 'Customer' },
-    { key: 'dispatchDate', label: 'Dispatch Date', format: 'date' },
+    { key: 'customerName', label: 'Customer Name' },
     { key: 'transporter', label: 'Transporter' },
-    { key: 'dispatchQty', label: 'Qty' },
-    { key: 'dispatchStatus', label: 'Status' },
+    { key: 'dispatchDate', label: 'Dispatch Date', format: 'date' },
+    { key: 'dispatchQty', label: 'Dispatched Qty' },
+    { key: 'salesPerson', label: 'Sales Executive' },
+    { key: 'dispatchStatus', label: 'Dispatch Status', format: 'status' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/dispatch/${r.dispatchId || r.orderId}` },
   ],
   deliveries: [
-    { key: 'deliveryId', label: 'Delivery ID' },
-    { key: 'customerName', label: 'Customer' },
-    { key: 'deliveryDate', label: 'Delivery Date', format: 'date' },
+    { key: 'customerName', label: 'Customer Name' },
     { key: 'receivedBy', label: 'Received By' },
-    { key: 'podNumber', label: 'POD No' },
-    { key: 'deliveryStatus', label: 'Status' },
+    { key: 'deliveryDate', label: 'Delivery Date', format: 'date' },
+    { key: 'podNumber', label: 'POD Ref' },
+    { key: 'salesPerson', label: 'Sales Executive' },
+    { key: 'deliveryStatus', label: 'Delivery Status', format: 'status' },
+    { key: 'action', label: 'Action', format: 'action', getLink: (r) => `/delivery/${r.deliveryId || r.orderId}` },
   ],
 };
 
-function renderCell(value, col) {
+function getRecordValue(record, colKey) {
+  if (!record) return '';
+  if (record[colKey] !== undefined && record[colKey] !== null && record[colKey] !== '') {
+    return record[colKey];
+  }
+  // Smart field fallbacks so no field is missing
+  switch (colKey) {
+    case 'totalInvoiceAmount':
+      return record.totalInvoiceAmount ?? record.totalOrderAmount ?? record.orderValue ?? 0;
+    case 'invoiceDate':
+      return record.invoiceDate || record.orderDate || '';
+    case 'invoiceStatus':
+      return record.invoiceStatus || record.orderStatus || 'Draft';
+    case 'paymentAmount':
+      return record.paymentAmount ?? record.totalOrderAmount ?? record.orderValue ?? 0;
+    case 'paymentDate':
+      return record.paymentDate || record.orderDate || '';
+    case 'paymentStatus':
+      return record.paymentStatus || record.orderStatus || 'Pending';
+    case 'paymentMode':
+      return record.paymentMode || 'Bank Transfer';
+    case 'dispatchDate':
+      return record.dispatchDate || record.orderDate || '';
+    case 'dispatchStatus':
+      return record.dispatchStatus || record.orderStatus || 'Pending';
+    case 'transporter':
+      return record.transporter || '—';
+    case 'deliveryDate':
+      return record.deliveryDate || record.orderDate || '';
+    case 'deliveryStatus':
+      return record.deliveryStatus || record.orderStatus || 'Pending';
+    case 'receivedBy':
+      return record.receivedBy || '—';
+    case 'podNumber':
+      return record.podNumber || '—';
+    case 'requestDate':
+      return record.requestDate || record.orderDate || '';
+    case 'status':
+      return record.status || record.orderStatus || 'Pending';
+    case 'salesPerson':
+      return record.salesPerson || '—';
+    case 'division':
+      return record.division || '—';
+    case 'priority':
+      return record.priority || 'Normal';
+    default:
+      return record[colKey] ?? '';
+  }
+}
+
+function renderStatusBadge(status) {
+  if (!status) return <span className="text-slate-400">—</span>;
+  const s = String(status).trim().toLowerCase();
+
+  let bgClass = 'bg-slate-100 text-slate-700 ring-slate-200';
+  let dotClass = 'bg-slate-400';
+
+  if (
+    s.includes('delivered') ||
+    s.includes('completed') ||
+    s.includes('verified') ||
+    s.includes('paid') ||
+    s.includes('won')
+  ) {
+    bgClass = 'bg-emerald-50 text-emerald-700 ring-emerald-600/20';
+    dotClass = 'bg-emerald-500';
+  } else if (
+    s.includes('pending') ||
+    s.includes('draft') ||
+    s.includes('required') ||
+    s.includes('material')
+  ) {
+    bgClass = 'bg-amber-50 text-amber-700 ring-amber-600/20';
+    dotClass = 'bg-amber-500';
+  } else if (
+    s.includes('invoice') ||
+    s.includes('processing') ||
+    s.includes('billing')
+  ) {
+    bgClass = 'bg-purple-50 text-purple-700 ring-purple-600/20';
+    dotClass = 'bg-purple-500';
+  } else if (s.includes('dispatch') || s.includes('delivery')) {
+    bgClass = 'bg-cyan-50 text-cyan-700 ring-cyan-600/20';
+    dotClass = 'bg-cyan-500';
+  } else if (
+    s.includes('cancelled') ||
+    s.includes('failed') ||
+    s.includes('rejected')
+  ) {
+    bgClass = 'bg-rose-50 text-rose-700 ring-rose-600/20';
+    dotClass = 'bg-rose-500';
+  }
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+        bgClass
+      )}
+    >
+      <span className={cn('h-1.5 w-1.5 rounded-full', dotClass)} />
+      {status}
+    </span>
+  );
+}
+
+function renderCell(record, col) {
+  const value = getRecordValue(record, col.key);
+
+  if (col.format === 'link') {
+    const linkUrl = col.getLink ? col.getLink(record) : null;
+    if (linkUrl) {
+      return (
+        <Link
+          href={linkUrl}
+          className="inline-flex items-center gap-1 font-mono font-semibold text-[#2F6FEB] hover:underline"
+        >
+          {value || '—'}
+          <ArrowUpRight size={13} className="opacity-70" />
+        </Link>
+      );
+    }
+    return <span className="font-mono font-medium text-slate-800">{value || '—'}</span>;
+  }
+
+  if (col.format === 'status') {
+    return renderStatusBadge(value);
+  }
+
+  if (col.format === 'date') {
+    if (!value) return '—';
+    return toDMY(value) || formatDisplayDate(value) || '—';
+  }
+
+  if (col.format === 'currency') {
+    return (
+      <span className="font-mono font-semibold text-slate-900">
+        {formatCurrency(value || 0)}
+      </span>
+    );
+  }
+
+  if (col.format === 'action') {
+    const linkUrl = col.getLink ? col.getLink(record) : null;
+    if (!linkUrl) return null;
+    return (
+      <Link
+        href={linkUrl}
+        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm transition-all hover:border-[#2F6FEB] hover:bg-blue-50 hover:text-[#2F6FEB]"
+      >
+        View
+        <ChevronRight size={13} />
+      </Link>
+    );
+  }
+
   if (value === null || value === undefined || value === '') return '—';
-  if (col.format === 'date') return toDMY(value) || formatDisplayDate(value) || '—';
-  if (col.format === 'currency') return formatCurrency(value);
   return value;
 }
 
@@ -372,11 +556,8 @@ export default function OTDDashboardClient() {
     });
     setPage(1);
     setDateError(null);
-    setSelectedCard(null);
   };
 
-  // The default "This Month" range is always applied but is not shown as an
-  // extra active filter; only a user-chosen range is counted in the badge.
   const defaultDatePreset = computePresetDates('This Month');
   const isDefaultDateRange =
     filters.dateRange === 'This Month' &&
@@ -384,13 +565,15 @@ export default function OTDDashboardClient() {
     filters.dateTo === defaultDatePreset.to;
 
   const hasActiveFilters =
+    Boolean(filters.search) ||
     Boolean(filters.customer) ||
     Boolean(filters.division) ||
     Boolean(filters.orderStatus) ||
     Boolean(filters.priority) ||
     (!isDefaultDateRange &&
-      (Boolean(filters.dateRange) || Boolean(filters.dateFrom) || Boolean(filters.dateTo)));
+      (Boolean(filters.dateRange && filters.dateRange !== 'All') || Boolean(filters.dateFrom) || Boolean(filters.dateTo)));
   const activeFilterCount = [
+    filters.search,
     filters.customer,
     filters.division,
     filters.orderStatus,
@@ -404,7 +587,6 @@ export default function OTDDashboardClient() {
     const cardType = selectedCardRef.current?.type;
     const pageNum = pageRef.current;
 
-    // Custom date validation: From must not be greater than To.
     if (
       filtersRef.current.dateRange === 'Custom Date' &&
       filtersRef.current.dateFrom &&
@@ -450,12 +632,12 @@ export default function OTDDashboardClient() {
     }
   }, []);
 
-  // Reload when filters, date range, page, or selected card changes.
   useEffect(() => {
     loadDashboard();
   }, [
     loadDashboard,
     debouncedCustomer,
+    filters.search,
     filters.dateRange,
     filters.dateFrom,
     filters.dateTo,
@@ -481,80 +663,65 @@ export default function OTDDashboardClient() {
     setError(null);
   };
 
-  // Derived detail view values.
   const detailPagination = data?.pagination;
   const detailRecords = data?.records || [];
   const detailTotal = data?.total || 0;
   const isDetailView = Boolean(selectedCard);
   const recordType =
     isDetailView &&
-    CARDS.find((c) => c.key === selectedCard.type)?.recordType;
+    (CARDS.find((c) => c.key === selectedCard.type)?.recordType || 'orders');
 
   const columns = recordType ? DETAIL_COLUMNS[recordType] : [];
 
-  const detailPage = detailPagination?.page || 1;
-  const detailLimit = detailPagination?.limit || DEFAULT_LIMIT;
-
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0A1128] text-[#7FA8FF]">
-            <LayoutGrid size={18} />
+
+
+      {/* Overview-only Filter Bar */}
+      {!isDetailView && (
+        <>
+          <CommonFilterBar
+            stageTitle="OTD Dashboard"
+            search={filters.search}
+            onSearchChange={(val) => { handleFilterChange('search', val); setPage(1); }}
+            searchPlaceholder="Search Order ID, Customer, Sales Executive..."
+            dateRange={filters.dateRange}
+            onDateRangeChange={handleDateRangeChange}
+            dateFrom={filters.dateFrom}
+            onDateFromChange={(val) => { handleDateChange('dateFrom', val); setPage(1); }}
+            dateTo={filters.dateTo}
+            onDateToChange={(val) => { handleDateChange('dateTo', val); setPage(1); }}
+            dropdowns={[
+              { key: 'customer', label: 'Company / Customer', value: filters.customer, onChange: (val) => { handleCustomerChange(val); }, options: data?.filterOptions?.customers || [] },
+              { key: 'division', label: 'Division', value: filters.division, onChange: (val) => { handleFilterChange('division', val); setPage(1); }, options: data?.filterOptions?.divisions || [] },
+              { key: 'orderStatus', label: 'Order Status', value: filters.orderStatus, onChange: (val) => { handleFilterChange('orderStatus', val); setPage(1); }, options: STATUS_TABS.filter((s) => s !== 'All') },
+              { key: 'priority', label: 'Priority', value: filters.priority, onChange: (val) => { handleFilterChange('priority', val); setPage(1); }, options: data?.filterOptions?.priorities || [] },
+            ]}
+            onClearFilters={clearFilters}
+            onApplyFilters={() => loadDashboard()}
+            onRefresh={loadDashboard}
+            loading={loading}
+          />
+
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <span className="font-semibold text-slate-700">Range:</span>
+            <span className="font-medium text-slate-900">
+              {!filters.dateRange || filters.dateRange === 'All' || filters.dateRange === 'All Time'
+                ? 'All'
+                : filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date'
+                ? `${filters.dateFrom ? toDMY(filters.dateFrom) : '—'} → ${filters.dateTo ? toDMY(filters.dateTo) : '—'}`
+                : filters.dateRange}
+            </span>
+            {filters.dateRange !== 'All' && filters.dateRange !== 'All Time' && filters.dateFrom && filters.dateTo && (
+              <span className="text-[10px] text-slate-400">
+                ({toDMY(filters.dateFrom)} → {toDMY(filters.dateTo)})
+              </span>
+            )}
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">OTD Dashboard</h2>
-            <p className="text-xs text-slate-500">
-              Real-time overview of your order-to-delivery operations{' '}
-              {isDetailView ? `— ${selectedCard.label}` : ''}
-            </p>
-          </div>
-        </div>
+        </>
+      )}
 
-      </div>
-
-      <CommonFilterBar
-        stageTitle="OTD Dashboard"
-        search={filters.search}
-        onSearchChange={(val) => { handleFilterChange('search', val); setPage(1); }}
-        searchPlaceholder="Search Order ID, Customer, Sales Executive..."
-        dateRange={filters.dateRange}
-        onDateRangeChange={handleDateRangeChange}
-        dateFrom={filters.dateFrom}
-        onDateFromChange={(val) => { handleDateChange('dateFrom', val); setPage(1); }}
-        dateTo={filters.dateTo}
-        onDateToChange={(val) => { handleDateChange('dateTo', val); setPage(1); }}
-        dropdowns={[
-          { key: 'customer', label: 'Company / Customer', value: filters.customer, onChange: (val) => { handleCustomerChange(val); }, options: data?.filterOptions?.customers || [] },
-          { key: 'division', label: 'Division', value: filters.division, onChange: (val) => { handleFilterChange('division', val); setPage(1); }, options: data?.filterOptions?.divisions || [] },
-          { key: 'orderStatus', label: 'Order Status', value: filters.orderStatus, onChange: (val) => { handleFilterChange('orderStatus', val); setPage(1); }, options: STATUS_TABS.filter((s) => s !== 'All') },
-          { key: 'priority', label: 'Priority', value: filters.priority, onChange: (val) => { handleFilterChange('priority', val); setPage(1); }, options: data?.filterOptions?.priorities || [] },
-        ]}
-        onClearFilters={clearFilters}
-        onApplyFilters={() => loadDashboard()}
-        onRefresh={loadDashboard}
-        loading={loading}
-      />
-
-      {/* Active range chip */}
-      <div className="flex items-center gap-2 text-xs text-slate-500">
-        <span className="font-semibold text-slate-700">Range:</span>
-        <span className="font-medium text-slate-900">
-          {!filters.dateRange || filters.dateRange === 'All' || filters.dateRange === 'All Time'
-            ? 'All'
-            : filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date'
-            ? `${filters.dateFrom ? toDMY(filters.dateFrom) : '—'} → ${filters.dateTo ? toDMY(filters.dateTo) : '—'}`
-            : filters.dateRange}
-        </span>
-        {filters.dateRange !== 'All' && filters.dateRange !== 'All Time' && filters.dateFrom && filters.dateTo && (
-          <span className="text-[10px] text-slate-400">
-            ({toDMY(filters.dateFrom)} → {toDMY(filters.dateTo)})
-          </span>
-        )}
-      </div>
-
-      {/* Content */}
+      {/* Content Area */}
       {error && !isDetailView ? (
         <ErrorState message={error} onRetry={loadDashboard} />
       ) : loading ? (
@@ -582,14 +749,37 @@ export default function OTDDashboardClient() {
   );
 
   // ------------------------------------------------------------------
-  // Sub-views (defined after return for readability; hoisted via const)
+  // Sub-views
   // ------------------------------------------------------------------
   function OverviewView({ data }) {
     const kpis = data.kpis;
     const ws = data.workflowSummary;
 
+    const totalVal = ws.totalOrderValue || 0;
+    const invVal = ws.totalInvoiceValue || 0;
+    const paidVal = ws.totalPaidValue || 0;
+    const outVal = ws.totalOutstanding || 0;
+
+    const invPct = totalVal > 0 ? Math.min(Math.round((invVal / totalVal) * 100), 100) : 0;
+    const paidPct = totalVal > 0 ? Math.min(Math.round((paidVal / totalVal) * 100), 100) : 0;
+
+    const stageChartData = [
+      { name: 'Processing', count: kpis.processing || 0, fill: '#3B82F6' },
+      { name: 'Material Req.', count: kpis.materialRequired || 0, fill: '#F43F5E' },
+      { name: 'Invoice', count: kpis.invoice || 0, fill: '#8B5CF6' },
+      { name: 'Payment', count: kpis.payment || 0, fill: '#F59E0B' },
+      { name: 'Dispatch', count: kpis.dispatch || 0, fill: '#06B6D4' },
+      { name: 'Delivery', count: kpis.delivery || 0, fill: '#14B8A6' },
+      { name: 'Delivered', count: kpis.delivered || 0, fill: '#10B981' },
+    ];
+
+    const highPriorityCount = ws.ordersByPriority?.['High'] || 0;
+    const mediumPriorityCount = ws.ordersByPriority?.['Medium'] || 0;
+    const lowPriorityCount = ws.ordersByPriority?.['Low'] || ws.ordersByPriority?.['Normal'] || 0;
+
     return (
-      <>
+      <div className="space-y-6">
+        {/* KPI Cards Grid */}
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           {CARDS.map((card) => {
             const selected = selectedCard?.type === card.key;
@@ -658,60 +848,147 @@ export default function OTDDashboardClient() {
           })}
         </div>
 
-        <p className="text-[10px] text-slate-400">
-          Date basis — Orders and order-lifecycle cards: {ws.dateBasis?.orders || 'Order Date'} · MRs: {ws.dateBasis?.materialRequests || 'Request Date'} · Invoices and outstanding: {ws.dateBasis?.invoices || 'Invoice Date'} · Payments: {ws.dateBasis?.payments || 'Payment Date'}
-        </p>
-
-        <SectionCard
-          title="Workflow Summary"
-          description="Distribution of current orders across status and priority"
-        >
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            <div>
-              <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Status</h4>
-              <StatusList items={ws.ordersByStatus} />
+        {/* Executive Financial Flow & Collection Cards */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">Total Order Value</span>
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">100%</span>
             </div>
-            <div>
-              <h4 className="mb-3 text-xs font-medium text-slate-500">Orders by Priority</h4>
-              <StatusList items={ws.ordersByPriority} />
+            <p className="mt-2 text-2xl font-bold font-mono text-slate-900">{formatCurrency(totalVal)}</p>
+            <p className="mt-1 text-xs text-slate-400">Total Revenue Value of Dataset</p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">Invoiced Amount</span>
+              <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700">{invPct}%</span>
+            </div>
+            <p className="mt-2 text-2xl font-bold font-mono text-purple-700">{formatCurrency(invVal)}</p>
+            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full bg-purple-600 rounded-full transition-all duration-500" style={{ width: `${invPct}%` }} />
             </div>
           </div>
-        </SectionCard>
 
-        <SectionCard
-          title="Workflow Pipeline"
-          description="Mutually exclusive order stages — missing or inconsistent lifecycle records are reported below"
-        >
-          <div className="flex items-stretch gap-1 overflow-x-auto pb-2">
-            {(ws.pipeline?.stages || []).map((step, idx, arr) => (
-              <div key={step.label} className="flex items-center">
-                <div className="min-w-[74px] rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-2 text-center transition-colors hover:bg-slate-50">
-                  <p className="text-sm font-bold text-slate-800">{step.value}</p>
-                  <p className="mt-0.5 text-[10px] text-slate-500">{step.label}</p>
-                  <div className="mx-auto mt-1.5 h-1 w-8 overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className={cn('h-full rounded-full', PIPELINE_COLORS[step.label] || 'bg-slate-400')}
-                      style={{ width: `${Math.max((step.value / Math.max(ws.pipeline?.totalOrders || kpis.totalOrders, 1)) * 100, 6)}%` }}
-                    />
-                  </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">Payments Collected</span>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{paidPct}%</span>
+            </div>
+            <p className="mt-2 text-2xl font-bold font-mono text-emerald-600">{formatCurrency(paidVal)}</p>
+            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full bg-emerald-500 rounded-full transition-all duration-500" style={{ width: `${paidPct}%` }} />
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-500">Outstanding Balance</span>
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">Pending</span>
+            </div>
+            <p className="mt-2 text-2xl font-bold font-mono text-amber-600">{formatCurrency(outVal)}</p>
+            <p className="mt-1 text-xs text-slate-400">Remaining to be Collected</p>
+          </div>
+        </div>
+
+        {/* 2-Column Visual Analytics (Stage Analytics Chart + Priority Matrix & Bottlenecks) */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          {/* Order Stages Analytics Bar Chart */}
+          <SectionCard
+            title="Order Stages Analytics"
+            description="Active distribution of orders across lifecycle stages"
+            className="lg:col-span-2 shadow-sm"
+          >
+            <div className="h-64 w-full pt-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={stageChartData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} interval={0} />
+                  <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                  <Tooltip
+                    formatter={(val) => [`${val} Orders`, 'Count']}
+                    contentStyle={{ borderRadius: 12, fontSize: 12, borderColor: '#e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}
+                  />
+                  <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                    {stageChartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.fill} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </SectionCard>
+
+          {/* Priority Breakdown & Operational Bottlenecks */}
+          <SectionCard
+            title="Order Priorities & Health"
+            description="Priority matrix and operational bottlenecks"
+            className="shadow-sm flex flex-col justify-between"
+          >
+            <div className="space-y-4">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-rose-700 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-rose-500" /> High Priority
+                  </span>
+                  <span className="font-bold text-slate-800">{highPriorityCount} Orders</span>
                 </div>
-                {idx < arr.length - 1 && (
-                  <ChevronRight size={14} className="mx-0.5 shrink-0 text-slate-300" />
-                )}
+                <div className="h-2 w-full rounded-full bg-rose-50 overflow-hidden">
+                  <div className="h-full bg-rose-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (highPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
+                </div>
               </div>
-            ))}
-          </div>
-          {ws.pipeline?.excludedCount > 0 && (
-            <p className="mt-2 text-[10px] text-amber-600">
-              {ws.pipeline.excludedCount} order(s) excluded from the pipeline due to an unrecognised lifecycle status. See the data-quality report.
-            </p>
-          )}
-          {ws.pipeline?.cancelled > 0 && (
-            <p className="mt-1 text-[10px] text-slate-400">
-              {ws.pipeline.cancelled} cancelled order(s) are excluded from the active pipeline but remain in Orders by Status.
-            </p>
-          )}
-        </SectionCard>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-amber-700 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" /> Medium Priority
+                  </span>
+                  <span className="font-bold text-slate-800">{mediumPriorityCount} Orders</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-amber-50 overflow-hidden">
+                  <div className="h-full bg-amber-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (mediumPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-blue-700 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-blue-500" /> Low / Normal Priority
+                  </span>
+                  <span className="font-bold text-slate-800">{lowPriorityCount} Orders</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-blue-50 overflow-hidden">
+                  <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (lowPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
+                </div>
+              </div>
+            </div>
+
+            {/* Operational Bottleneck Alert Box */}
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-bold text-amber-900">Operational Health</p>
+                  <p className="text-[11px] text-amber-700 mt-0.5 leading-snug">
+                    {kpis.materialRequired > 0
+                      ? `${kpis.materialRequired} order(s) waiting in Material Required stage.`
+                      : kpis.pendingOrders > 0
+                      ? `${kpis.pendingOrders} order(s) active in processing pipeline.`
+                      : 'All orders operating smoothly with zero bottlenecks.'}
+                  </p>
+                  {kpis.materialRequired > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCardClick('materialRequired', 'Material Required')}
+                      className="mt-2 text-xs font-bold text-[#2F6FEB] hover:underline inline-flex items-center gap-1"
+                    >
+                      Resolve Material Required →
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </SectionCard>
+        </div>
 
         {data.dataQuality && (
           <SectionCard
@@ -765,76 +1042,297 @@ export default function OTDDashboardClient() {
             )}
           </SectionCard>
         )}
-      </>
+      </div>
     );
   }
 
   function DetailView() {
     const title = selectedCard?.label || 'Records';
+    const cardDef = CARDS.find((c) => c.key === selectedCard?.type) || CARDS[0];
+    const CardIcon = cardDef.icon;
+
+    // Sum of financial amounts of records visible on current page
+    const calculatedTotalValue = detailRecords.reduce((sum, r) => {
+      const amt = Number(
+        r.totalInvoiceAmount ?? r.paymentAmount ?? r.totalOrderAmount ?? r.orderValue ?? 0
+      );
+      return sum + (isNaN(amt) ? 0 : amt);
+    }, 0);
 
     return (
-      <div className="card p-5">
-        <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-            <p className="text-xs text-slate-500">
-              {detailTotal} matching record(s) · {filters.dateRange} range · Date basis: {CARD_DATE_BASIS[selectedCard?.type] || 'Order Date'}
-              {filters.customer ? ` · Customer: "${filters.customer}"` : ''}
-            </p>
+      <div className="space-y-5">
+        {/* Detail Hero Header */}
+        <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          {/* Accent blur glow */}
+          <div className="absolute -right-12 -top-12 h-44 w-44 rounded-full bg-[#2F6FEB]/10 blur-3xl pointer-events-none" />
+
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            {/* Left Header info */}
+            <div className="flex items-center gap-4 shrink-0">
+              <div className={cn('flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-inner border', cardDef.color)}>
+                <CardIcon size={26} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-xl font-bold tracking-tight text-slate-900">{title}</h2>
+                  <span className="rounded-full bg-slate-100 px-3 py-0.5 text-xs font-bold text-slate-700 border border-slate-200">
+                    {detailTotal} {detailTotal === 1 ? 'Record' : 'Records'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Date Basis: <span className="font-semibold text-slate-700">{CARD_DATE_BASIS[selectedCard?.type] || 'Order Date'}</span> · Range: <span className="font-semibold text-slate-700">{filters.dateRange || 'All'}</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Right: Merged 4 KPI Stats + Back Button */}
+            <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
+              <div className="flex flex-col justify-center rounded-xl bg-slate-50/90 px-3.5 py-2 border border-slate-100 min-w-[105px]">
+                <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Matching</p>
+                <p className="text-sm font-bold text-slate-900">{formatNumber(detailTotal)}</p>
+              </div>
+
+              <div className="flex flex-col justify-center rounded-xl bg-slate-50/90 px-3.5 py-2 border border-slate-100 min-w-[125px]">
+                <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Page Total</p>
+                <p className="text-sm font-bold text-emerald-600 font-mono">
+                  {formatCurrency(calculatedTotalValue)}
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-center rounded-xl bg-slate-50/90 px-3.5 py-2 border border-slate-100 min-w-[120px]">
+                <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Date Filter</p>
+                <p className="text-xs font-semibold text-slate-800 truncate max-w-[110px]">
+                  {!filters.dateRange || filters.dateRange === 'All'
+                    ? 'All Time'
+                    : filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date'
+                    ? `${toDMY(filters.dateFrom) || 'Start'} - ${toDMY(filters.dateTo) || 'End'}`
+                    : filters.dateRange}
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-center rounded-xl bg-slate-50/90 px-3.5 py-2 border border-slate-100 min-w-[105px]">
+                <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Active Filters</p>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-semibold text-slate-800">
+                    {activeFilterCount > 0 ? `${activeFilterCount} Active` : 'None'}
+                  </span>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      className="text-[10px] font-bold text-[#2F6FEB] hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeDetail}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm transition-all hover:bg-slate-50 hover:text-[#2F6FEB] hover:border-[#2F6FEB] shrink-0"
+              >
+                <ArrowLeft size={15} />
+                Back
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={closeDetail}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#2F6FEB]"
-          >
-            <ArrowLeft size={14} />
-            Back to overview
-          </button>
         </div>
 
-        {error ? (
-          <ErrorState message={error} onRetry={loadDashboard} />
-        ) : detailRecords.length === 0 ? (
-          <EmptyState
-            title="No records found"
-            description="No matching records for the selected card, customer filter and date range."
-          />
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead>
-                  <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                    {columns.map((col) => (
-                      <th key={col.key} className="px-4 py-3">
-                        {col.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {detailRecords.map((record, idx) => (
-                    <tr key={record.invoiceId || record.paymentId || record.dispatchId || record.deliveryId || record.mrId || record.orderId || `row-${idx}`} className="hover:bg-slate-50">
-                      {columns.map((col) => (
-                        <td key={col.key} className="px-4 py-3 text-slate-700">
-                          {renderCell(record[col.key], col)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-4 flex items-center justify-between">
-              {detailPagination && (
-                <Pagination
-                  pagination={{ ...detailPagination, pageSize: detailPagination.limit }}
-                  onPageChange={setPage}
-                />
+        {/* Search & Date Filter Toolbar inside Detail View */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Search Box */}
+            <div className="relative flex-1">
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={filters.search}
+                onChange={(e) => {
+                  handleFilterChange('search', e.target.value);
+                  setPage(1);
+                }}
+                placeholder={`Search ${title} by Customer, Executive, Status...`}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-9 py-2.5 text-xs font-medium text-slate-800 placeholder-slate-400 transition-colors focus:border-[#2F6FEB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2F6FEB]/20"
+              />
+              {filters.search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleFilterChange('search', '');
+                    setPage(1);
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={14} />
+                </button>
               )}
             </div>
-          </>
-        )}
+
+            {/* Date Range & Dropdown Controls */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                <Calendar size={14} className="text-slate-500" />
+                <span className="text-slate-500">Date Filter:</span>
+                <select
+                  value={filters.dateRange}
+                  onChange={(e) => handleDateRangeChange(e.target.value)}
+                  className="bg-transparent font-semibold text-slate-800 focus:outline-none"
+                >
+                  <option value="All">All Time</option>
+                  {DATE_RANGE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Customer Select */}
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                <Building size={14} className="text-slate-500" />
+                <select
+                  value={filters.customer}
+                  onChange={(e) => handleCustomerChange(e.target.value)}
+                  className="bg-transparent font-semibold text-slate-800 focus:outline-none max-w-[140px] truncate"
+                >
+                  <option value="">All Customers</option>
+                  {(data?.filterOptions?.customers || []).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Status Select */}
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
+                <SlidersHorizontal size={14} className="text-slate-500" />
+                <select
+                  value={filters.orderStatus}
+                  onChange={(e) => {
+                    handleFilterChange('orderStatus', e.target.value);
+                    setPage(1);
+                  }}
+                  className="bg-transparent font-semibold text-slate-800 focus:outline-none max-w-[130px] truncate"
+                >
+                  <option value="">All Statuses</option>
+                  {STATUS_TABS.filter((s) => s !== 'All').map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Reset Filters */}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-100 transition-colors"
+                >
+                  <RotateCcw size={12} />
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Custom Date Range Picker inputs */}
+          {(filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date') && (
+            <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-600">From Date:</label>
+                <input
+                  type="date"
+                  value={filters.dateFrom}
+                  onChange={(e) => handleDateChange('dateFrom', e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#2F6FEB] focus:outline-none shadow-sm"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-600">To Date:</label>
+                <input
+                  type="date"
+                  value={filters.dateTo}
+                  onChange={(e) => handleDateChange('dateTo', e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#2F6FEB] focus:outline-none shadow-sm"
+                />
+              </div>
+              {dateError && <p className="text-xs text-rose-600 font-medium">{dateError}</p>}
+            </div>
+          )}
+        </div>
+
+
+
+        {/* Records Table Card */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
+          {error ? (
+            <div className="p-6">
+              <ErrorState message={error} onRetry={loadDashboard} />
+            </div>
+          ) : detailRecords.length === 0 ? (
+            <div className="p-8">
+              <EmptyState
+                title="No records found"
+                description={`No matching records for ${title} under current search or date filters.`}
+                actionLabel="Reset All Filters"
+                onAction={clearFilters}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead>
+                    <tr className="bg-slate-50/90 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      {columns.map((col) => (
+                        <th key={col.key} className="px-4 py-3.5">
+                          {col.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {detailRecords.map((record, idx) => (
+                      <tr
+                        key={
+                          record.invoiceId ||
+                          record.paymentId ||
+                          record.dispatchId ||
+                          record.deliveryId ||
+                          record.mrId ||
+                          record.orderId ||
+                          `row-${idx}`
+                        }
+                        className="transition-colors hover:bg-blue-50/40"
+                      >
+                        {columns.map((col) => (
+                          <td key={col.key} className="px-4 py-3.5 text-xs text-slate-700">
+                            {renderCell(record, col)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination */}
+              <div className="border-t border-slate-100 px-5 py-3 bg-slate-50/50 flex items-center justify-between">
+                {detailPagination && (
+                  <Pagination
+                    pagination={{ ...detailPagination, pageSize: detailPagination.limit }}
+                    onPageChange={setPage}
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     );
   }

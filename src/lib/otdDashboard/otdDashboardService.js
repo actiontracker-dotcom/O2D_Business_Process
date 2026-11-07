@@ -219,6 +219,7 @@ function getCardRecords(cardType, {
   cohortPayments = [],
   cohortDispatches = [],
   cohortDeliveries = [],
+  cohortMRs = [],
   pipelineAssignments,
 }) {
   const inStage = (stage) =>
@@ -236,21 +237,41 @@ function getCardRecords(cardType, {
     case 'processing':
       return inStage('Processing');
     case 'materialRequired':
-    case 'pendingMRs':
-      return inStage('Material Required');
+    case 'pendingMRs': {
+      const mrOrders = inStage('Material Required');
+      const orderIds = new Set(mrOrders.map((o) => o.orderId));
+      const reqs = cohortMRs.filter((m) => orderIds.has(m.orderId));
+      return reqs.length > 0 ? reqs : mrOrders;
+    }
     case 'invoice':
-    case 'pendingInvoices':
-      return inStage('Invoice');
+    case 'pendingInvoices': {
+      const invOrders = inStage('Invoice');
+      const orderIds = new Set(invOrders.map((o) => o.orderId));
+      const invs = cohortInvoices.filter((i) => orderIds.has(i.orderId));
+      return invs.length > 0 ? invs : invOrders;
+    }
     case 'payment':
-    case 'outstandingPayments':
-      return inStage('Payment');
+    case 'outstandingPayments': {
+      const payOrders = inStage('Payment');
+      const orderIds = new Set(payOrders.map((o) => o.orderId));
+      const pays = cohortPayments.filter((p) => orderIds.has(p.orderId));
+      return pays.length > 0 ? pays : payOrders;
+    }
     case 'dispatch':
     case 'readyForDispatch':
-    case 'dispatchedOrders':
-      return inStage('Dispatch');
+    case 'dispatchedOrders': {
+      const dispOrders = inStage('Dispatch');
+      const orderIds = new Set(dispOrders.map((o) => o.orderId));
+      const disps = cohortDispatches.filter((d) => orderIds.has(d.orderId));
+      return disps.length > 0 ? disps : dispOrders;
+    }
     case 'delivery':
-    case 'pendingDeliveries':
-      return inStage('Delivery');
+    case 'pendingDeliveries': {
+      const delOrders = inStage('Delivery');
+      const orderIds = new Set(delOrders.map((o) => o.orderId));
+      const dels = cohortDeliveries.filter((d) => orderIds.has(d.orderId));
+      return dels.length > 0 ? dels : delOrders;
+    }
     case 'delivered':
     case 'deliveredOrders':
       return cohortDeliveries.filter((d) => {
@@ -463,14 +484,26 @@ export async function getOTDDashboard(filters = {}) {
   let pagination = null;
 
   if (cardType) {
-    const allRecords = getCardRecords(cardType, {
+    let allRecords = getCardRecords(cardType, {
       orderCohort,
       cohortInvoices,
       cohortPayments,
       cohortDispatches,
       cohortDeliveries,
+      cohortMRs,
       pipelineAssignments: pipeline.assignments,
     });
+
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      allRecords = allRecords.filter((rec) => {
+        const values = Object.values(rec)
+          .filter((v) => v !== null && v !== undefined)
+          .join(' ')
+          .toLowerCase();
+        return values.includes(term);
+      });
+    }
 
     total = allRecords.length;
 
