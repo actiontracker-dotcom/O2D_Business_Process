@@ -20,7 +20,7 @@ function DonutTooltip({ active, payload, total }) {
       </div>
     </div>
   );
-}
+} 
 
 /**
  * Stock status distribution donut.
