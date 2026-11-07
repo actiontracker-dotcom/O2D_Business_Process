@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw, Eye } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -192,7 +192,6 @@ export default function MaterialRequestsPageClient() {
                 <th className="px-4 py-3 text-right">Available</th>
                 <th className="px-4 py-3 text-right">Shortage</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -220,19 +219,6 @@ export default function MaterialRequestsPageClient() {
                     <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.orderLifecycle || 'Material Required'))}>
                       {mr.orderLifecycle || mr.status || 'Material Required'}
                     </span>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => navigateToMRDetail(mr.mrId)}
-                        className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium transition-colors"
-                        title="View material shortage details"
-                      >
-                        <Eye size={14} />
-                        <span>View</span>
-                      </button>
-                    </div>
                   </td>
                 </tr>
               ))}

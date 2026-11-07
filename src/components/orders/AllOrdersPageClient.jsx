@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  RefreshCw, Eye, PackageCheck, XCircle, FileText, CheckCircle2,
+  RefreshCw, PackageCheck, XCircle, FileText, CheckCircle2,
   Calendar, Building2, User, Search, Filter, X, ArrowRight,
   TrendingUp, Layers, HelpCircle
 } from 'lucide-react';
@@ -320,7 +320,6 @@ export default function AllOrdersPageClient() {
                     <th className="px-4 py-3">Product / Summary</th>
                     <th className="px-4 py-3">Completed / Cancelled Date</th>
                     <th className="px-4 py-3">Reason / Details</th>
-                    <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -367,15 +366,6 @@ export default function AllOrdersPageClient() {
                         </td>
                         <td className="px-4 py-3 max-w-[180px] truncate text-slate-500" title={row.cancellationReason}>
                           {isCancelled ? (row.cancellationReason || 'Cancelled') : 'Delivery Completed'}
-                        </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => navigateToArchiveDetail(row.orderId)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
-                          >
-                            <Eye size={13} className="text-slate-500" /> View History
-                          </button>
                         </td>
                       </tr>
                     );

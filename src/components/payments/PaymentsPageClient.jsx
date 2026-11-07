@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw, Eye } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -197,7 +197,6 @@ export default function PaymentsPageClient() {
                 <th className="px-4 py-3 text-right">Amount</th>
                 <th className="px-4 py-3">Mode</th>
                 <th className="px-4 py-3">Order Status</th>
-                <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -217,16 +216,6 @@ export default function PaymentsPageClient() {
                     ) : (
                       <span className="text-slate-400">—</span>
                     )}
-                  </td>
-                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => navigateToPaymentDetail(p.paymentId)}
-                      className="flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded transition-colors font-medium"
-                      title="View details"
-                    >
-                      <Eye size={14} />
-                    </button>
                   </td>
                 </tr>
               ))}

@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpDown, ArrowUp, ArrowDown, Eye, Pencil, Settings2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowUpDown, ArrowUp, ArrowDown, Pencil, Settings2 } from 'lucide-react';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
@@ -43,6 +44,7 @@ export default function InventoryTable({
   isAdmin,
   visibleColumnKeys,
 }) {
+  const router = useRouter();
   const [showColumnPicker, setShowColumnPicker] = useState(false);
   const [visible, setVisible] = useState(visibleColumnKeys ? new Set(visibleColumnKeys) : DEFAULT_VISIBLE);
 
@@ -110,27 +112,24 @@ export default function InventoryTable({
                   )}
                 </th>
               ))}
-              <th className="px-3 py-2.5 text-right font-medium">Action</th>
+              {isAdmin && <th className="px-3 py-2.5 text-right font-medium">Action</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {records.map((r) => (
-              <tr key={r.partNo} className="hover:bg-slate-50/70">
+              <tr
+                key={r.partNo}
+                className="hover:bg-slate-50/70 cursor-pointer"
+                onClick={() => router.push(`/inventory/${encodeURIComponent(r.partNo)}`)}
+              >
                 {columns.map((c) => (
                   <td key={c.key} className={`whitespace-nowrap px-3 py-2.5 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
                     {renderCell(c.key, r)}
                   </td>
                 ))}
-                <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                  <div className="flex justify-end gap-1.5">
-                    <Link
-                      href={`/inventory/${encodeURIComponent(r.partNo)}`}
-                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"
-                      title="View details"
-                    >
-                      <Eye size={14} />
-                    </Link>
-                    {isAdmin && (
+                {isAdmin && (
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => onEdit?.(r)}
@@ -139,9 +138,9 @@ export default function InventoryTable({
                       >
                         <Pencil size={14} />
                       </button>
-                    )}
-                  </div>
-                </td>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
