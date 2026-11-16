@@ -5,7 +5,7 @@ import { parseText, parseNumber } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { upsertCustomer } from '@/lib/customers/customersService';
 import { checkOrderStock } from '@/lib/orders/ordersService';
-import { queueNotificationEvent } from '@/lib/notifications/notificationService';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const SYNC_SOURCE = 'O2D_Quotation';
 
@@ -336,14 +336,18 @@ async function createOrder(orderId, data) {
     'External Ref': data.externalRef,
   });
 
-  queueNotificationEvent({
+  triggerEmailNotification({
+    event: EMAIL_EVENTS.ORDER_WON,
     orderId,
-    eventType: 'ORDER_CREATED',
-    previousStatus: '',
-    newStatus: 'Processing',
-    user: data.createdBy || 'Quotation Sync',
-  }).catch((err) => {
-    console.warn(`[quotationSyncService] Failed to queue notification for ${orderId}:`, err.message);
+    recordData: {
+      customerName: data.customerName,
+      orderNumber: data.orderNumber || data.quotationNo,
+      orderDate: data.orderDate,
+      totalOrderAmount: data.totalOrderAmount,
+      orderStatus: 'Processing',
+      salesPersonEmail: data.salesPerson,
+    },
+    extraDetails: { user: data.createdBy || 'Quotation Sync' },
   });
 }
 

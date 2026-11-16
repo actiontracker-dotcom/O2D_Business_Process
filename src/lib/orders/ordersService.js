@@ -6,7 +6,7 @@ import {
 } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
-import { queueNotificationEvent } from '@/lib/notifications/notificationService';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
   assertTransition, lifecycleAfterDelivery, stageForStatus,
@@ -720,14 +720,11 @@ async function runWonCustomerSync() {
       console.warn(`[orders] Auto stock check failed for ${orderId}:`, err.message);
     }
 
-    queueNotificationEvent({
+    triggerEmailNotification({
+      event: EMAIL_EVENTS.ORDER_WON,
       orderId,
-      eventType: 'ORDER_CREATED',
-      previousStatus: '',
-      newStatus: 'Processing',
-      user: 'System Sync',
-    }).catch((err) => {
-      console.warn(`[orders] Failed to queue ORDER_CREATED notification for ${orderId}:`, err.message);
+      recordData: { orderStatus: 'Processing' },
+      extraDetails: { user: 'System Sync' },
     });
   }
 
@@ -922,15 +919,14 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
     },
   });
 
-  queueNotificationEvent({
-    orderId,
-    eventType: 'STATUS_CHANGED',
-    previousStatus: currentStatus,
-    newStatus: target,
-    user,
-  }).catch((err) => {
-    console.warn(`[orders] Failed to queue lifecycle notification for ${orderId}:`, err.message);
-  });
+  if (target === 'Processing' && currentStatus === 'Material Required') {
+    triggerEmailNotification({
+      event: EMAIL_EVENTS.MATERIAL_AVAILABLE,
+      orderId,
+      recordData: { orderStatus: target },
+      extraDetails: { user, previousStatus: currentStatus },
+    });
+  }
 
   return { success: true, orderId, status: target, previousStatus: currentStatus, changed: true };
 }
@@ -1022,15 +1018,14 @@ export async function updateOrder(orderId, updates, user = 'System') {
       },
     });
 
-    queueNotificationEvent({
-      orderId,
-      eventType: 'STATUS_CHANGED',
-      previousStatus: oldStatus,
-      newStatus,
-      user,
-    }).catch((err) => {
-      console.warn(`[orders] Failed to queue update order notification for ${orderId}:`, err.message);
-    });
+    if (newStatus === 'Processing' && oldStatus === 'Material Required') {
+      triggerEmailNotification({
+        event: EMAIL_EVENTS.MATERIAL_AVAILABLE,
+        orderId,
+        recordData: { orderStatus: newStatus },
+        extraDetails: { user, previousStatus: oldStatus },
+      });
+    }
   }
 
   return { updated: Object.keys(sanitizedUpdates).length, orderId };
@@ -1376,15 +1371,7 @@ export async function closeOrder(orderId, user = 'System') {
     },
   });
 
-  queueNotificationEvent({
-    orderId,
-    eventType: 'STATUS_CHANGED',
-    previousStatus: oldStatus,
-    newStatus: 'Closed',
-    user,
-  }).catch((err) => {
-    console.warn(`[orders] Failed to queue close order notification for ${orderId}:`, err.message);
-  });
+
 
   return {
     success: true,

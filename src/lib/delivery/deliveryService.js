@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -363,6 +364,16 @@ export async function createDelivery(deliveryData, user = 'System') {
     meta: { entityType: 'Delivery', department: 'Delivery', entityId: deliveryId, dispatchId, orderId: dispatch.orderId },
   });
 
+  triggerEmailNotification({
+    event: EMAIL_EVENTS.DELIVERY_CREATED,
+    orderId: dispatch.orderId,
+    recordData: {
+      id: deliveryId,
+      orderStatus: 'Delivery',
+    },
+    extraDetails: { user, recordId: deliveryId },
+  });
+
   return {
     success: true,
     deliveryId,
@@ -534,6 +545,16 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
             newStatus: String(newStatus),
             orderLifecycle: life.status,
           },
+        });
+
+        triggerEmailNotification({
+          event: EMAIL_EVENTS.ORDER_DELIVERED,
+          orderId,
+          recordData: {
+            id: deliveryId,
+            orderStatus: life.status || 'Delivered',
+          },
+          extraDetails: { user, recordId: deliveryId },
         });
       }
 

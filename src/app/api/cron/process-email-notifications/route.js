@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { processPendingNotifications } from '@/lib/notifications/notificationService';
+import { processPendingEmailQueue } from '@/lib/email/emailQueue';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +29,7 @@ async function handleCronRequest(req) {
       );
     }
 
-    const result = await processPendingNotifications({ cronSecret: providedToken });
+    const result = await processPendingEmailQueue({ cronSecret: providedToken });
     return NextResponse.json(result, { status: 200 });
   } catch (err) {
     console.error('[API Cron Process Email Notifications] Error:', err);

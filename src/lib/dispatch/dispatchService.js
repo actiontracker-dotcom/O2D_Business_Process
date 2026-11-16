@@ -7,6 +7,7 @@ import { setOrderLifecycle, getOrders, getOrderItems } from '@/lib/orders/orders
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, lifecycleAfterDelivery, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createDelivery, getDeliveries } from '@/lib/delivery/deliveryService';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -322,6 +323,17 @@ export async function createDispatch(dispatchData, user = 'System') {
     user,
     message: `Dispatch ${dispatchId} created for Order ${orderId}, Qty: ${dispatchQty}`,
     meta: { entityType: 'Dispatch', department: 'Dispatch', entityId: dispatchId, orderId },
+  });
+
+  triggerEmailNotification({
+    event: EMAIL_EVENTS.DISPATCH_CREATED,
+    orderId,
+    recordData: {
+      id: dispatchId,
+      dispatchNumber,
+      orderStatus: 'Dispatch',
+    },
+    extraDetails: { user, recordId: dispatchId },
   });
 
   return {

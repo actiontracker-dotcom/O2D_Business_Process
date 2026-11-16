@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activityLog';
 import { getOrderWithItems } from '@/lib/orders/ordersService';
 import { filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -583,6 +584,19 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
       totalShort,
       itemsCount: items.length,
     },
+  });
+
+  triggerEmailNotification({
+    event: EMAIL_EVENTS.MATERIAL_REQUIRED,
+    orderId: normalizedOrderId,
+    recordData: {
+      id: mrId,
+      customerName: order.customerName || '—',
+      orderDate: order.orderDate || '',
+      totalOrderAmount: order.totalOrderAmount || 0,
+      orderStatus: 'Material Required',
+    },
+    extraDetails: { user, recordId: mrId },
   });
 
   return {

@@ -7,6 +7,7 @@ import { setOrderLifecycle, getOrderItems } from '@/lib/orders/ordersService';
 import { createDispatch, getDispatches } from '@/lib/dispatch/dispatchService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
+import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -320,6 +321,18 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
     user,
     message: `Payment ${paymentId} recorded for Invoice ${invoice.invoiceNumber}, Amount ${paymentAmount}`,
     meta: { entityType: 'Payments', department: 'Billing', entityId: paymentId, invoiceId },
+  });
+
+  triggerEmailNotification({
+    event: EMAIL_EVENTS.PAYMENT_CREATED,
+    orderId: invoice.orderId,
+    recordData: {
+      id: paymentId,
+      invoiceNumber: invoice.invoiceNumber,
+      paymentAmount,
+      orderStatus: 'Payment',
+    },
+    extraDetails: { user, recordId: paymentId },
   });
 
   return {
