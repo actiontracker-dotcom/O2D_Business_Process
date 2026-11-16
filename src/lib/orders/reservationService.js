@@ -262,7 +262,7 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       ord.status === LIFECYCLE.WON ||
       ord.status === LIFECYCLE.MATERIAL_AVAILABLE
     ) {
-      targetStatus = LIFECYCLE.MATERIAL_AVAILABLE;
+      targetStatus = LIFECYCLE.PROCESSING;
     }
 
     const statusChanged = ord.status !== targetStatus;

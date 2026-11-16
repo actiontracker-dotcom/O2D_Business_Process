@@ -15,17 +15,12 @@ import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import { cn } from '@/lib/utils/cn';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All Archive', 'Delivered', 'Cancelled'];
-
-const STATUS_BADGE = {
-  Delivered: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
-  Closed: 'bg-slate-100 text-slate-700 ring-slate-300',
-  Cancelled: 'bg-rose-50 text-rose-700 ring-rose-200',
-};
+const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Delivered', 'Cancelled'];
 
 function statusBadgeClass(status) {
-  return STATUS_BADGE[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
 }
 
 export default function AllOrdersPageClient() {
@@ -34,7 +29,7 @@ export default function AllOrdersPageClient() {
   const [archiveSummary, setArchiveSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('All Archive');
+  const [activeTab, setActiveTab] = useState('All Orders');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
 
@@ -98,13 +93,17 @@ export default function AllOrdersPageClient() {
       const { search: fSearch, customer: fCustomer, division: fDivision, finalStatus: fFinalStatus, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
 
-      // Archive status mode
-      params.set('status', 'archive');
+      // All orders mode
+      params.set('status', 'all');
 
       if (tab === 'Delivered') {
         params.set('orderStatus', 'Delivered');
       } else if (tab === 'Cancelled') {
         params.set('orderStatus', 'Cancelled');
+      } else if (tab === 'Processing') {
+        params.set('orderStatus', 'Processing');
+      } else if (tab === 'Material Required') {
+        params.set('orderStatus', 'Material Required');
       } else if (fFinalStatus) {
         params.set('orderStatus', fFinalStatus);
       }
@@ -187,18 +186,11 @@ export default function AllOrdersPageClient() {
       {/* Header & Title */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">All Orders Archive</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">All Orders History</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Complete historical record of all Delivered and Cancelled orders with end-to-end timeline.
+            Complete historical record of every order across all lifecycle stages with full Material Request history.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => loadArchiveOrders(page, activeTab)}
-          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm transition-colors hover:bg-slate-50"
-        >
-          <RefreshCw size={14} className={cn(loading && 'animate-spin')} /> Refresh Archive
-        </button>
       </div>
 
       {/* KPI Cards */}

@@ -2,22 +2,32 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
-import { LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
-// Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
+const STATUS_OPTIONS = ['Pending', 'Partially Arranged', 'Arranged', 'Completed', 'Cancelled'];
 
 function statusBadgeClass(status) {
-  return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
+  switch (status) {
+    case 'Completed':
+      return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+    case 'Arranged':
+      return 'bg-purple-50 text-purple-700 ring-purple-200';
+    case 'Partially Arranged':
+      return 'bg-blue-50 text-blue-700 ring-blue-200';
+    case 'Pending':
+      return 'bg-amber-50 text-amber-700 ring-amber-200';
+    case 'Cancelled':
+      return 'bg-rose-50 text-rose-700 ring-rose-200';
+    default:
+      return 'bg-slate-100 text-slate-700 ring-slate-200';
+  }
 }
 
 export default function MaterialRequestsPageClient() {
@@ -37,7 +47,7 @@ export default function MaterialRequestsPageClient() {
   const [dateRange, setDateRange] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [filterOptions, setFilterOptions] = useState({ customers: [], departments: [], statuses: [] });
+  const [filterOptions, setFilterOptions] = useState({ customers: [], departments: [], statuses: STATUS_OPTIONS });
 
   // Restore filter state from sessionStorage on mount
   useEffect(() => {
@@ -99,7 +109,7 @@ export default function MaterialRequestsPageClient() {
         setFilterOptions({
           customers: json.filterOptions.customers || [],
           departments: json.filterOptions.departments || [],
-          statuses: json.filterOptions.statuses || [],
+          statuses: STATUS_OPTIONS,
         });
       }
     } catch (err) {
@@ -149,7 +159,7 @@ export default function MaterialRequestsPageClient() {
         stageTitle="Material Request Stage"
         search={search}
         onSearchChange={(val) => { setSearch(val); setPage(1); }}
-        searchPlaceholder="Search Order ID, Company, Material, Part No..."
+        searchPlaceholder="Search MR ID, Order ID, Company, Material, Part No..."
         dateRange={dateRange}
         onDateRangeChange={handleDateRangeChange}
         dateFrom={dateFrom}
@@ -177,7 +187,7 @@ export default function MaterialRequestsPageClient() {
         <div className="table-shell">
           <EmptyState
             title="No material requests found"
-            description="One Material Request is created per Order from the Material Required stage."
+            description="Material Requests track procurement and arrangement progress for orders in Material Required status."
           />
         </div>
       ) : (
@@ -185,43 +195,79 @@ export default function MaterialRequestsPageClient() {
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Company / Customer</th>
-                <th className="px-4 py-3">Order Date</th>
-                <th className="px-4 py-3">Shortage Materials</th>
-                <th className="px-4 py-3 text-right">Required</th>
-                <th className="px-4 py-3 text-right">Available</th>
-                <th className="px-4 py-3 text-right">Shortage</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-3.5 py-3">Company / Customer</th>
+                <th className="px-3.5 py-3 text-center">Items (Arranged/Total)</th>
+                <th className="px-3.5 py-3 text-center">Arrangement Progress</th>
+                <th className="px-3.5 py-3 text-right">Shortage Qty</th>
+                <th className="px-3.5 py-3">Status</th>
+                <th className="px-3.5 py-3">Priority</th>
+                <th className="px-3.5 py-3">Request Date</th>
+                <th className="px-3.5 py-3">ETA</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {visibleMRs.map((mr) => (
-                <tr
-                  key={mr.mrId}
-                  className="hover:bg-slate-50 cursor-pointer"
-                  onClick={() => navigateToMRDetail(mr.mrId)}
-                >
-                  <td className="px-4 py-3 font-medium text-slate-800">{mr.customerName || '—'}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                    {mr.requestDate ? formatDisplayDate(mr.requestDate) : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600 max-w-xs truncate" title={mr.description}>
-                    {mr.description || 'Material Shortage'}
-                  </td>
-                  <td className="px-4 py-3 text-right font-medium text-slate-700">{formatNumber(mr.requiredQty)}</td>
-                  <td className="px-4 py-3 text-right font-medium text-slate-700">{formatNumber(mr.availableQty)}</td>
-                  <td className="px-4 py-3 text-right font-bold text-rose-600">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
-                      {formatNumber(mr.shortQty)}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.orderLifecycle || 'Material Required'))}>
-                      {mr.orderLifecycle || mr.status || 'Material Required'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-slate-100 bg-white text-xs">
+              {visibleMRs.map((mr) => {
+                const totalItems = mr.totalItems || (mr.items ? mr.items.length : 1);
+                const arrangedItems = mr.arrangedItems || 0;
+                const pendingItems = mr.pendingItems !== undefined ? mr.pendingItems : Math.max(0, totalItems - arrangedItems);
+                const progressPercentage = mr.progressPercentage || 0;
+                const progressText = mr.arrangementProgress || `${arrangedItems}/${totalItems}`;
+
+                return (
+                  <tr
+                    key={mr.mrId}
+                    className="hover:bg-slate-50 cursor-pointer"
+                    onClick={() => navigateToMRDetail(mr.mrId)}
+                  >
+                    <td className="px-3.5 py-3 font-medium text-slate-800 max-w-[200px] truncate" title={mr.customerName}>
+                      {mr.customerName || '—'}
+                    </td>
+                    <td className="px-3.5 py-3 text-center font-mono font-medium text-slate-700 whitespace-nowrap">
+                      <span className="text-emerald-700 font-bold">{arrangedItems}</span>
+                      <span className="text-slate-400"> / </span>
+                      <span>{totalItems}</span>
+                      <span className="text-[10px] text-slate-400 block font-sans">
+                        ({pendingItems} pending)
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-3 min-w-[140px]">
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={cn(
+                              'h-full transition-all duration-300',
+                              progressPercentage === 100 ? 'bg-emerald-500' : 'bg-indigo-600'
+                            )}
+                            style={{ width: `${progressPercentage}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-mono font-semibold text-slate-700 min-w-[32px]">
+                          {progressText}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3.5 py-3 text-right font-bold text-rose-600">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                        {formatNumber(mr.shortQty)}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-3 whitespace-nowrap">
+                      <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(mr.status || 'Pending'))}>
+                        {mr.status || 'Pending'}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-3 whitespace-nowrap font-medium text-slate-700">
+                      {mr.priority || 'Normal'}
+                    </td>
+                    <td className="px-3.5 py-3 whitespace-nowrap text-slate-600">
+                      {mr.requestDate ? formatDisplayDate(mr.requestDate) : '—'}
+                    </td>
+                    <td className="px-3.5 py-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
+                      {mr.estimatedTimeArrival ? formatDisplayDate(mr.estimatedTimeArrival) : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {pagination && pagination.totalPages > 1 && (

@@ -68,7 +68,7 @@ export const TAB_SCHEMAS = {
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
     // MR form-completion flag (appended additively — NOT an approval status)
-    'Details Completed',
+    'Details Completed', 'Completed Date', 'Completed By',
   ],
   [SHEET_NAMES.INVOICES]: [
     'Invoice ID', 'Invoice Number', 'Order ID', 'Customer ID', 'Invoice Date',

@@ -85,20 +85,6 @@ export default function CommonFilterBar({
             </span>
           )}
         </div>
-
-        {/* Top-Right Refresh Button */}
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
-            title="Refresh data"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin text-blue-600' : 'text-slate-500'} />
-            <span>Refresh</span>
-          </button>
-        )}
       </div>
 
       {/* Filter Panel / Popover */}

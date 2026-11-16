@@ -83,13 +83,6 @@ export default function DispatchDetailPageClient({ dispatchId }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={loadData}
-          className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 shadow-sm hover:bg-slate-50"
-        >
-          <RefreshCw size={14} className={cn(loading && 'animate-spin')} /> Refresh
-        </button>
       </div>
 
       {loading ? (

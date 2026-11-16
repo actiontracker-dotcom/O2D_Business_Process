@@ -1,32 +1,29 @@
 import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
-import { parseNumber, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
+import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { getOrderWithItems } from '@/lib/orders/ordersService';
-import { filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Additive columns for order-level arrangement + delivery details and the
-// form-completion flag. Added lazily and idempotently via ensureColumns —
-// never reorders or rewrites existing columns.
+// Additive columns for order-level arrangement + delivery details and item arrangements.
+// Added lazily and idempotently via ensureColumns — never reorders or rewrites existing columns.
 const MR_NEW_COLUMNS = [
   'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
   'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
-  'Details Completed',
+  'Details Completed', 'Item Arrangement Data', 'Completed Date', 'Completed By',
 ];
 const MR_ARRANGEMENT_FIELDS = MR_NEW_COLUMNS;
-const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date'];
-const MR_TEXT_FIELDS = ['Arranging From', 'Arrangement Order Number', 'Delivery Under', 'Tracking ID', 'Estimated Time Arrival'];
-// Legacy fallback: rows saved before the "Details Completed" flag existed can
-// only be judged by whether any form field the MR edit writes was ever filled in.
+const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date', 'Approval Date', 'Completed Date'];
+const MR_TEXT_FIELDS = ['Arranging From', 'Arrangement Order Number', 'Delivery Under', 'Tracking ID', 'Estimated Time Arrival', 'Admin Remark'];
+
 const MR_COMPLETION_SOURCE_FIELDS = [
   'Required By Date', 'Admin Remark',
   'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
-  'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
+  'Delivery Under', 'Tracking ID', 'Estimated Time Arrival', 'Item Arrangement Data',
 ];
 
 function todaySheetDate() {
@@ -47,13 +44,97 @@ function rowToObject(rowArray, headerIndex) {
   return rowObj;
 }
 
+function parseItemArrangementData(raw) {
+  if (!raw) return {};
+  const str = String(raw).trim();
+  if (!str) return {};
+  try {
+    const parsed = JSON.parse(str);
+    return typeof parsed === 'object' && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
- * Completion state of the MR form/details (NOT an approval status).
- * - Explicit "Details Completed" flag wins when present.
- * - Legacy rows (flag empty/absent) fall back to: any previously-editable
- *   form field non-empty => the form was saved at some point => completed.
- *   Viewing never writes, so this can never flip state on its own.
+ * Calculates item-level arrangement metrics for each requested item in an MR.
  */
+export function calculateItemArrangements(items = [], itemArrangementData = {}) {
+  return items.map((item) => {
+    const key = parseText(item.orderItemId || item.partNo || '');
+    const data = itemArrangementData[key] || itemArrangementData[item.partNo] || {};
+
+    const requiredQty = parseNumberOrZero(item.requiredQty || item.orderedQty);
+    const shortQty = parseNumberOrZero(item.shortQty);
+    const targetQty = shortQty > 0 ? shortQty : requiredQty;
+
+    const rawArranged = parseNumberOrZero(data.arrangedQty);
+    const arrangedQty = Math.max(0, Math.min(rawArranged, targetQty > 0 ? targetQty : rawArranged));
+    const remainingQty = Math.max(0, targetQty - arrangedQty);
+
+    let itemArrangementStatus = 'Pending';
+    if (targetQty > 0 && arrangedQty >= targetQty) {
+      itemArrangementStatus = 'Arranged';
+    } else if (arrangedQty > 0) {
+      itemArrangementStatus = 'Partially Arranged';
+    }
+
+    return {
+      ...item,
+      orderItemId: item.orderItemId || '',
+      partNo: item.partNo || '',
+      description: item.description || '',
+      requiredQty,
+      availableQty: parseNumberOrZero(item.availableQty),
+      reservedQty: parseNumberOrZero(item.reservedQty),
+      shortQty,
+      arrangedQty,
+      remainingQty,
+      itemArrangementStatus,
+      arrangementRemark: parseText(data.remark || ''),
+    };
+  });
+}
+
+/**
+ * Computes overall MR progress and status from item arrangement calculations.
+ */
+export function calculateOverallMRProgress(enrichedItems = [], physicalStatus = 'Pending', orderLifecycle = '') {
+  const totalItems = enrichedItems.length;
+  const arrangedItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Arranged').length;
+  const partiallyArrangedItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Partially Arranged').length;
+  const pendingItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Pending').length;
+
+  const arrangementProgress = `${arrangedItems}/${totalItems}`;
+  const progressPercentage = totalItems > 0 ? Math.round((arrangedItems / totalItems) * 100) : 0;
+
+  const physLower = String(physicalStatus || '').trim().toLowerCase();
+  const lcLower = String(orderLifecycle || '').trim().toLowerCase();
+
+  let computedStatus = physicalStatus || 'Pending';
+  if (physLower === 'completed' || physLower === 'cancelled') {
+    computedStatus = physicalStatus;
+  } else if (lcLower === 'delivered' || lcLower === 'closed') {
+    computedStatus = 'Completed';
+  } else if (totalItems > 0 && arrangedItems === totalItems) {
+    computedStatus = 'Arranged';
+  } else if (partiallyArrangedItems > 0 || arrangedItems > 0) {
+    computedStatus = 'Partially Arranged';
+  } else {
+    computedStatus = 'Pending';
+  }
+
+  return {
+    totalItems,
+    arrangedItems,
+    partiallyArrangedItems,
+    pendingItems,
+    arrangementProgress,
+    progressPercentage,
+    status: computedStatus,
+  };
+}
+
 function isDetailsCompleted(row) {
   const flag = parseText(row['Details Completed']).toLowerCase();
   if (flag === 'yes' || flag === 'true' || flag === '1') return true;
@@ -65,6 +146,8 @@ function serializeMaterialRequest(row, orderCustomerMap, lifecycleMap) {
   const orderId = parseText(row['Order ID']);
   const orderItemId = parseText(row['Order Item ID']);
   const partNo = parseText(row['Part No']);
+  const rawItemArrangement = parseItemArrangementData(row['Item Arrangement Data']);
+
   return {
     mrId: parseText(row['Material Request ID']),
     orderId,
@@ -92,11 +175,11 @@ function serializeMaterialRequest(row, orderCustomerMap, lifecycleMap) {
     deliveryUnder: parseText(row['Delivery Under']),
     trackingId: parseText(row['Tracking ID']),
     estimatedTimeArrival: parseText(row['Estimated Time Arrival']),
-    // Form-completion state (drives red/green View) — never an approval status.
+    completedDate: normalizeExcelDate(row['Completed Date']) || parseText(row['Completed Date']) || '',
+    completedBy: parseText(row['Completed By']),
+    itemArrangementData: rawItemArrangement,
     detailsCompleted: isDetailsCompleted(row),
-    // Common Order lifecycle resolved via Order ID — MR status is NOT the order lifecycle
     orderLifecycle: (lifecycleMap && orderId) ? (lifecycleMap.get(orderId) || undefined) : undefined,
-    // Order-level MRs carry no single part; legacy part-level rows do.
     isOrderLevel: !orderItemId && !partNo,
     __rowIndex: row.__rowIndex,
   };
@@ -114,7 +197,7 @@ async function buildOrderCustomerMap() {
       if (oid && cname) orderCustomerMap.set(oid, cname);
       if (oid) lifecycleMap.set(oid, parseText(rowObj['Order Status']) || 'Processing');
     }
-  } catch (_) { /* ignore — customer name will show as — */ }
+  } catch (_) { /* omit */ }
   return { orderCustomerMap, lifecycleMap };
 }
 
@@ -171,6 +254,22 @@ async function getSynthesizedMREntries(existingOrderIds) {
           }
         }
 
+        const mappedItems = targetItems.map((item) => ({
+          orderItemId: parseText(item['Order Item ID'] || item['order item id']),
+          partNo: parseText(item['Part No'] || item['part no']),
+          description: parseText(item['Description'] || item['description']),
+          hsnCode: parseText(item['HSN Code'] || item['hsn code']),
+          uom: parseText(item['UOM'] || item['uom']),
+          requiredQty: parseNumber(item['Required Qty']) || parseNumber(item['Ordered Qty']) || 0,
+          availableQty: parseNumber(item['Available Qty']) || 0,
+          reservedQty: parseNumber(item['Reserved Qty']) || 0,
+          shortQty: parseNumber(item['Short Qty']) || 0,
+          fulfillmentType: parseText(item['Fulfillment Type']),
+        }));
+
+        const enrichedItems = calculateItemArrangements(mappedItems, {});
+        const progress = calculateOverallMRProgress(enrichedItems, 'Pending', 'Material Required');
+
         result.push({
           mrId: `MR-STAGE-${oid}`,
           orderId: oid,
@@ -190,7 +289,7 @@ async function getSynthesizedMREntries(existingOrderIds) {
           adminStatus: '',
           adminRemark: parseText(orow['Order Remark']) || '',
           approvalDate: '',
-          status: 'Pending',
+          status: progress.status,
           procurementType: 'Purchase',
           arrangingFrom: '',
           arrangementOrderNumber: '',
@@ -198,21 +297,17 @@ async function getSynthesizedMREntries(existingOrderIds) {
           deliveryUnder: '',
           trackingId: '',
           estimatedTimeArrival: '',
+          itemArrangementData: {},
           detailsCompleted: false,
           orderLifecycle: 'Material Required',
           isOrderLevel: true,
-          items: targetItems.map((item) => ({
-            orderItemId: parseText(item['Order Item ID']),
-            partNo: parseText(item['Part No']),
-            description: parseText(item['Description']),
-            hsnCode: parseText(item['HSN Code']),
-            uom: parseText(item['UOM']),
-            requiredQty: parseNumber(item['Required Qty']) || parseNumber(item['Ordered Qty']) || 0,
-            availableQty: parseNumber(item['Available Qty']) || 0,
-            reservedQty: parseNumber(item['Reserved Qty']) || 0,
-            shortQty: parseNumber(item['Short Qty']) || 0,
-            fulfillmentType: parseText(item['Fulfillment Type']),
-          })),
+          items: enrichedItems,
+          totalItems: progress.totalItems,
+          arrangedItems: progress.arrangedItems,
+          partiallyArrangedItems: progress.partiallyArrangedItems,
+          pendingItems: progress.pendingItems,
+          arrangementProgress: progress.arrangementProgress,
+          progressPercentage: progress.progressPercentage,
         });
       }
     }
@@ -222,18 +317,59 @@ async function getSynthesizedMREntries(existingOrderIds) {
   return result;
 }
 
+/**
+ * Returns all Material Requests enriched with item arrangement metrics.
+ */
 export async function getMaterialRequests({ status, orderId } = {}) {
   const [rows, { orderCustomerMap, lifecycleMap }] = await Promise.all([
     getRows(SHEET_NAMES.MATERIAL_REQUESTS),
     buildOrderCustomerMap(),
   ]);
-  let list = rows.filter((r) => String(r['Material Request ID'] || '').trim() !== '');
 
-  if (orderId) {
-    list = list.filter((r) => parseText(r['Order ID']) === orderId);
+  const existingOrderIds = new Set();
+  const physicalList = [];
+
+  for (const row of rows) {
+    const mrId = parseText(row['Material Request ID']);
+    const oid = parseText(row['Order ID']);
+    if (!mrId) continue;
+    if (oid) existingOrderIds.add(oid);
+
+    const serialized = serializeMaterialRequest(row, orderCustomerMap, lifecycleMap);
+    physicalList.push({ row, serialized });
   }
 
-  let combined = list.map((row) => serializeMaterialRequest(row, orderCustomerMap, lifecycleMap));
+  // Load synthesized MRs for orders without physical MR rows
+  const synthesizedList = await getSynthesizedMREntries(existingOrderIds);
+
+  // Read items for physical MRs
+  const physicalEnriched = await Promise.all(
+    physicalList.map(async ({ serialized }) => {
+      let items = [];
+      if (serialized.orderId) {
+        try {
+          const orderData = await getOrderWithItems(serialized.orderId, { fresh: false });
+          items = orderData?.items || [];
+        } catch (_) {}
+      }
+      const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
+      const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
+
+      return {
+        ...serialized,
+        items: enrichedItems,
+        totalItems: progress.totalItems,
+        arrangedItems: progress.arrangedItems,
+        partiallyArrangedItems: progress.partiallyArrangedItems,
+        pendingItems: progress.pendingItems,
+        arrangementProgress: progress.arrangementProgress,
+        progressPercentage: progress.progressPercentage,
+        status: progress.status,
+      };
+    })
+  );
+
+  let combined = [...physicalEnriched, ...synthesizedList];
 
   if (orderId) {
     combined = combined.filter((r) => r.orderId === orderId);
@@ -241,18 +377,29 @@ export async function getMaterialRequests({ status, orderId } = {}) {
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
-    if (wanted === 'active' || wanted === 'material required' || wanted === 'pending') {
+    if (wanted === 'active' || wanted === 'material required') {
       combined = combined.filter((r) => {
         const st = (r.status || '').toLowerCase();
         const lc = (r.orderLifecycle || '').toLowerCase();
-        const isPostInvoice = ['invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed', 'cancelled'].includes(lc);
-        return st !== 'cancelled' && st !== 'completed' && !isPostInvoice && (lc === 'material required' || (r.shortQty || 0) > 0);
+        const isPostMR = ['processing', 'invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed', 'cancelled'].includes(lc);
+        return st !== 'cancelled' && st !== 'completed' && !isPostMR && (lc === 'material required' || (r.shortQty || 0) > 0);
       });
     } else if (wanted === 'all' || wanted === 'history') {
       // keep all
     } else {
-      combined = combined.filter((r) => r.status.toLowerCase() === wanted || (r.orderLifecycle || '').toLowerCase() === wanted);
+      combined = combined.filter((r) =>
+        (r.status || '').toLowerCase() === wanted ||
+        (r.orderLifecycle || '').toLowerCase() === wanted
+      );
     }
+  } else {
+    // Default active view for /orders/material-requests: return only active MRs (Pending, Partially Arranged, Arranged)
+    combined = combined.filter((r) => {
+      const st = (r.status || '').toLowerCase();
+      const lc = (r.orderLifecycle || '').toLowerCase();
+      const isPostMR = ['processing', 'invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed', 'cancelled'].includes(lc);
+      return st !== 'cancelled' && st !== 'completed' && !isPostMR;
+    });
   }
 
   combined.sort((a, b) => {
@@ -346,10 +493,7 @@ export async function getMaterialRequestsPage({ status, search, customer, depart
 }
 
 /**
- * Returns the full Material Request detail: the MR record itself plus the
- * related Order, its customer, and ALL of the order's items (the MR's material
- * table is always derived live from Order_Items — no duplicate item storage
- * and no second stock calculation system).
+ * Returns full MR details for detail page including enriched items and progress metrics.
  */
 export async function getMaterialRequest(mrId) {
   if (String(mrId || '').startsWith('MR-STAGE-')) {
@@ -360,6 +504,9 @@ export async function getMaterialRequest(mrId) {
         const { order, items, summary } = orderData;
         const shortItems = (items || []).filter((i) => (i.shortQty || 0) > 0);
         const targetItems = shortItems.length > 0 ? shortItems : (items || []);
+        const enrichedItems = calculateItemArrangements(targetItems, {});
+        const progress = calculateOverallMRProgress(enrichedItems, 'Pending', 'Material Required');
+
         return {
           mrId,
           orderId,
@@ -372,11 +519,18 @@ export async function getMaterialRequest(mrId) {
           requestedBy: order.createdBy || 'System',
           department: order.division || 'Orders',
           priority: order.priority || 'Normal',
-          status: 'Pending',
+          status: progress.status,
           orderLifecycle: 'Material Required',
+          itemArrangementData: {},
           order,
-          items: targetItems,
+          items: enrichedItems,
           summary,
+          totalItems: progress.totalItems,
+          arrangedItems: progress.arrangedItems,
+          partiallyArrangedItems: progress.partiallyArrangedItems,
+          pendingItems: progress.pendingItems,
+          arrangementProgress: progress.arrangementProgress,
+          progressPercentage: progress.progressPercentage,
         };
       }
     } catch (_) { /* fallback */ }
@@ -394,8 +548,6 @@ export async function getMaterialRequest(mrId) {
 
   if (orderId) {
     try {
-      // Read-only MR detail view: use the existing read cache instead of
-      // forcing a Google Sheets refresh on every page load.
       const orderData = await getOrderWithItems(orderId, { fresh: false });
       if (orderData) {
         order = orderData.order;
@@ -403,7 +555,7 @@ export async function getMaterialRequest(mrId) {
         summary = orderData.summary || null;
         customerName = orderData.order?.customerName || '—';
       }
-    } catch (_) { /* keep MR readable even if the order lookup fails */ }
+    } catch (_) { /* omit */ }
   }
 
   const serialized = serializeMaterialRequest(
@@ -411,12 +563,46 @@ export async function getMaterialRequest(mrId) {
     new Map(orderId ? [[orderId, customerName]] : []),
     new Map(orderId && order ? [[orderId, order.orderStatus]] : [])
   );
-  return { ...serialized, customerName, order, items, summary };
+
+  const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
+  const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
+
+  return {
+    ...serialized,
+    customerName,
+    order,
+    items: enrichedItems,
+    summary,
+    totalItems: progress.totalItems,
+    arrangedItems: progress.arrangedItems,
+    partiallyArrangedItems: progress.partiallyArrangedItems,
+    pendingItems: progress.pendingItems,
+    arrangementProgress: progress.arrangementProgress,
+    progressPercentage: progress.progressPercentage,
+    status: progress.status,
+  };
 }
 
 /**
- * Finds an active (non-cancelled) Material Request for the given Order ID.
- * Returns the MR ID or '' — used for idempotent, order-level duplicate prevention.
+ * Finds any non-cancelled Material Request for the given Order ID.
+ */
+export async function findMRByOrder(orderId) {
+  const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS);
+  for (const rowArray of dataRows) {
+    const rowObj = rowToObject(rowArray, headerIndex);
+    if (
+      parseText(rowObj['Order ID']) === orderId &&
+      parseText(rowObj['Material Request ID']).trim() !== '' &&
+      parseText(rowObj['Status']).toLowerCase() !== 'cancelled'
+    ) {
+      return parseText(rowObj['Material Request ID']);
+    }
+  }
+  return '';
+}
+
+/**
+ * Finds an active (non-cancelled, non-completed) Material Request for the given Order ID.
  */
 async function findActiveMRByOrder(orderId) {
   const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS);
@@ -438,14 +624,16 @@ async function findActiveMRByOrder(orderId) {
  * Resolves/completes active Material Request for an order when all materials become available.
  */
 export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
-  const activeMRId = await findActiveMRByOrder(orderId);
-  if (!activeMRId) return { success: true, resolved: false };
+  const mrId = await findMRByOrder(orderId);
+  if (!mrId) return { success: true, resolved: false };
   return await updateMaterialRequest(
-    activeMRId,
+    mrId,
     {
       Status: 'Completed',
       'Admin Remark': 'Auto-resolved: all required materials are now available in inventory.',
       'Details Completed': 'Yes',
+      'Completed Date': todaySheetDate(),
+      'Completed By': user,
     },
     user
   );
@@ -453,11 +641,6 @@ export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
 
 /**
  * Creates exactly ONE Material Request per Order (order-level).
- * - Validates the Order exists and actually has a material shortage
- *   (reuses the existing stock calculation stored on Order_Items).
- * - Idempotent: if an active MR already exists for this Order ID, no new MR is
- *   created; the existing MR ID is returned instead.
- * - Legacy part-level MR rows are never modified.
  */
 export async function createMaterialRequest(orderId, user = 'System', options = {}) {
   const today = todaySheetDate();
@@ -487,7 +670,6 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
     summary = orderData.summary;
   }
 
-  // Terminal-order protection — never raise MR on Cancelled/Delivered/Closed
   const orderStatus = order ? (order.orderStatus || order['Order Status'] || '') : '';
   if (['Cancelled', 'Delivered', 'Closed'].includes(orderStatus)) {
     return { success: false, error: `Order is ${orderStatus} — cannot create a Material Request.` };
@@ -537,27 +719,24 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
   }
 
   const mrId = await generateId(SHEET_NAMES.MATERIAL_REQUESTS);
-
-  // Lazily append the arrangement columns (idempotent, additive) before writing.
   await ensureMaterialRequestColumns();
 
   const mrRow = {
     'Material Request ID': mrId,
     'Order ID': normalizedOrderId,
-    // Order-level header row: no single part association.
     'Order Item ID': '',
     'Part No': partNoStr,
     'Description': descriptionStr,
     'Required Qty': totalRequired,
     'Available Qty': totalAvailable,
     'Short Qty': totalShort,
-    'Required By Date': '',
+    'Required By Date': normalizeExcelDate(order.expectedDeliveryDate) || parseText(order.expectedDeliveryDate) || '',
     'Request Date': today,
     'Requested By': user,
     'Department': order.division || 'Orders',
     'Request Type': 'Purchase',
     'Priority': order.priority || 'Normal',
-    'Admin Status': '',
+    'Admin Status': 'Pending',
     'Admin Remark': '',
     'Approval Date': '',
     'Status': 'Pending',
@@ -568,6 +747,7 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
     'Tracking ID': '',
     'Estimated Time Arrival': '',
     'Details Completed': 'No',
+    'Item Arrangement Data': '{}',
   };
 
   await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, [mrRow]);
@@ -608,27 +788,43 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
   };
 }
 
-export async function updateMaterialRequest(mrId, updates, user = 'System') {
+/**
+ * Updates a Material Request record and saves item-level arrangements.
+ * Converts synthesized MR-STAGE- IDs to permanent physical MR rows on first save.
+ */
+export async function updateMaterialRequest(targetMrId, updates, user = 'System') {
   if (!updates || typeof updates !== 'object') {
     return { success: false, error: 'Request must include an "updates" object.' };
   }
 
-  const touchesArrangement = MR_ARRANGEMENT_FIELDS.some((field) => field in updates);
-  if (touchesArrangement) {
-    await ensureMaterialRequestColumns();
+  let realMrId = targetMrId;
+
+  // Convert synthesized MR-STAGE- ID to real physical MR row on first save
+  if (String(targetMrId).startsWith('MR-STAGE-')) {
+    const orderId = targetMrId.replace('MR-STAGE-', '');
+    const created = await createMaterialRequest(orderId, user);
+    if (!created.success || !created.mrId) {
+      return { success: false, error: created.error || 'Failed to create Material Request for order.' };
+    }
+    realMrId = created.mrId;
   }
 
-  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: false });
+  await ensureMaterialRequestColumns();
+
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
 
   let rowIndex = -1;
   let oldStatus = '';
   let existingOrder = '';
+  let existingItemArrangementRaw = '';
+
   for (let i = 0; i < dataRows.length; i++) {
     const rowObj = rowToObject(dataRows[i], headerIndex);
-    if (parseText(rowObj['Material Request ID']) === mrId) {
+    if (parseText(rowObj['Material Request ID']) === realMrId) {
       rowIndex = i;
       oldStatus = parseText(rowObj['Status']) || '';
       existingOrder = parseText(rowObj['Order ID']) || '';
+      existingItemArrangementRaw = parseText(rowObj['Item Arrangement Data']) || '';
       break;
     }
   }
@@ -642,8 +838,10 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
     'Details Completed', 'Required Qty', 'Available Qty', 'Short Qty',
-    'Part No', 'Description',
+    'Part No', 'Description', 'Department', 'Request Type', 'Priority', 'Approval Date',
+    'Completed Date', 'Completed By',
   ];
+
   const safeUpdates = {};
 
   for (const [key, value] of Object.entries(updates)) {
@@ -652,14 +850,20 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     }
   }
 
-  // Normalize the completion flag to a stable 'Yes' / 'No' cell value.
-  if ('Details Completed' in safeUpdates) {
-    const rawFlag = safeUpdates['Details Completed'];
-    const truthy = rawFlag === true || /^(yes|true|1)$/i.test(String(rawFlag ?? '').trim());
-    safeUpdates['Details Completed'] = truthy ? 'Yes' : 'No';
+  // Process Item Arrangement Data updates
+  let currentArrangements = parseItemArrangementData(existingItemArrangementRaw);
+  if (updates.itemArrangements && typeof updates.itemArrangements === 'object') {
+    currentArrangements = {
+      ...currentArrangements,
+      ...updates.itemArrangements,
+    };
+    safeUpdates['Item Arrangement Data'] = JSON.stringify(currentArrangements);
   }
 
-  // Validate dates when provided (empty string = clear, allowed).
+  // Auto-calculate completion flag & overall status if not explicitly overridden
+  safeUpdates['Details Completed'] = 'Yes';
+
+  // Validate dates
   for (const field of MR_DATE_FIELDS) {
     if (field in safeUpdates) {
       const raw = safeUpdates[field];
@@ -681,26 +885,37 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     }
   }
 
+  // Derive status from item arrangements if not manually set to Completed/Cancelled
+  if (!safeUpdates['Status'] && updates.itemArrangements && existingOrder) {
+    try {
+      const orderData = await getOrderWithItems(existingOrder, { fresh: false });
+      const items = orderData?.items || [];
+      const enriched = calculateItemArrangements(items, currentArrangements);
+      const progress = calculateOverallMRProgress(enriched, oldStatus, orderData?.order?.orderStatus);
+      safeUpdates['Status'] = progress.status;
+    } catch (_) {}
+  }
+
   if (Object.keys(safeUpdates).length === 0) {
-    return { success: true, mrId, updated: 0 };
+    return { success: true, mrId: realMrId, updated: 0 };
   }
 
   await updateRow(
     SHEET_NAMES.MATERIAL_REQUESTS,
     rowIndex,
     safeUpdates,
-    { expectedIdColumn: 'Material Request ID', expectedId: mrId }
+    { expectedIdColumn: 'Material Request ID', expectedId: realMrId }
   );
 
-  const newStatus = safeUpdates['Status'] || '';
+  const newStatus = safeUpdates['Status'] || oldStatus || '';
   logActivity({
     type: 'Material Request Updated',
     user,
-    message: `Material Request ${mrId} updated${existingOrder ? ` (Order ${existingOrder})` : ''}`,
+    message: `Material Request ${realMrId} updated${existingOrder ? ` (Order ${existingOrder})` : ''}`,
     meta: {
       entityType: 'Material Requests',
       department: 'Orders',
-      entityId: mrId,
+      entityId: realMrId,
       orderId: existingOrder,
       oldStatus: newStatus ? oldStatus : '',
       newStatus,
@@ -708,5 +923,5 @@ export async function updateMaterialRequest(mrId, updates, user = 'System') {
     },
   });
 
-  return { success: true, mrId, updated: Object.keys(safeUpdates).length };
+  return { success: true, mrId: realMrId, updated: Object.keys(safeUpdates).length };
 }

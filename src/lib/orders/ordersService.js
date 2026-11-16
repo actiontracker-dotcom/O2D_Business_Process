@@ -12,7 +12,7 @@ import {
   assertTransition, lifecycleAfterDelivery, stageForStatus,
 } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
-import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
+import { createMaterialRequest, resolveMaterialRequestForOrder, getMaterialRequest } from '@/lib/materialRequests/materialRequestsService';
 import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
@@ -1194,11 +1194,21 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       .filter((r) => parseText(r['Status']).toLowerCase() !== 'cancelled');
     if (activeMr.length > 0) {
       const row = activeMr[activeMr.length - 1];
-      materialRequest = {
-        mrId: parseText(row['Material Request ID']),
-        status: parseText(row['Status']) || 'Pending',
-        shortQty: parseNumber(row['Short Qty']) || 0,
-      };
+      const targetMrId = parseText(row['Material Request ID']);
+      try {
+        const fullMr = await getMaterialRequest(targetMrId);
+        materialRequest = fullMr || {
+          mrId: targetMrId,
+          status: parseText(row['Status']) || 'Pending',
+          shortQty: parseNumber(row['Short Qty']) || 0,
+        };
+      } catch (_) {
+        materialRequest = {
+          mrId: targetMrId,
+          status: parseText(row['Status']) || 'Pending',
+          shortQty: parseNumber(row['Short Qty']) || 0,
+        };
+      }
     }
   } /* else: MR sheet unavailable */
 
