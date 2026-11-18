@@ -29,7 +29,7 @@ export default function InvoiceDetailPageClient({ invoiceId }) {
 
       setInvoiceDetail(json.data);
 
-      const orderId = json.data?.invoice?.orderId;
+      const orderId = json.data?.orderId || json.data?.invoice?.orderId;
       if (orderId) {
         const [timelineRes, orderRes] = await Promise.all([
           fetch(`/api/orders/${orderId}/timeline`).catch(() => null),
@@ -63,7 +63,7 @@ export default function InvoiceDetailPageClient({ invoiceId }) {
     }
   };
 
-  const invoice = invoiceDetail?.invoice;
+  const invoice = invoiceDetail?.invoice || invoiceDetail;
   const items = invoiceDetail?.items || [];
   const paymentSummary = invoiceDetail?.paymentSummary;
 
