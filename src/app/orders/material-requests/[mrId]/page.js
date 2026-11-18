@@ -5,7 +5,8 @@ export default function MaterialRequestDetailPage({ params }) {
   const { mrId } = params;
   return (
     <AppShell title={`Material Request Details: ${mrId}`}>
-      <MaterialRequestDetailPageClient mrId={mrId} />
+      <MaterialRequestDetailPageClient mrId={mrId} titlePrefix="Material Request Details" />
     </AppShell>
   );
 }
+

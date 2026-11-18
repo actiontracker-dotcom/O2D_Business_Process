@@ -12,6 +12,7 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
+import { useAppShell } from '@/components/layout/AppShell';
 import {
   LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES
 } from '@/lib/orders/orderLifecycle';
@@ -32,15 +33,22 @@ function fulfillmentBadgeClass(type) {
   return FULFILLMENT_BADGE[type] || 'bg-slate-50 text-slate-600 ring-slate-200';
 }
 
-export default function OrderDetailPageClient({ orderId }) {
+export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order Details' }) {
   const router = useRouter();
   const { role } = useSession();
+  const { setTitle } = useAppShell();
 
   const [orderDetail, setOrderDetail] = useState(null);
   const [timeline, setTimeline] = useState(null);
   const [customerData, setCustomerData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (orderDetail?.order?.customerName) {
+      setTitle(`${titlePrefix}: ${orderDetail.order.customerName}`);
+    }
+  }, [orderDetail?.order?.customerName, titlePrefix, setTitle]);
 
   // Workflow actions state
   const [actionLoading, setActionLoading] = useState(false);

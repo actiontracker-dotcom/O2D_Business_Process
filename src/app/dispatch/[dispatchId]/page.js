@@ -5,7 +5,8 @@ export default function DispatchDetailPage({ params }) {
   const { dispatchId } = params;
   return (
     <AppShell title={`Dispatch Details: ${dispatchId}`}>
-      <DispatchDetailPageClient dispatchId={dispatchId} />
+      <DispatchDetailPageClient dispatchId={dispatchId} titlePrefix="Dispatch Details" />
     </AppShell>
   );
 }
+

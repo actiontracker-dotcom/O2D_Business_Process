@@ -9,14 +9,24 @@ import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
+import { useAppShell } from '@/components/layout/AppShell';
 
-export default function InvoiceDetailPageClient({ invoiceId }) {
+export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invoice Details' }) {
   const router = useRouter();
+  const { setTitle } = useAppShell();
   const [invoiceDetail, setInvoiceDetail] = useState(null);
   const [orderData, setOrderData] = useState(null);
   const [timeline, setTimeline] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const customerName = invoiceDetail?.invoice?.customerName || orderData?.customerName;
+
+  useEffect(() => {
+    if (customerName) {
+      setTitle(`${titlePrefix}: ${customerName}`);
+    }
+  }, [customerName, titlePrefix, setTitle]);
 
   const loadData = useCallback(async () => {
     if (!invoiceId) return;

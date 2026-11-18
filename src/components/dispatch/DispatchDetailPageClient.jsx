@@ -7,13 +7,23 @@ import { TableSkeleton } from '@/components/ui/States';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
+import { useAppShell } from '@/components/layout/AppShell';
 
-export default function DispatchDetailPageClient({ dispatchId }) {
+export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Dispatch Details' }) {
   const router = useRouter();
+  const { setTitle } = useAppShell();
   const [dispatchDetail, setDispatchDetail] = useState(null);
   const [timeline, setTimeline] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const customerName = dispatchDetail?.dispatch?.customerName;
+
+  useEffect(() => {
+    if (customerName) {
+      setTitle(`${titlePrefix}: ${customerName}`);
+    }
+  }, [customerName, titlePrefix, setTitle]);
 
   const loadData = useCallback(async () => {
     if (!dispatchId) return;

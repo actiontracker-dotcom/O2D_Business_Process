@@ -5,7 +5,8 @@ export default function OrderDetailPage({ params }) {
   const { orderId } = params;
   return (
     <AppShell title={`Order Details: ${orderId}`}>
-      <OrderDetailPageClient orderId={orderId} />
+      <OrderDetailPageClient orderId={orderId} titlePrefix="Order Details" />
     </AppShell>
   );
 }
+

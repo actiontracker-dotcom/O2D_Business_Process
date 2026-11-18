@@ -5,7 +5,8 @@ export default function AllOrdersArchiveDetailPage({ params }) {
   const { orderId } = params;
   return (
     <AppShell title={`Archived Order Details: ${orderId}`}>
-      <OrderDetailPageClient orderId={orderId} />
+      <OrderDetailPageClient orderId={orderId} titlePrefix="Archived Order Details" />
     </AppShell>
   );
 }
+

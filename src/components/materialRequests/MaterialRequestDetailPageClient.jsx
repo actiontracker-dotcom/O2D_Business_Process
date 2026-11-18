@@ -11,10 +11,18 @@ import { TableSkeleton } from '@/components/ui/States';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
+import { useAppShell } from '@/components/layout/AppShell';
 
-export default function MaterialRequestDetailPageClient({ mrId }) {
+export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'Material Request Details' }) {
   const router = useRouter();
+  const { setTitle } = useAppShell();
   const [mrDetail, setMrDetail] = useState(null);
+
+  useEffect(() => {
+    if (mrDetail?.customerName) {
+      setTitle(`${titlePrefix}: ${mrDetail.customerName}`);
+    }
+  }, [mrDetail?.customerName, titlePrefix, setTitle]);
   const [timeline, setTimeline] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
