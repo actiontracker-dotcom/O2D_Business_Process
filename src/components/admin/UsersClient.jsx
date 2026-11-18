@@ -9,11 +9,11 @@ const ROLES = ['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order'];
 const STATUSES = ['Active', 'Inactive'];
 
 const ROLE_COLORS = {
-  Admin: 'bg-emerald-50 text-emerald-700',
-  Accounts: 'bg-blue-50 text-blue-700',
-  Logistics: 'bg-amber-50 text-amber-700',
-  Invoice: 'bg-purple-50 text-purple-700',
-  Order: 'bg-cyan-50 text-cyan-700',
+  Admin: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400',
+  Accounts: 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400',
+  Logistics: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400',
+  Invoice: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-400',
+  Order: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-400',
 };
 
 const MODULE_KEYS = Object.keys(MODULES);
@@ -26,7 +26,6 @@ const emptyForm = {
   role: 'Order',
   status: 'Active',
   department: '',
-  // Module Access - single field
   moduleAccess: [],
   allModules: false,
   allModulesPlusUser: false,
@@ -49,7 +48,6 @@ export default function UsersClient() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
 
-  // Check if current user has User Management access
   const canManageUsers = hasUserManagementAccess({ moduleAccess });
 
   const fetchUsers = useCallback(async () => {
@@ -117,14 +115,11 @@ export default function UsersClient() {
   const handleAllModulesChange = () => {
     setForm(prev => {
       if (prev.allModules) {
-        // all -> all+user
         return { ...prev, allModules: false, allModulesPlusUser: true, moduleAccess: [] };
       }
       if (prev.allModulesPlusUser) {
-        // all+user -> none
         return { ...prev, allModulesPlusUser: false, moduleAccess: [] };
       }
-      // none -> all
       return { ...prev, allModules: true, moduleAccess: [] };
     });
   };
@@ -144,7 +139,6 @@ export default function UsersClient() {
     setSaveError(null);
     try {
       const body = { ...form };
-      // Prepare module access
       if (form.allModules) {
         body.moduleAccess = 'all';
       } else if (form.allModulesPlusUser) {
@@ -152,7 +146,6 @@ export default function UsersClient() {
       } else {
         body.moduleAccess = form.moduleAccess;
       }
-      // Remove UI-only fields
       delete body.allModules;
       delete body.allModulesPlusUser;
 
@@ -211,29 +204,28 @@ export default function UsersClient() {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <AlertTriangle size={40} className="mb-4 text-amber-500" />
-        <h2 className="text-lg font-semibold text-slate-800">Access Denied</h2>
-        <p className="mt-1 text-sm text-slate-500">You do not have permission to manage users.</p>
+        <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Access Denied</h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">You do not have permission to manage users.</p>
       </div>
     );
   }
 
-  // Helper function for rendering module access display
   const renderModuleAccess = (modAccess) => {
     if (!modAccess) return <span className="text-slate-400">—</span>;
     if (modAccess === 'all') {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 rounded">All Modules</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 rounded">All Modules</span>;
     }
     if (modAccess === 'all+user') {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 rounded">All Modules + User Mgmt</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 rounded">All Modules + User Mgmt</span>;
     }
     if (modAccess === 'user') {
-      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-purple-50 text-purple-700 rounded">User Management</span>;
+      return <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-400 rounded">User Management</span>;
     }
     if (Array.isArray(modAccess) && modAccess.length > 0) {
       return (
         <span className="inline-flex flex-wrap gap-1">
           {modAccess.map(m => (
-            <span key={m} className="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 rounded">
+            <span key={m} className="px-1.5 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400 rounded">
               {MODULES[m]?.label || m}
             </span>
           ))}
@@ -243,7 +235,6 @@ export default function UsersClient() {
     return <span className="text-slate-400">—</span>;
   };
 
-  // Helper for the allModules toggle display
   const getAllModulesLabel = () => {
     if (form.allModulesPlusUser) return 'All Modules + User Mgmt';
     if (form.allModules) return 'All Modules';
@@ -259,7 +250,7 @@ export default function UsersClient() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-slate-500">{users.length} user(s)</p>
+        <p className="text-sm text-slate-500 dark:text-slate-400">{users.length} user(s)</p>
         {canManageUsers && (
           <button
             onClick={openCreate}
@@ -272,7 +263,7 @@ export default function UsersClient() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-400">{error}</div>
       )}
 
       {loading ? (
@@ -280,9 +271,9 @@ export default function UsersClient() {
           <Loader2 size={24} className="animate-spin text-slate-400" />
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-400">
               <tr>
                 <th className="px-4 py-3">Name</th>
                 <th className="px-4 py-3">Username</th>
@@ -294,19 +285,19 @@ export default function UsersClient() {
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {users.map((user) => (
-                <tr key={user.userId} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-medium text-slate-800">{user.fullName}</td>
-                  <td className="px-4 py-3 text-slate-600">{user.username}</td>
-                  <td className="px-4 py-3 text-slate-600">{user.email}</td>
+                <tr key={user.userId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">{user.fullName}</td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{user.username}</td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{user.email}</td>
                   <td className="px-4 py-3">
-                    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${ROLE_COLORS[user.role] || 'bg-slate-100 text-slate-700'}`}>
+                    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${ROLE_COLORS[user.role] || 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>
                       {user.role}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{user.department || '-'}</td>
-                  <td className="px-4 py-3 text-slate-600">
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{user.department || '-'}</td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
                     {renderModuleAccess(user.moduleAccess)}
                   </td>
                   <td className="px-4 py-3">
@@ -314,8 +305,8 @@ export default function UsersClient() {
                       onClick={() => handleToggleStatus(user)}
                       className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium cursor-pointer ${
                         user.status === 'Active'
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:hover:bg-emerald-900/80'
+                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
                       }`}
                     >
                       {user.status}
@@ -324,7 +315,7 @@ export default function UsersClient() {
                   <td className="px-4 py-3 text-right">
                     <button
                       onClick={() => openEdit(user)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
                       <Pencil size={12} />
                       Edit
@@ -345,31 +336,31 @@ export default function UsersClient() {
       )}
 
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-2xl rounded-xl bg-white shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 sticky top-0 bg-white z-10">
-              <h2 className="text-base font-semibold text-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 dark:bg-black/75 p-4">
+          <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-slate-900 dark:border dark:border-slate-800 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-6 py-4 sticky top-0 bg-white dark:bg-slate-900 z-10">
+              <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">
                 {editingUser ? 'Edit User' : 'Create User'}
               </h2>
-              <button onClick={() => setShowModal(false)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
+              <button onClick={() => setShowModal(false)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
                 <X size={18} />
               </button>
             </div>
             <form onSubmit={handleSave} className="px-6 py-4 space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Username *</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Username *</label>
                   <input
                     type="text"
                     value={form.username}
                     onChange={(e) => setForm({ ...form, username: e.target.value })}
                     required
                     disabled={!!editingUser}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                     Password {editingUser ? '(leave blank to keep)' : '*'}
                   </label>
                   <input
@@ -377,39 +368,39 @@ export default function UsersClient() {
                     value={form.password}
                     onChange={(e) => setForm({ ...form, password: e.target.value })}
                     required={!editingUser}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Full Name *</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Full Name *</label>
                   <input
                     type="text"
                     value={form.fullName}
                     onChange={(e) => setForm({ ...form, fullName: e.target.value })}
                     required
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Email *</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Email *</label>
                   <input
                     type="email"
                     value={form.email}
                     onChange={(e) => setForm({ ...form, email: e.target.value })}
                     required
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Role *</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Role *</label>
                   <select
                     value={form.role}
                     onChange={(e) => handleRoleChange(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   >
                     {ROLES.map((r) => (
                       <option key={r} value={r}>{r}</option>
@@ -417,11 +408,11 @@ export default function UsersClient() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Status *</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Status *</label>
                   <select
                     value={form.status}
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   >
                     {STATUSES.map((s) => (
                       <option key={s} value={s}>{s}</option>
@@ -429,21 +420,19 @@ export default function UsersClient() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">Department</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Department</label>
                   <input
                     type="text"
                     value={form.department}
                     onChange={(e) => setForm({ ...form, department: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="w-full rounded-lg border border-slate-200 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
                   />
                 </div>
               </div>
 
-              {/* Module Access Section - Single field */}
-              <fieldset className="border border-slate-200 rounded-lg p-4 space-y-3">
-                <legend className="text-sm font-medium text-slate-800">Module Access</legend>
+              <fieldset className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
+                <legend className="text-sm font-medium text-slate-800 dark:text-slate-200">Module Access</legend>
                 
-                {/* All Modules toggle - three states: none -> all -> all+user -> none */}
                 <div className="flex items-center gap-3">
                   <label className="flex items-center gap-2 cursor-pointer flex-1">
                     <input
@@ -452,10 +441,10 @@ export default function UsersClient() {
                       onChange={handleAllModulesChange}
                       className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span className="text-sm font-medium text-slate-700">{getAllModulesLabel()}</span>
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{getAllModulesLabel()}</span>
                   </label>
                   {(form.allModules || form.allModulesPlusUser) && (
-                    <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">{getAllModulesDescription()}</span>
+                    <span className="text-xs text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400 px-2 py-0.5 rounded">{getAllModulesDescription()}</span>
                   )}
                 </div>
                 
@@ -472,11 +461,10 @@ export default function UsersClient() {
                             onChange={() => handleModuleChange(key)}
                             className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                           />
-                          <span className="text-sm text-slate-700">{mod.label}</span>
+                          <span className="text-sm text-slate-700 dark:text-slate-300">{mod.label}</span>
                         </label>
                       );
                     })}
-                    {/* User Management as a module option */}
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
                         type="checkbox"
@@ -484,19 +472,19 @@ export default function UsersClient() {
                         onChange={() => handleModuleChange('user')}
                         className="w-4 h-4 rounded border-slate-300 text-purple-600 focus:ring-purple-500"
                       />
-                      <span className="text-sm text-slate-700">User Management</span>
+                      <span className="text-sm text-slate-700 dark:text-slate-300">User Management</span>
                     </label>
                   </div>
                 )}
               </fieldset>
 
-              {saveError && <p className="text-xs text-rose-600">{saveError}</p>}
+              {saveError && <p className="text-xs text-rose-600 dark:text-rose-400">{saveError}</p>}
 
-              <div className="flex justify-end gap-3 border-t border-slate-200 pt-4">
+              <div className="flex justify-end gap-3 border-t border-slate-200 dark:border-slate-800 pt-4">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   Cancel
                 </button>
@@ -517,7 +505,6 @@ export default function UsersClient() {
   );
 }
 
-// Helper to check User Management access from moduleAccess
 function hasUserManagementAccess(user) {
   if (!user || !user.moduleAccess) return false;
   const access = user.moduleAccess;

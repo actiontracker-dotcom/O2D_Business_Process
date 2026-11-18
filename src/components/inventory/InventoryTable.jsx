@@ -60,25 +60,25 @@ export default function InventoryTable({
   };
 
   const SortIcon = ({ colKey }) => {
-    if (sortBy !== colKey) return <ArrowUpDown size={12} className="text-slate-300" />;
-    return sortDir === 'asc' ? <ArrowUp size={12} className="text-blue-600" /> : <ArrowDown size={12} className="text-blue-600" />;
+    if (sortBy !== colKey) return <ArrowUpDown size={12} className="text-slate-300 dark:text-slate-600" />;
+    return sortDir === 'asc' ? <ArrowUp size={12} className="text-blue-600 dark:text-blue-400" /> : <ArrowDown size={12} className="text-blue-600 dark:text-blue-400" />;
   };
 
   return (
     <div className="table-shell">
-      <div className="flex items-center justify-end border-b border-slate-200 px-3 py-2">
+      <div className="flex items-center justify-end border-b border-slate-200 dark:border-slate-800 px-3 py-2">
         <div className="relative">
           <button
             type="button"
             onClick={() => setShowColumnPicker((v) => !v)}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Settings2 size={14} /> Columns
           </button>
           {showColumnPicker && (
-            <div className="absolute right-0 z-20 mt-1 max-h-72 w-56 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+            <div className="absolute right-0 z-20 mt-1 max-h-72 w-56 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-800 dark:bg-slate-900">
               {ALL_COLUMNS.map((c) => (
-                <label key={c.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-slate-50">
+                <label key={c.key} className="flex items-center gap-2 rounded px-2 py-1 text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
                   <input type="checkbox" checked={visible.has(c.key)} onChange={() => toggleColumn(c.key)} />
                   {c.label}
                 </label>
@@ -96,7 +96,7 @@ export default function InventoryTable({
         <EmptyState />
       ) : (
         <table className="w-full min-w-[1100px] text-left text-xs">
-          <thead className="bg-slate-50 text-slate-500">
+          <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
             <tr>
               {columns.map((c) => (
                 <th
@@ -104,7 +104,7 @@ export default function InventoryTable({
                   className={`whitespace-nowrap px-3 py-2.5 font-medium ${c.align === 'right' ? 'text-right' : 'text-left'}`}
                 >
                   {c.sortable ? (
-                    <button type="button" onClick={() => onSort(c.key)} className="flex items-center gap-1 hover:text-slate-700">
+                    <button type="button" onClick={() => onSort(c.key)} className="flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200">
                       {c.label} <SortIcon colKey={c.key} />
                     </button>
                   ) : (
@@ -115,15 +115,15 @@ export default function InventoryTable({
               {isAdmin && <th className="px-3 py-2.5 text-right font-medium">Action</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {records.map((r) => (
               <tr
                 key={r.partNo}
-                className="hover:bg-slate-50/70 cursor-pointer"
+                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50 cursor-pointer"
                 onClick={() => router.push(`/inventory/${encodeURIComponent(r.partNo)}`)}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={`whitespace-nowrap px-3 py-2.5 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+                  <td key={c.key} className={`whitespace-nowrap px-3 py-2.5 text-slate-700 dark:text-slate-300 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
                     {renderCell(c.key, r)}
                   </td>
                 ))}
@@ -133,7 +133,7 @@ export default function InventoryTable({
                       <button
                         type="button"
                         onClick={() => onEdit?.(r)}
-                        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"
+                        className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                         title="Edit"
                       >
                         <Pencil size={14} />
@@ -153,7 +153,7 @@ export default function InventoryTable({
 }
 
 function renderCell(key, r) {
-  if (key === 'partNo') return <span className="font-medium text-slate-800">{r.partNo}</span>;
+  if (key === 'partNo') return <span className="font-medium text-slate-800 dark:text-slate-200">{r.partNo}</span>;
   if (key === 'description') return <span className="max-w-[240px] truncate">{r.description || '—'}</span>;
   if (key === 'group') return r.group || '—';
   if (key === 'subGroup') return r.subGroup || '—';

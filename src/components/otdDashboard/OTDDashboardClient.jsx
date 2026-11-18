@@ -44,6 +44,7 @@ import { LIFECYCLE_TABS } from '@/lib/orders/orderLifecycle';
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import Pagination from '@/components/tables/Pagination';
+import { useChartTheme } from '@/hooks/useChartTheme';
 
 // Single master Order Lifecycle Status — identical on every module page.
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
@@ -117,17 +118,17 @@ const DATE_RANGE_OPTIONS = [
 // ---------------------------------------------------------------------------
 
 const CARDS = [
-  { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600 border-blue-200', recordType: 'orders' },
-  { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600 border-amber-200', recordType: 'orders' },
-  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600 border-blue-200', recordType: 'orders' },
-  { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200', recordType: 'mrs' },
-  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600 border-purple-200', recordType: 'invoices' },
-  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'payments' },
-  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200', recordType: 'dispatches' },
-  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600 border-teal-200', recordType: 'deliveries' },
-  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'deliveries' },
-  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600 border-slate-200', recordType: 'orders' },
-  { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200', recordType: 'orders' },
+  { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:border-blue-800/60', recordType: 'orders' },
+  { key: 'pendingOrders', label: 'Pending Orders', icon: Clock, color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/60', recordType: 'orders' },
+  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:border-blue-800/60', recordType: 'orders' },
+  { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800/60', recordType: 'mrs' },
+  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/60 dark:text-purple-400 dark:border-purple-800/60', recordType: 'invoices' },
+  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'payments' },
+  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-400 dark:border-cyan-800/60', recordType: 'dispatches' },
+  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600 border-teal-200 dark:bg-teal-950/60 dark:text-teal-400 dark:border-teal-800/60', recordType: 'deliveries' },
+  { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'deliveries' },
+  { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', recordType: 'orders' },
+  { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'orders' },
 ];
 
 const CARD_LABELS = {
@@ -408,20 +409,20 @@ function KPICard({ label, value, icon: Icon, color, subtext, onClick, selected }
         'card group relative overflow-hidden p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md cursor-pointer',
         selected
           ? 'ring-2 ring-[#2F6FEB] bg-[#2F6FEB]/10 shadow-sm'
-          : 'border border-slate-200'
+          : 'border border-slate-200 dark:border-slate-800'
       )}
     >
-      <div className={cn('absolute inset-y-0 left-0 w-[3px]', color?.split(' ')[0]?.replace('bg-', 'bg-') || 'bg-slate-200')} />
+      <div className={cn('absolute inset-y-0 left-0 w-[3px]', color?.split(' ')[0]?.replace('bg-', 'bg-') || 'bg-slate-200 dark:bg-slate-700')} />
       <div className="flex items-start gap-3 pl-1.5">
         <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105', color)}>
           <Icon size={19} />
         </div>
         <div className="min-w-0">
-          <p className="text-2xl font-bold leading-tight tracking-tight text-slate-900">
+          <p className="text-2xl font-bold leading-tight tracking-tight text-slate-900 dark:text-slate-100">
             {typeof value === 'number' ? formatNumber(value) : value}
           </p>
-          <p className="mt-0.5 truncate text-xs font-medium text-slate-500">{label}</p>
-          {subtext && <p className="mt-1 truncate text-[10px] text-slate-400">{subtext}</p>}
+          <p className="mt-0.5 truncate text-xs font-medium text-slate-500 dark:text-slate-400">{label}</p>
+          {subtext && <p className="mt-1 truncate text-[10px] text-slate-400 dark:text-slate-500">{subtext}</p>}
         </div>
       </div>
     </div>
@@ -432,8 +433,8 @@ function SectionCard({ title, description, children, className }) {
   return (
     <div className={cn('card p-5', className)}>
       <div className="mb-4">
-        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-        {description && <p className="mt-0.5 text-xs text-slate-400">{description}</p>}
+        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{title}</h3>
+        {description && <p className="mt-0.5 text-xs text-slate-400 dark:text-slate-400">{description}</p>}
       </div>
       {children}
     </div>
@@ -449,10 +450,10 @@ function StatusList({ items }) {
         .map(([label, count]) => (
           <div key={label}>
             <div className="mb-1 flex items-center justify-between text-xs">
-              <span className="text-slate-600">{label}</span>
-              <span className="font-semibold text-slate-800">{count}</span>
+              <span className="text-slate-600 dark:text-slate-400">{label}</span>
+              <span className="font-semibold text-slate-800 dark:text-slate-200">{count}</span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
               <div
                 className="h-full rounded-full bg-[#2F6FEB]/70 transition-all duration-500"
                 style={{ width: `${Math.max((count / total) * 100, 3)}%` }}
@@ -465,6 +466,7 @@ function StatusList({ items }) {
 }
 
 export default function OTDDashboardClient() {
+  const chartTheme = useChartTheme();
   // ---------- Filters ----------
   const [filters, setFilters] = useState({
     search: '',
@@ -853,44 +855,44 @@ export default function OTDDashboardClient() {
 
         {/* Executive Financial Flow & Collection Cards */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Total Order Value</span>
-              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">100%</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Order Value</span>
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-blue-950/60 dark:text-blue-400">100%</span>
             </div>
-            <p className="mt-2 text-2xl font-bold font-mono text-slate-900">{formatCurrency(totalVal)}</p>
-            <p className="mt-1 text-xs text-slate-400">Total Revenue Value of Dataset</p>
+            <p className="mt-2 text-2xl font-bold font-mono text-slate-900 dark:text-slate-100">{formatCurrency(totalVal)}</p>
+            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">Total Revenue Value of Dataset</p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Invoiced Amount</span>
-              <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700">{invPct}%</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Invoiced Amount</span>
+              <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:bg-purple-950/60 dark:text-purple-400">{invPct}%</span>
             </div>
-            <p className="mt-2 text-2xl font-bold font-mono text-purple-700">{formatCurrency(invVal)}</p>
-            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+            <p className="mt-2 text-2xl font-bold font-mono text-purple-700 dark:text-purple-400">{formatCurrency(invVal)}</p>
+            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div className="h-full bg-purple-600 rounded-full transition-all duration-500" style={{ width: `${invPct}%` }} />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Payments Collected</span>
-              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{paidPct}%</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Payments Collected</span>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">{paidPct}%</span>
             </div>
-            <p className="mt-2 text-2xl font-bold font-mono text-emerald-600">{formatCurrency(paidVal)}</p>
-            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+            <p className="mt-2 text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400">{formatCurrency(paidVal)}</p>
+            <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div className="h-full bg-emerald-500 rounded-full transition-all duration-500" style={{ width: `${paidPct}%` }} />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Outstanding Balance</span>
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">Pending</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Outstanding Balance</span>
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">Pending</span>
             </div>
-            <p className="mt-2 text-2xl font-bold font-mono text-amber-600">{formatCurrency(outVal)}</p>
-            <p className="mt-1 text-xs text-slate-400">Remaining to be Collected</p>
+            <p className="mt-2 text-2xl font-bold font-mono text-amber-600 dark:text-amber-400">{formatCurrency(outVal)}</p>
+            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">Remaining to be Collected</p>
           </div>
         </div>
 
@@ -905,11 +907,11 @@ export default function OTDDashboardClient() {
             <div className="h-64 w-full pt-2">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={stageChartData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} interval={0} />
-                  <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: chartTheme.axisTextFill }} interval={0} />
+                  <YAxis tick={{ fontSize: 11, fill: chartTheme.axisTextFill }} allowDecimals={false} />
                   <Tooltip
                     formatter={(val) => [`${val} Orders`, 'Count']}
-                    contentStyle={{ borderRadius: 12, fontSize: 12, borderColor: '#e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}
+                    contentStyle={{ borderRadius: 12, fontSize: 12, backgroundColor: chartTheme.tooltipBg, borderColor: chartTheme.tooltipBorder, color: chartTheme.tooltipText, boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}
                   />
                   <Bar dataKey="count" radius={[6, 6, 0, 0]}>
                     {stageChartData.map((entry, index) => (
@@ -930,48 +932,48 @@ export default function OTDDashboardClient() {
             <div className="space-y-4">
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-rose-700 flex items-center gap-1.5">
+                  <span className="font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-rose-500" /> High Priority
                   </span>
-                  <span className="font-bold text-slate-800">{highPriorityCount} Orders</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">{highPriorityCount} Orders</span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-rose-50 overflow-hidden">
+                <div className="h-2 w-full rounded-full bg-rose-50 dark:bg-rose-950/40 overflow-hidden">
                   <div className="h-full bg-rose-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (highPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
                 </div>
               </div>
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-amber-700 flex items-center gap-1.5">
+                  <span className="font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-amber-500" /> Medium Priority
                   </span>
-                  <span className="font-bold text-slate-800">{mediumPriorityCount} Orders</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">{mediumPriorityCount} Orders</span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-amber-50 overflow-hidden">
+                <div className="h-2 w-full rounded-full bg-amber-50 dark:bg-amber-950/40 overflow-hidden">
                   <div className="h-full bg-amber-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (mediumPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
                 </div>
               </div>
 
               <div>
                 <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-blue-700 flex items-center gap-1.5">
+                  <span className="font-semibold text-blue-700 dark:text-blue-400 flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-blue-500" /> Low / Normal Priority
                   </span>
-                  <span className="font-bold text-slate-800">{lowPriorityCount} Orders</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">{lowPriorityCount} Orders</span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-blue-50 overflow-hidden">
+                <div className="h-2 w-full rounded-full bg-blue-50 dark:bg-blue-950/40 overflow-hidden">
                   <div className="h-full bg-blue-500 rounded-full transition-all duration-500" style={{ width: `${kpis.totalOrders > 0 ? (lowPriorityCount / kpis.totalOrders) * 100 : 0}%` }} />
                 </div>
               </div>
             </div>
 
             {/* Operational Bottleneck Alert Box */}
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5">
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 dark:border-amber-800 dark:bg-amber-950/60 p-3.5">
               <div className="flex items-start gap-2.5">
-                <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                <AlertCircle size={18} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-amber-900">Operational Health</p>
-                  <p className="text-[11px] text-amber-700 mt-0.5 leading-snug">
+                  <p className="text-xs font-bold text-amber-900 dark:text-amber-300">Operational Health</p>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5 leading-snug">
                     {kpis.materialRequired > 0
                       ? `${kpis.materialRequired} order(s) waiting in Material Required stage.`
                       : kpis.pendingOrders > 0
@@ -1144,7 +1146,7 @@ export default function OTDDashboardClient() {
         </div>
 
         {/* Search & Date Filter Toolbar inside Detail View */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             {/* Search Box */}
             <div className="relative flex-1">
@@ -1157,7 +1159,7 @@ export default function OTDDashboardClient() {
                   setPage(1);
                 }}
                 placeholder={`Search ${title} by Customer, Executive, Status...`}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-9 py-2.5 text-xs font-medium text-slate-800 placeholder-slate-400 transition-colors focus:border-[#2F6FEB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2F6FEB]/20"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 pl-10 pr-9 py-2.5 text-xs font-medium text-slate-800 placeholder-slate-400 transition-colors focus:border-[#2F6FEB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2F6FEB]/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
               />
               {filters.search && (
                 <button
@@ -1166,7 +1168,7 @@ export default function OTDDashboardClient() {
                     handleFilterChange('search', '');
                     setPage(1);
                   }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                 >
                   <X size={14} />
                 </button>
@@ -1175,13 +1177,13 @@ export default function OTDDashboardClient() {
 
             {/* Date Range & Dropdown Controls */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
-                <Calendar size={14} className="text-slate-500" />
-                <span className="text-slate-500">Date Filter:</span>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <Calendar size={14} className="text-slate-500 dark:text-slate-400" />
+                <span className="text-slate-500 dark:text-slate-400">Date Filter:</span>
                 <select
                   value={filters.dateRange}
                   onChange={(e) => handleDateRangeChange(e.target.value)}
-                  className="bg-transparent font-semibold text-slate-800 focus:outline-none"
+                  className="bg-transparent font-semibold text-slate-800 dark:text-slate-100 focus:outline-none"
                 >
                   <option value="All">All Time</option>
                   {DATE_RANGE_OPTIONS.map((opt) => (
@@ -1193,12 +1195,12 @@ export default function OTDDashboardClient() {
               </div>
 
               {/* Customer Select */}
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
-                <Building size={14} className="text-slate-500" />
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <Building size={14} className="text-slate-500 dark:text-slate-400" />
                 <select
                   value={filters.customer}
                   onChange={(e) => handleCustomerChange(e.target.value)}
-                  className="bg-transparent font-semibold text-slate-800 focus:outline-none max-w-[140px] truncate"
+                  className="bg-transparent font-semibold text-slate-800 dark:text-slate-100 focus:outline-none max-w-[140px] truncate"
                 >
                   <option value="">All Customers</option>
                   {(data?.filterOptions?.customers || []).map((c) => (
@@ -1210,15 +1212,15 @@ export default function OTDDashboardClient() {
               </div>
 
               {/* Status Select */}
-              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700">
-                <SlidersHorizontal size={14} className="text-slate-500" />
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <SlidersHorizontal size={14} className="text-slate-500 dark:text-slate-400" />
                 <select
                   value={filters.orderStatus}
                   onChange={(e) => {
                     handleFilterChange('orderStatus', e.target.value);
                     setPage(1);
                   }}
-                  className="bg-transparent font-semibold text-slate-800 focus:outline-none max-w-[130px] truncate"
+                  className="bg-transparent font-semibold text-slate-800 dark:text-slate-100 focus:outline-none max-w-[130px] truncate"
                 >
                   <option value="">All Statuses</option>
                   {STATUS_TABS.filter((s) => s !== 'All').map((st) => (
@@ -1234,7 +1236,7 @@ export default function OTDDashboardClient() {
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-100 transition-colors"
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-400 transition-colors"
                 >
                   <RotateCcw size={12} />
                   Reset
@@ -1245,34 +1247,32 @@ export default function OTDDashboardClient() {
 
           {/* Custom Date Range Picker inputs */}
           {(filters.dateRange === 'Custom Date Range' || filters.dateRange === 'Custom Date') && (
-            <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 dark:border-slate-800 pt-3">
               <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-slate-600">From Date:</label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">From Date:</label>
                 <input
                   type="date"
                   value={filters.dateFrom}
                   onChange={(e) => handleDateChange('dateFrom', e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#2F6FEB] focus:outline-none shadow-sm"
+                  className="rounded-lg border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 px-3 py-1.5 text-xs font-medium focus:border-[#2F6FEB] focus:outline-none shadow-sm"
                 />
               </div>
               <div className="flex items-center gap-2">
-                <label className="text-xs font-medium text-slate-600">To Date:</label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-400">To Date:</label>
                 <input
                   type="date"
                   value={filters.dateTo}
                   onChange={(e) => handleDateChange('dateTo', e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#2F6FEB] focus:outline-none shadow-sm"
+                  className="rounded-lg border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 px-3 py-1.5 text-xs font-medium focus:border-[#2F6FEB] focus:outline-none shadow-sm"
                 />
               </div>
-              {dateError && <p className="text-xs text-rose-600 font-medium">{dateError}</p>}
+              {dateError && <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">{dateError}</p>}
             </div>
           )}
         </div>
 
-
-
         {/* Records Table Card */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
+        <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
           {error ? (
             <div className="p-6">
               <ErrorState message={error} onRetry={loadDashboard} />
@@ -1289,9 +1289,9 @@ export default function OTDDashboardClient() {
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                   <thead>
-                    <tr className="bg-slate-50/90 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <tr className="bg-slate-50/90 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
                       {columns.map((col) => (
                         <th key={col.key} className="px-4 py-3.5">
                           {col.label}
@@ -1299,7 +1299,7 @@ export default function OTDDashboardClient() {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
+                  <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-900">
                     {detailRecords.map((record, idx) => (
                       <tr
                         key={
@@ -1311,10 +1311,10 @@ export default function OTDDashboardClient() {
                           record.orderId ||
                           `row-${idx}`
                         }
-                        className="transition-colors hover:bg-blue-50/40"
+                        className="transition-colors hover:bg-blue-50/40 dark:hover:bg-slate-800/50"
                       >
                         {columns.map((col) => (
-                          <td key={col.key} className="px-4 py-3.5 text-xs text-slate-700">
+                          <td key={col.key} className="px-4 py-3.5 text-xs text-slate-700 dark:text-slate-300">
                             {renderCell(record, col)}
                           </td>
                         ))}
@@ -1325,7 +1325,7 @@ export default function OTDDashboardClient() {
               </div>
 
               {/* Pagination */}
-              <div className="border-t border-slate-100 px-5 py-3 bg-slate-50/50 flex items-center justify-between">
+              <div className="border-t border-slate-100 px-5 py-3 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-900/50 flex items-center justify-between">
                 {detailPagination && (
                   <Pagination
                     pagination={{ ...detailPagination, pageSize: detailPagination.limit }}

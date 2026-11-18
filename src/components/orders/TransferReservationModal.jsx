@@ -40,18 +40,18 @@ function SearchableOrderSelect({ label, orders, value, onChange, placeholder, di
 
   return (
     <div ref={containerRef} className="relative">
-      <label className="block text-xs font-medium text-slate-700 mb-1">{label}</label>
+      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">{label}</label>
 
       {/* Clickable Selection Trigger Box */}
       <div
         onClick={() => !disabled && setIsOpen(!isOpen)}
         className={cn(
-          "w-full text-sm rounded-lg border px-3 py-2 bg-white flex items-center justify-between cursor-pointer transition select-none",
-          isOpen ? "border-blue-500 ring-2 ring-blue-500/20" : "border-slate-300 hover:border-slate-400",
-          disabled && "bg-slate-100 cursor-not-allowed opacity-60"
+          "w-full text-sm rounded-lg border px-3 py-2 bg-white dark:bg-slate-800 dark:border-slate-700 flex items-center justify-between cursor-pointer transition select-none",
+          isOpen ? "border-blue-500 ring-2 ring-blue-500/20" : "border-slate-300 hover:border-slate-400 dark:border-slate-700 dark:hover:border-slate-600",
+          disabled && "bg-slate-100 dark:bg-slate-900 cursor-not-allowed opacity-60"
         )}
       >
-        <span className={selectedOrder ? "text-slate-900 font-medium truncate" : "text-slate-400 truncate"}>
+        <span className={selectedOrder ? "text-slate-900 dark:text-slate-100 font-medium truncate" : "text-slate-400 dark:text-slate-500 truncate"}>
           {selectedOrder
             ? `${selectedOrder.orderId} - ${selectedOrder.customerName || 'Customer'} (${selectedOrder.orderStatus})`
             : placeholder}
@@ -61,8 +61,8 @@ function SearchableOrderSelect({ label, orders, value, onChange, placeholder, di
 
       {/* Floating Dropdown with Search Box */}
       {isOpen && !disabled && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden">
-          <div className="p-2 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
+        <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl overflow-hidden">
+          <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/80 flex items-center gap-2">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <input
               type="text"
@@ -70,22 +70,22 @@ function SearchableOrderSelect({ label, orders, value, onChange, placeholder, di
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search Order ID, Customer, PO..."
-              className="w-full text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+              className="w-full text-xs bg-transparent focus:outline-none text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="text-slate-400 hover:text-slate-600 text-xs"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-xs"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          <div className="max-h-48 overflow-y-auto divide-y divide-slate-100">
+          <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
             {filteredOrders.length === 0 ? (
-              <div className="p-3 text-xs text-slate-500 text-center">No orders match search</div>
+              <div className="p-3 text-xs text-slate-500 dark:text-slate-400 text-center">No orders match search</div>
             ) : (
               filteredOrders.map((o) => (
                 <div
@@ -96,13 +96,13 @@ function SearchableOrderSelect({ label, orders, value, onChange, placeholder, di
                     setSearchTerm('');
                   }}
                   className={cn(
-                    "px-3 py-2 text-xs cursor-pointer transition hover:bg-blue-50/80",
-                    o.orderId === value && "bg-blue-50 text-blue-700 font-semibold"
+                    "px-3 py-2 text-xs cursor-pointer transition hover:bg-blue-50/80 dark:hover:bg-slate-800",
+                    o.orderId === value && "bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 font-semibold"
                   )}
                 >
-                  <div className="font-medium text-slate-800 truncate">{o.orderId} — {o.customerName || 'Customer'}</div>
-                  <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                    <span>Status: <strong className="font-medium text-slate-700">{o.orderStatus}</strong></span>
+                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate">{o.orderId} — {o.customerName || 'Customer'}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                    <span>Status: <strong className="font-medium text-slate-700 dark:text-slate-300">{o.orderStatus}</strong></span>
                     {o.orderDate && <span>• Date: {o.orderDate}</span>}
                   </div>
                 </div>
@@ -210,7 +210,7 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
     fetchDest();
   }, [selectedDestId]);
 
-  // Compute available parts that can be transferred (Reserved > 0 in Source & Shortage > 0 in Dest)
+  // Compute available parts that can be transferred
   const transferableParts = useMemo(() => {
     if (!sourceDetail || !destDetail) return [];
     const sourceItems = sourceDetail.items || [];
@@ -299,35 +299,35 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
   const numQty = Number(transferQty) || 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl border border-slate-200 my-8">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50 rounded-t-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm dark:bg-black/75 p-4 overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 my-8">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 rounded-t-xl">
           <div>
-            <h3 className="font-semibold text-slate-800 text-lg">Transfer Reserved Stock (Admin Only)</h3>
-            <p className="text-xs text-slate-500 mt-0.5">Transfer reserved stock from one active order to satisfy shortage in another.</p>
+            <h3 className="font-semibold text-slate-800 dark:text-slate-100 text-lg">Transfer Reserved Stock (Admin Only)</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Transfer reserved stock from one active order to satisfy shortage in another.</p>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition">
+          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 dark:hover:bg-slate-800 transition">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleTransferSubmit} className="p-6 space-y-5">
           {error && (
-            <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-sm flex items-start gap-2.5">
+            <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-700 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-400 rounded-lg text-sm flex items-start gap-2.5">
               <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-sm flex items-center gap-2.5">
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-400 rounded-lg text-sm flex items-center gap-2.5">
               <CheckCircle2 className="w-5 h-5 shrink-0" />
               <span>{successMsg}</span>
             </div>
           )}
 
           {loading ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-500 gap-2">
+            <div className="py-12 flex flex-col items-center justify-center text-slate-500 dark:text-slate-400 gap-2">
               <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
               <span className="text-sm">Loading orders list...</span>
             </div>
@@ -361,7 +361,7 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
               </div>
 
               {loadingDetails && (
-                <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <div className="py-4 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                   <span>Loading order item details...</span>
                 </div>
@@ -370,9 +370,9 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
               {/* Part No Selection */}
               {selectedSourceId && selectedDestId && !loadingDetails && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Part / Item Model to Transfer</label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Part / Item Model to Transfer</label>
                   {transferableParts.length === 0 ? (
-                    <p className="text-xs text-amber-600 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+                    <p className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
                       No common items found where Source Order has reserved stock AND Destination Order has a shortage.
                     </p>
                   ) : (
@@ -383,7 +383,7 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
                         const match = transferableParts.find((p) => p.partNo.toLowerCase() === e.target.value.toLowerCase());
                         if (match) setTransferQty(String(match.maxTransfer));
                       }}
-                      className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full text-sm rounded-lg border border-slate-300 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                       required
                     >
                       <option value="">Select Part No...</option>
@@ -399,29 +399,29 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
 
               {/* Transfer Preview Panel */}
               {activePartMeta && (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-                  <div className="text-xs font-semibold text-slate-700 uppercase tracking-wider">Transfer Impact Preview</div>
+                <div className="p-4 bg-slate-50 border border-slate-200 dark:bg-slate-800/60 dark:border-slate-700 rounded-lg space-y-3">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Transfer Impact Preview</div>
                   <div className="grid grid-cols-2 gap-4 text-xs">
-                    <div className="bg-white p-3 rounded border border-slate-200">
-                      <div className="font-semibold text-slate-800 mb-1">Source ({selectedSourceId})</div>
-                      <div className="text-slate-600">Current Reserved: <span className="font-medium text-slate-800">{activePartMeta.sourceReserved}</span></div>
-                      <div className="text-slate-600">Current Shortage: <span className="font-medium text-slate-800">{activePartMeta.sourceShort}</span></div>
-                      <div className="mt-2 pt-2 border-t border-slate-100 font-medium text-blue-700">
+                    <div className="bg-white dark:bg-slate-900 p-3 rounded border border-slate-200 dark:border-slate-700">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Source ({selectedSourceId})</div>
+                      <div className="text-slate-600 dark:text-slate-400">Current Reserved: <span className="font-medium text-slate-800 dark:text-slate-200">{activePartMeta.sourceReserved}</span></div>
+                      <div className="text-slate-600 dark:text-slate-400">Current Shortage: <span className="font-medium text-slate-800 dark:text-slate-200">{activePartMeta.sourceShort}</span></div>
+                      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 font-medium text-blue-700 dark:text-blue-400">
                         New Reserved: {Math.max(0, activePartMeta.sourceReserved - numQty)}
                       </div>
-                      <div className="text-amber-700 font-medium">
+                      <div className="text-amber-700 dark:text-amber-400 font-medium">
                         New Shortage: {activePartMeta.sourceShort + numQty}
                       </div>
                     </div>
 
-                    <div className="bg-white p-3 rounded border border-slate-200">
-                      <div className="font-semibold text-slate-800 mb-1">Destination ({selectedDestId})</div>
-                      <div className="text-slate-600">Current Reserved: <span className="font-medium text-slate-800">{activePartMeta.destReserved}</span></div>
-                      <div className="text-slate-600">Current Shortage: <span className="font-medium text-slate-800">{activePartMeta.destShort}</span></div>
-                      <div className="mt-2 pt-2 border-t border-slate-100 font-medium text-emerald-700">
+                    <div className="bg-white dark:bg-slate-900 p-3 rounded border border-slate-200 dark:border-slate-700">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Destination ({selectedDestId})</div>
+                      <div className="text-slate-600 dark:text-slate-400">Current Reserved: <span className="font-medium text-slate-800 dark:text-slate-200">{activePartMeta.destReserved}</span></div>
+                      <div className="text-slate-600 dark:text-slate-400">Current Shortage: <span className="font-medium text-slate-800 dark:text-slate-200">{activePartMeta.destShort}</span></div>
+                      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 font-medium text-emerald-700 dark:text-emerald-400">
                         New Reserved: {activePartMeta.destReserved + numQty}
                       </div>
-                      <div className="text-emerald-700 font-medium">
+                      <div className="text-emerald-700 dark:text-emerald-400 font-medium">
                         New Shortage: {Math.max(0, activePartMeta.destShort - numQty)}
                       </div>
                     </div>
@@ -433,37 +433,37 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
               {activePartMeta && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Transfer Quantity</label>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Transfer Quantity</label>
                     <input
                       type="number"
                       min="1"
                       max={activePartMeta.maxTransfer}
                       value={transferQty}
                       onChange={(e) => setTransferQty(e.target.value)}
-                      className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full text-sm rounded-lg border border-slate-300 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                       required
                     />
-                    <span className="text-[11px] text-slate-500 mt-1 block">Max allowed: {activePartMeta.maxTransfer}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">Max allowed: {activePartMeta.maxTransfer}</span>
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Reason / Remarks</label>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Reason / Remarks</label>
                     <input
                       type="text"
                       placeholder="e.g., Priority customer request or urgent delivery"
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
-                      className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full text-sm rounded-lg border border-slate-300 bg-white text-slate-800 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
                 </div>
               )}
 
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition"
+                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                   disabled={submitting}
                 >
                   Cancel

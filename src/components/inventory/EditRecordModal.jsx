@@ -46,14 +46,14 @@ export default function EditRecordModal({ record, onClose, onSaved }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/70 p-4">
+      <div className="w-full max-w-lg rounded-xl bg-white shadow-xl dark:border dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
-            <h2 className="text-sm font-semibold text-slate-800">Edit Part {record.partNo}</h2>
-            <p className="text-xs text-slate-500">Changes are written directly back to the Google Sheet "Inventory" tab.</p>
+            <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Edit Part {record.partNo}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Changes are written directly back to the Google Sheet "Inventory" tab.</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
             <X size={18} />
           </button>
         </div>
@@ -82,10 +82,10 @@ export default function EditRecordModal({ record, onClose, onSaved }) {
           </Field>
         </div>
 
-        {error && <p className="px-5 pb-2 text-xs text-rose-600">{error}</p>}
+        {error && <p className="px-5 pb-2 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
 
-        <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50">
+        <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
+          <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
             Cancel
           </button>
           <button
@@ -100,7 +100,7 @@ export default function EditRecordModal({ record, onClose, onSaved }) {
 
       <style jsx global>{`
         .input {
-          @apply w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100;
+          @apply w-full rounded-lg border border-slate-200 bg-white text-slate-800 px-2.5 py-1.5 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-blue-500 dark:focus:ring-blue-900/50;
         }
       `}</style>
     </div>
@@ -110,7 +110,7 @@ export default function EditRecordModal({ record, onClose, onSaved }) {
 function Field({ label, children, full }) {
   return (
     <label className={`block ${full ? 'col-span-2' : ''}`}>
-      <span className="mb-1 block text-[11px] font-medium text-slate-500">{label}</span>
+      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">{label}</span>
       {children}
     </label>
   );

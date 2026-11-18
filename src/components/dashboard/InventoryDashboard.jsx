@@ -14,13 +14,12 @@ import TopGroupsChart from '@/components/charts/TopGroupsChart';
 import { ErrorState } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 
-// Consistent heading for every analytics card on this dashboard.
 function ChartCard({ title, subtitle, children }) {
   return (
     <div className="card p-5">
       <div className="mb-3">
-        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-        {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+        <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
       </div>
       {children}
     </div>
@@ -54,8 +53,6 @@ export default function InventoryDashboard() {
         <ErrorState message={error} onRetry={load} />
       ) : (
         <div className="space-y-4">
-          {/* KPI section: 2 cols on mobile, 3 on tablet, 4 on desktop — every
-              card has enough width for full labels (no more "Total Pa..."). */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             <KpiCard label="Total Parts" value={formatNumber(stats?.kpis.totalParts)} icon={Package} color="slate" loading={loading} href="/inventory" />
             <KpiCard label="Total Quantity" value={formatNumber(stats?.kpis.totalQuantity)} icon={Layers} color="blue" loading={loading} href="/inventory" />
@@ -67,7 +64,6 @@ export default function InventoryDashboard() {
             <KpiCard label="Pending in HO" value={formatNumber(stats?.kpis.pendingInHO)} icon={Clock} color="violet" loading={loading} href="/purchase/pending-orders" />
           </div>
 
-          {/* Analytics row 1: Location Wise Stock + Stock Status Distribution */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <ChartCard
               title="Location Wise Stock"
@@ -80,7 +76,6 @@ export default function InventoryDashboard() {
             </ChartCard>
           </div>
 
-          {/* Analytics row 2: Attention Required + value charts */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <AttentionPanel kpis={stats?.kpis || { outOfStock: 0, lowStock: 0, needToOrder: 0, pendingInHO: 0 }} />
             <ChartCard title="Inventory Value by Location" subtitle="Stock value at standard rate per location">
@@ -91,7 +86,6 @@ export default function InventoryDashboard() {
             </ChartCard>
           </div>
 
-          {/* Critical inventory table */}
           <CriticalStockTable />
         </div>
       )}

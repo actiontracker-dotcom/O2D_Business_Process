@@ -12,7 +12,7 @@ import {
   assertTransition, lifecycleAfterDelivery, stageForStatus,
 } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
-import { createMaterialRequest, resolveMaterialRequestForOrder, getMaterialRequest } from '@/lib/materialRequests/materialRequestsService';
+import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
 import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
@@ -1194,20 +1194,60 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       .filter((r) => parseText(r['Status']).toLowerCase() !== 'cancelled');
     if (activeMr.length > 0) {
       const row = activeMr[activeMr.length - 1];
-      const targetMrId = parseText(row['Material Request ID']);
+      const rawItemArrangementData = parseText(row['Item Arrangement Data']);
+      let itemArrangementData = {};
       try {
-        const fullMr = await getMaterialRequest(targetMrId);
-        materialRequest = fullMr || {
-          mrId: targetMrId,
-          status: parseText(row['Status']) || 'Pending',
-          shortQty: parseNumber(row['Short Qty']) || 0,
-        };
-      } catch (_) {
-        materialRequest = {
-          mrId: targetMrId,
-          status: parseText(row['Status']) || 'Pending',
-          shortQty: parseNumber(row['Short Qty']) || 0,
-        };
+        if (rawItemArrangementData) itemArrangementData = JSON.parse(rawItemArrangementData);
+      } catch (_) {}
+
+      materialRequest = {
+        mrId: parseText(row['Material Request ID']),
+        orderId,
+        status: parseText(row['Status']) || 'Pending',
+        shortQty: parseNumber(row['Short Qty']) || 0,
+        requiredQty: parseNumber(row['Required Qty']) || 0,
+        availableQty: parseNumber(row['Available Qty']) || 0,
+        requestDate: normalizeExcelDate(row['Request Date']) || parseText(row['Request Date']) || '',
+        requestedBy: parseText(row['Requested By']) || 'System',
+        department: parseText(row['Department']) || 'Orders',
+        priority: parseText(row['Priority']) || 'Normal',
+        adminStatus: parseText(row['Admin Status']) || '',
+        adminRemark: parseText(row['Admin Remark']) || '',
+        approvalDate: normalizeExcelDate(row['Approval Date']) || parseText(row['Approval Date']) || '',
+        arrangingFrom: parseText(row['Arranging From']) || '',
+        arrangementOrderNumber: parseText(row['Arrangement Order Number']) || '',
+        arrangementOrderDate: normalizeExcelDate(row['Arrangement Order Date']) || parseText(row['Arrangement Order Date']) || '',
+        deliveryUnder: parseText(row['Delivery Under']) || '',
+        trackingId: parseText(row['Tracking ID']) || '',
+        estimatedTimeArrival: normalizeExcelDate(row['Estimated Time Arrival']) || parseText(row['Estimated Time Arrival']) || '',
+        completedDate: normalizeExcelDate(row['Completed Date']) || parseText(row['Completed Date']) || '',
+        completedBy: parseText(row['Completed By']) || '',
+        itemArrangementData,
+      };
+
+      if (items && items.length > 0) {
+        materialRequest.items = items.map((item) => {
+          const key = parseText(item.orderItemId || item.partNo || '');
+          const data = itemArrangementData[key] || itemArrangementData[item.partNo] || {};
+          const req = parseNumberOrZero(item.requiredQty || item.orderedQty);
+          const sh = parseNumberOrZero(item.shortQty);
+          const tgt = sh > 0 ? sh : req;
+          const rawArranged = parseNumberOrZero(data.arrangedQty);
+          const arrQty = Math.max(0, Math.min(rawArranged, tgt > 0 ? tgt : rawArranged));
+          const remQty = Math.max(0, tgt - arrQty);
+
+          let st = 'Pending';
+          if (tgt > 0 && arrQty >= tgt) st = 'Arranged';
+          else if (arrQty > 0) st = 'Partially Arranged';
+
+          return {
+            ...item,
+            arrangedQty: arrQty,
+            remainingQty: remQty,
+            itemArrangementStatus: st,
+            arrangementRemark: parseText(data.remark || ''),
+          };
+        });
       }
     }
   } /* else: MR sheet unavailable */

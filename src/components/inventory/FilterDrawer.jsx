@@ -28,11 +28,11 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40">
-      <div className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-sm font-semibold text-slate-800">Advanced Filters</h2>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 dark:bg-black/70">
+      <div className="flex h-full w-full max-w-md flex-col overflow-y-auto bg-white shadow-xl dark:border-l dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Advanced Filters</h2>
+          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
             <X size={18} />
           </button>
         </div>
@@ -69,7 +69,7 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
           </div>
 
           <div>
-            <p className="mb-2 text-xs font-medium text-slate-600">Stock Status</p>
+            <p className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-300">Stock Status</p>
             <div className="flex flex-wrap gap-2">
               {Object.values(STOCK_STATUS).filter((s) => s !== STOCK_STATUS.UNKNOWN).map((status) => (
                 <button
@@ -77,7 +77,7 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
                   type="button"
                   onClick={() => toggleStatus(status)}
                   className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ${
-                    draft.stockStatus.includes(status) ? 'bg-blue-600 text-white ring-blue-600' : 'bg-white text-slate-600 ring-slate-200'
+                    draft.stockStatus.includes(status) ? 'bg-blue-600 text-white ring-blue-600' : 'bg-white text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700'
                   }`}
                 >
                   {status}
@@ -87,11 +87,11 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
           </div>
 
           <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-xs text-slate-600">
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
               <input type="checkbox" checked={draft.needToOrder} onChange={(e) => setDraft({ ...draft, needToOrder: e.target.checked })} />
               Need to Order
             </label>
-            <label className="flex items-center gap-2 text-xs text-slate-600">
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
               <input type="checkbox" checked={draft.pendingHO} onChange={(e) => setDraft({ ...draft, pendingHO: e.target.checked })} />
               Pending HO
             </label>
@@ -109,11 +109,11 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-4">
+        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-4 dark:border-slate-800">
           <button
             type="button"
             onClick={() => { setDraft(EMPTY_FILTERS); onApply(EMPTY_FILTERS); }}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Clear All
           </button>
@@ -129,7 +129,7 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
 
       <style jsx global>{`
         .input {
-          @apply w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100;
+          @apply w-full rounded-lg border border-slate-200 bg-white text-slate-800 px-2.5 py-1.5 text-xs outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-blue-500 dark:focus:ring-blue-900/50;
         }
       `}</style>
     </div>
@@ -139,7 +139,7 @@ export default function FilterDrawer({ open, onClose, filters, onApply, groupOpt
 function Field({ label, children }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[11px] font-medium text-slate-500">{label}</span>
+      <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">{label}</span>
       {children}
     </label>
   );

@@ -342,32 +342,44 @@ export async function getMaterialRequests({ status, orderId } = {}) {
   // Load synthesized MRs for orders without physical MR rows
   const synthesizedList = await getSynthesizedMREntries(existingOrderIds);
 
-  // Read items for physical MRs
-  const physicalEnriched = await Promise.all(
-    physicalList.map(async ({ serialized }) => {
-      let items = [];
-      if (serialized.orderId) {
-        try {
-          const orderData = await getOrderWithItems(serialized.orderId, { fresh: false });
-          items = orderData?.items || [];
-        } catch (_) {}
-      }
-      const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
-      const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
+  // Read items for physical MRs in one batch
+  const itemRows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+  const itemsByOrder = new Map();
+  for (const irow of itemRows) {
+    const oid = parseText(irow['Order ID'] || irow['order id']);
+    if (!oid) continue;
+    if (!itemsByOrder.has(oid)) itemsByOrder.set(oid, []);
+    itemsByOrder.get(oid).push({
+      orderItemId: parseText(irow['Order Item ID'] || irow['order item id']),
+      partNo: parseText(irow['Part No'] || irow['part no']),
+      description: parseText(irow['Description'] || irow['description']),
+      hsnCode: parseText(irow['HSN Code'] || irow['hsn code']),
+      uom: parseText(irow['UOM'] || irow['uom']),
+      requiredQty: parseNumber(irow['Required Qty'] || irow['ordered qty']) || 0,
+      availableQty: parseNumber(irow['Available Qty'] || irow['available qty']) || 0,
+      reservedQty: parseNumber(irow['Reserved Qty'] || irow['reserved qty']) || 0,
+      shortQty: parseNumber(irow['Short Qty'] || irow['short qty']) || 0,
+      fulfillmentType: parseText(irow['Fulfillment Type']),
+    });
+  }
 
-      return {
-        ...serialized,
-        items: enrichedItems,
-        totalItems: progress.totalItems,
-        arrangedItems: progress.arrangedItems,
-        partiallyArrangedItems: progress.partiallyArrangedItems,
-        pendingItems: progress.pendingItems,
-        arrangementProgress: progress.arrangementProgress,
-        progressPercentage: progress.progressPercentage,
-        status: progress.status,
-      };
-    })
-  );
+  const physicalEnriched = physicalList.map(({ serialized }) => {
+    const items = serialized.orderId ? (itemsByOrder.get(serialized.orderId) || []) : [];
+    const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
+    const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
+
+    return {
+      ...serialized,
+      items: enrichedItems,
+      totalItems: progress.totalItems,
+      arrangedItems: progress.arrangedItems,
+      partiallyArrangedItems: progress.partiallyArrangedItems,
+      pendingItems: progress.pendingItems,
+      arrangementProgress: progress.arrangementProgress,
+      progressPercentage: progress.progressPercentage,
+      status: progress.status,
+    };
+  });
 
   let combined = [...physicalEnriched, ...synthesizedList];
 

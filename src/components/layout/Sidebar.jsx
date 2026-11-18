@@ -47,9 +47,6 @@ export default function Sidebar({ mobileOpen, onClose }) {
         const mod = m === 'admin' ? ADMIN_MODULE : MODULES[m];
         return {
           label: mod.label,
-          // `href` (if defined) is the module's designated landing page —
-          // e.g. Inventory opens the graph dashboard at /inventory/dashboard.
-          // Modules without one fall back to their first authorized route.
           href: mod.href || mod.routes[0],
           icon: getModuleIcon(m),
           activePrefixes: mod.routes,
@@ -61,7 +58,6 @@ export default function Sidebar({ mobileOpen, onClose }) {
   // Collect all sidebar items across allowed sections
   const allItems = sections.flatMap(s => s.items);
 
-  // Computes the route match score (length of matching prefix/href) for a sidebar item.
   const getItemMatchScore = (item) => {
     if (!pathname) return 0;
     if (item.excludes?.includes(pathname)) return 0;
@@ -87,7 +83,6 @@ export default function Sidebar({ mobileOpen, onClose }) {
     return maxScore;
   };
 
-  // The item with the longest matching route/prefix wins (most specific route active)
   const maxScoreAcrossAllItems = Math.max(0, ...allItems.map(getItemMatchScore));
 
   const isActive = (item) => {
@@ -115,15 +110,15 @@ export default function Sidebar({ mobileOpen, onClose }) {
   return (
     <>
       {mobileOpen && (
-        <div className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden" onClick={onClose} />
+        <div className="fixed inset-0 z-30 bg-slate-900/50 dark:bg-black/70 lg:hidden" onClick={onClose} />
       )}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 w-[264px] shrink-0 overflow-y-auto bg-navy-900 text-slate-200 transition-transform lg:static lg:translate-x-0',
+          'fixed inset-y-0 left-0 z-40 w-[264px] shrink-0 overflow-y-auto bg-navy-900 text-slate-200 transition-transform dark:bg-slate-950 dark:border-r dark:border-slate-800/80 lg:static lg:translate-x-0',
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
-        <div className="flex h-16 items-center gap-2 border-b border-white/10 px-5">
+        <div className="flex h-16 items-center gap-2 border-b border-white/10 dark:border-slate-800 px-5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 font-bold text-white">OT</div>
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold text-white">OTD</div>
@@ -139,7 +134,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
           {sections.map((section, i) => (
             <div key={i} className="mb-4">
               {section.title && (
-                <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold tracking-wider text-slate-500">
+                <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold tracking-wider text-slate-500 dark:text-slate-400">
                   {section.title}
                 </div>
               )}
@@ -155,8 +150,8 @@ export default function Sidebar({ mobileOpen, onClose }) {
                       className={cn(
                         'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
                         active
-                          ? 'bg-blue-600/15 text-white ring-1 ring-inset ring-blue-500/30'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                          ? 'bg-blue-600/15 text-white ring-1 ring-inset ring-blue-500/30 dark:bg-blue-500/20 dark:ring-blue-400/40'
+                          : 'text-slate-300 hover:bg-white/5 hover:text-white dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
                       )}
                     >
                       <Icon size={16} className={active ? 'text-blue-400' : 'text-slate-400'} />

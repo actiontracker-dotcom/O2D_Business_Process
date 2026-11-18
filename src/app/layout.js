@@ -1,4 +1,5 @@
 import { Inter } from 'next/font/google';
+import ThemeProvider from '@/components/theme/ThemeProvider';
 import './globals.css';
 
 const inter = Inter({
@@ -9,14 +10,23 @@ const inter = Inter({
 });
 
 export const metadata = {
-  title: 'Inventory & Stock Management',
+  title: 'O2D Business Process - Inventory & Stock Management',
   description: 'Enterprise inventory and stock management system backed by Google Sheets.',
+  icons: {
+    icon: '/icon.svg',
+    shortcut: '/icon.svg',
+    apple: '/icon.svg',
+  },
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body className={`${inter.className} antialiased`}>{children}</body>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <body className={`${inter.className} antialiased`}>
+        <ThemeProvider>
+          {children}
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
