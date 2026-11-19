@@ -135,15 +135,25 @@ export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Paym
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Payment: {paymentId}</h1>
-              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isVerified ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
-                {payment?.paymentStatus || 'Pending'}
-              </span>
+              {loading ? (
+                <div className="h-6 w-48 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Payment: {paymentId}</h1>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isVerified ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
+                    {payment?.paymentStatus || 'Pending'}
+                  </span>
+                </>
+              )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Invoice ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.invoiceId || '—'}</span> ·
-              Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.orderId || '—'}</span>
-            </p>
+            {loading ? (
+              <div className="mt-1 h-3.5 w-60 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Invoice ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.invoiceId || '—'}</span> ·
+                Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.orderId || '—'}</span>
+              </p>
+            )}
           </div>
         </div>
 

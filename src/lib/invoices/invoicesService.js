@@ -682,3 +682,30 @@ export async function updateInvoice(invoiceId, updates, user = 'System') {
 
   return { success: true, invoiceId };
 }
+
+export async function recalculateInvoiceTotals(invoiceId) {
+  const { getInvoiceItems } = await import('@/lib/invoices/invoiceItemsService');
+  const items = await getInvoiceItems(invoiceId);
+  let basicAmount = 0;
+  let gstAmount = 0;
+
+  for (const item of items) {
+    const qty = parseNumberOrZero(item.quantity);
+    const unitPrice = parseNumberOrZero(item.unitPrice);
+    const discount = parseNumberOrZero(item.discount);
+    const gstRate = parseNumberOrZero(item.gstRate);
+    const itemBasic = item.basicAmount || (qty * unitPrice - discount);
+    const itemGst = item.gstAmount || (itemBasic * (gstRate / 100));
+    basicAmount += itemBasic;
+    gstAmount += itemGst;
+  }
+  const totalInvoiceAmount = basicAmount + gstAmount;
+
+  await updateInvoice(invoiceId, {
+    'Basic Amount': basicAmount,
+    'GST Amount': gstAmount,
+    'Total Invoice Amount': totalInvoiceAmount,
+  });
+
+  return { basicAmount, gstAmount, totalInvoiceAmount };
+}

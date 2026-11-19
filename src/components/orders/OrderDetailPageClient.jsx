@@ -55,7 +55,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const [showCompleteDeliveryModal, setShowCompleteDeliveryModal] = useState(false);
 
   // Modal Form Inputs
-  const [paymentForm, setPaymentForm] = useState({ paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
+  const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
   const [verifyPaymentForm, setVerifyPaymentForm] = useState({ paymentMode: '', transactionReference: '', bank: '', remark: '' });
   const [dispatchForm, setDispatchForm] = useState({ transporter: '', vehicleNumber: '', lrNumber: '', dispatchAddress: '', remark: '' });
   const [deliveryForm, setDeliveryForm] = useState({ receivedBy: '', receiverContact: '', podNumber: '', podFile: '', remark: '' });
@@ -175,13 +175,14 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     setActionError('');
     setActionMessage('');
     try {
+      const recAmt = Number(paymentForm.paymentAmount);
       const res = await fetch(`/api/invoices/${invoice.invoiceId}/send-to-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          payment: paymentForm.paymentMode ? {
-            paymentAmount: invoice.totalInvoiceAmount,
-            paymentMode: paymentForm.paymentMode,
+          payment: recAmt > 0 ? {
+            paymentAmount: recAmt,
+            paymentMode: paymentForm.paymentMode || 'Bank Transfer',
             transactionReference: paymentForm.transactionReference,
             bank: paymentForm.bank,
             remark: paymentForm.remark,
@@ -313,6 +314,17 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const dispatch = orderDetail?.dispatch;
   const delivery = orderDetail?.delivery;
 
+  const paymentsList = orderDetail?.payments || (orderDetail?.payment ? [orderDetail.payment] : []);
+  const dispatchesList = orderDetail?.dispatches || (orderDetail?.dispatch ? [orderDetail.dispatch] : []);
+  const deliveriesList = orderDetail?.deliveries || (orderDetail?.delivery ? [orderDetail.delivery] : []);
+
+  const totalPaidAmount = paymentsList.reduce((sum, p) => {
+    if (p.paymentStatus?.toLowerCase() === 'verified' || p.paymentStatus?.toLowerCase() === 'cleared') {
+      return sum + (p.paymentAmount || 0);
+    }
+    return sum;
+  }, 0);
+
   const currentStatus = normalizeLifecycle(order?.orderStatus || '');
   const isCancelled = currentStatus === LIFECYCLE.CANCELLED;
   const isDelivered = currentStatus === LIFECYCLE.DELIVERED || currentStatus === LIFECYCLE.CLOSED;
@@ -322,6 +334,17 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const canVerifyPayment = moduleCanAct('verifyPayment', sessionUser);
   const canCompleteDispatch = moduleCanAct('completeDispatch', sessionUser);
   const canCompleteDelivery = moduleCanAct('completeDelivery', sessionUser);
+
+  const openSendToPaymentModal = () => {
+    setPaymentForm({
+      paymentAmount: invoice?.totalInvoiceAmount || 0,
+      paymentMode: 'Bank Transfer',
+      transactionReference: '',
+      bank: '',
+      remark: '',
+    });
+    setShowSendToPaymentModal(true);
+  };
 
   const handleDownloadPdf = () => {
     if (!invoice) return;
@@ -375,24 +398,34 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                Order: {order?.orderNumber || order?.customerPoNo || orderId}
-              </h1>
-              {order && (
-                <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
-                  {order.orderStatus}
-                </span>
+              {loading ? (
+                <div className="h-6 w-56 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Order: {order?.orderNumber || order?.customerPoNo || orderId}
+                  </h1>
+                  {order && (
+                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
+                      {order.orderStatus}
+                    </span>
+                  )}
+                </>
               )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{order?.customerName || '—'}</span> ·
-              Order Date: <span className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(order?.orderDate) || '—'}</span>
-            </p>
+            {loading ? (
+              <div className="mt-1 h-3.5 w-64 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{order?.customerName || '—'}</span> ·
+                Order Date: <span className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(order?.orderDate) || '—'}</span>
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          {!isCancelled && !isDelivered && (
+          {!loading && !isCancelled && !isDelivered && (
             <button
               type="button"
               onClick={handleCancelOrder}
@@ -603,7 +636,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     {canSendToPayment && invoice ? (
                       <button
                         type="button"
-                        onClick={() => setShowSendToPaymentModal(true)}
+                        onClick={openSendToPaymentModal}
                         disabled={actionLoading || invoice?.invoiceStatus?.toLowerCase() === 'cancelled'}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
                       >
@@ -785,74 +818,77 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <span className="text-slate-500 dark:text-slate-400 block">Created By</span>
                     <span className="font-medium text-slate-800 dark:text-slate-200">{invoice.createdBy || 'System'}</span>
                   </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">GST No</span>
-                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{invoice.gstNo || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Payment Terms</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{invoice.paymentTerms || '—'}</span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-500 dark:text-slate-400 block">Billing Address</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">{invoice.billingAddress || '—'}</span>
-                  </div>
                 </div>
               </div>
             )}
 
-            {/* Dedicated Payment Details Section */}
-            {payment && (
+            {/* Dedicated Payment Details Section (Multiple Payments Support) */}
+            {paymentsList && paymentsList.length > 0 && (
               <div className="rounded-xl border border-cyan-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 dark:border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <CreditCard size={18} className="text-cyan-600 dark:text-cyan-400" />
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Payment Record & Verification</h2>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Payment Records & Verification ({paymentsList.length})
+                    </h2>
                   </div>
-                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', payment.paymentStatus === 'Verified' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
-                    {payment.paymentStatus || 'Pending'}
-                  </span>
+                  <div className="flex items-center gap-3 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Verified Paid: <b className="text-emerald-700 dark:text-emerald-400 font-bold">{formatCurrency(totalPaidAmount)}</b>
+                    </span>
+                    {invoice?.totalInvoiceAmount > totalPaidAmount && (
+                      <span className="text-amber-700 dark:text-amber-400">
+                        Pending: <b className="text-amber-700 dark:text-amber-400 font-bold">{formatCurrency(invoice.totalInvoiceAmount - totalPaidAmount)}</b>
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-cyan-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-cyan-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Payment ID</span>
-                    <span className="font-bold text-cyan-900 dark:text-cyan-300 font-mono">{payment.paymentId}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Payment Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.paymentDate) || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Payment Amount</span>
-                    <span className="font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(payment.paymentAmount)}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Payment Mode</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{payment.paymentMode || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Txn Reference</span>
-                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment.transactionReference || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Bank Name</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{payment.bank || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{payment.verifiedBy || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Verification Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.verificationDate) || '—'}</span>
-                  </div>
-                  {payment.remark && (
-                    <div className="sm:col-span-4 border-t border-cyan-100 pt-2 mt-1">
-                      <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
-                      <p className="text-slate-700 dark:text-slate-300 italic">{payment.remark}</p>
+                <div className="space-y-3">
+                  {paymentsList.map((p, idx) => (
+                    <div key={p.paymentId || idx} className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-cyan-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-cyan-100 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Payment ID</span>
+                        <span className="font-bold text-cyan-900 dark:text-cyan-300 font-mono">{p.paymentId}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Payment Date</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(p.paymentDate) || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Payment Amount</span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(p.paymentAmount)}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Payment Status</span>
+                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset', p.paymentStatus === 'Verified' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
+                          {p.paymentStatus || 'Pending'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Payment Mode</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{p.paymentMode || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Txn Reference</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{p.transactionReference || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Bank Name</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{p.bank || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{p.verifiedBy || '—'}</span>
+                      </div>
+                      {p.remark && (
+                        <div className="sm:col-span-4 border-t border-cyan-100 dark:border-slate-800 pt-2 mt-1">
+                          <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
+                          <p className="text-slate-700 dark:text-slate-300 italic">{p.remark}</p>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
               </div>
             )}
@@ -886,26 +922,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   <div>
                     <span className="text-slate-500 dark:text-slate-400 block">LR Number / Waybill</span>
                     <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{dispatch.lrNumber || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Vehicle Number</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.vehicleNumber || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Quantity</span>
-                    <span className="font-bold text-indigo-700 dark:text-indigo-400">{dispatch.dispatchQty}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Prepared By</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.preparedBy || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Approved By</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.approvedBy || '—'}</span>
-                  </div>
-                  <div className="sm:col-span-4 border-t border-indigo-100 pt-2 mt-1">
-                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Address</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.dispatchAddress || '—'}</span>
                   </div>
                 </div>
               </div>
@@ -941,34 +957,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <span className="text-slate-500 dark:text-slate-400 block">Receiver Contact</span>
                     <span className="font-medium text-slate-800 dark:text-slate-200">{delivery.receiverContact || '—'}</span>
                   </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">POD Number</span>
-                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{delivery.podNumber || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">POD Document</span>
-                    {delivery.podFile ? (
-                      <a href={delivery.podFile} target="_blank" rel="noreferrer" className="text-teal-600 hover:underline inline-flex items-center gap-1 font-medium">
-                        View POD <ExternalLink size={12} />
-                      </a>
-                    ) : (
-                      <span className="text-slate-400">Not Uploaded</span>
-                    )}
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{delivery.verifiedBy || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Verification Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(delivery.verificationDate) || '—'}</span>
-                  </div>
-                  {delivery.deliveryRemark && (
-                    <div className="sm:col-span-4 border-t border-teal-100 pt-2 mt-1">
-                      <span className="text-slate-500 dark:text-slate-400 block">Delivery Remark</span>
-                      <p className="text-slate-700 dark:text-slate-300 italic">{delivery.deliveryRemark}</p>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
@@ -1020,16 +1008,22 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   )}
                 </div>
 
-                {/* Payment */}
-                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                {/* Payments */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><CreditCard size={14} className="text-cyan-600 dark:text-cyan-400" /> Payment</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', payment ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
-                      {payment ? (payment.paymentStatus || 'Pending') : 'None'}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><CreditCard size={14} className="text-cyan-600 dark:text-cyan-400" /> Payments ({paymentsList.length})</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', paymentsList.length > 0 ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {paymentsList.length > 0 ? (paymentsList.every(p => p.paymentStatus === 'Verified') ? 'Verified' : 'Pending') : 'None'}
                     </span>
                   </div>
-                  {payment ? (
-                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">ID: {payment.paymentId} · Amt: {formatCurrency(payment.paymentAmount || payment.invoiceAmount)}</p>
+                  {paymentsList.length > 0 ? (
+                    <div className="space-y-1">
+                      {paymentsList.map((p) => (
+                        <p key={p.paymentId} className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">
+                          {p.paymentId}: {formatCurrency(p.paymentAmount)} ({p.paymentStatus || 'Pending'})
+                        </p>
+                      ))}
+                    </div>
                   ) : (
                     <p className="text-slate-400 italic">No Payment recorded</p>
                   )}
@@ -1088,6 +1082,24 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               <div className="bg-blue-50/70 p-3 rounded-lg border border-blue-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
                 <p className="font-semibold text-blue-900 dark:text-blue-300">Invoice: {invoice.invoiceNumber || invoice.invoiceId}</p>
                 <p className="text-slate-600 dark:text-slate-400">Total Invoice Amount: <b className="text-slate-900 dark:text-slate-100">{formatCurrency(invoice.totalInvoiceAmount)}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Payment Amount Received Now (₹)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  max={invoice.totalInvoiceAmount}
+                  value={paymentForm.paymentAmount}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, paymentAmount: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 font-semibold"
+                />
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Enter amount received now (e.g. partial payment like ₹10,000). Remaining balance will be tracked in Pending Payments.
+                </p>
               </div>
 
               <div>

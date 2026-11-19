@@ -145,15 +145,25 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Delivery: {deliveryId}</h1>
-              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isCompleted ? 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-950/60 dark:text-teal-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
-                {delivery?.deliveryStatus || 'Pending'}
-              </span>
+              {loading ? (
+                <div className="h-6 w-48 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Delivery: {deliveryId}</h1>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isCompleted ? 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-950/60 dark:text-teal-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
+                    {delivery?.deliveryStatus || 'Pending'}
+                  </span>
+                </>
+              )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{delivery?.orderId || '—'}</span> ·
-              Dispatch ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{delivery?.dispatchId || '—'}</span>
-            </p>
+            {loading ? (
+              <div className="mt-1 h-3.5 w-60 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{delivery?.orderId || '—'}</span> ·
+                Dispatch ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{delivery?.dispatchId || '—'}</span>
+              </p>
+            )}
           </div>
         </div>
 

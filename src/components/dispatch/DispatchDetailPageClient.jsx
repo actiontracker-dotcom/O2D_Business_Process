@@ -145,17 +145,27 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                Dispatch: {dispatch?.dispatchNumber || dispatchId}
-              </h1>
-              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isCompleted ? 'bg-indigo-50 text-indigo-700 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
-                {dispatch?.dispatchStatus || 'Pending'}
-              </span>
+              {loading ? (
+                <div className="h-6 w-52 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Dispatch: {dispatch?.dispatchNumber || dispatchId}
+                  </h1>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isCompleted ? 'bg-indigo-50 text-indigo-700 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
+                    {dispatch?.dispatchStatus || 'Pending'}
+                  </span>
+                </>
+              )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{dispatch?.orderId || '—'}</span> ·
-              Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch?.customerName || '—'}</span>
-            </p>
+            {loading ? (
+              <div className="mt-1 h-3.5 w-64 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{dispatch?.orderId || '—'}</span> ·
+                Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch?.customerName || '—'}</span>
+              </p>
+            )}
           </div>
         </div>
 

@@ -1260,82 +1260,85 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     }
   } /* else: MR sheet unavailable */
 
+  let payments = [];
   let payment = null;
   if (paymentRows) {
     const active = paymentRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Payment ID']))
       .filter((r) => parseText(r['Payment Status']).toLowerCase() !== 'cancelled');
-    if (active.length > 0) {
-      const row = active[active.length - 1];
-      payment = {
-        paymentId: parseText(row['Payment ID']),
-        invoiceId: parseText(row['Invoice ID']),
-        orderId,
-        paymentAmount: parseNumber(row['Payment Amount']),
-        invoiceAmount: parseNumber(row['Invoice Amount']),
-        paymentDate: normalizeExcelDate(row['Payment Date']) || parseText(row['Payment Date']) || '',
-        paymentMode: parseText(row['Payment Mode']),
-        transactionReference: parseText(row['Transaction Reference']),
-        bank: parseText(row['Bank']),
-        paymentStatus: parseText(row['Payment Status']) || 'Pending',
-        verifiedBy: parseText(row['Verified By']),
-        verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
-        remark: parseText(row['Remark']),
-      };
+    payments = active.map((row) => ({
+      paymentId: parseText(row['Payment ID']),
+      invoiceId: parseText(row['Invoice ID']),
+      orderId,
+      paymentAmount: parseNumber(row['Payment Amount']),
+      invoiceAmount: parseNumber(row['Invoice Amount']),
+      paymentDate: normalizeExcelDate(row['Payment Date']) || parseText(row['Payment Date']) || '',
+      paymentMode: parseText(row['Payment Mode']),
+      transactionReference: parseText(row['Transaction Reference']),
+      bank: parseText(row['Bank']),
+      paymentStatus: parseText(row['Payment Status']) || 'Pending',
+      verifiedBy: parseText(row['Verified By']),
+      verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+      remark: parseText(row['Remark']),
+    }));
+    if (payments.length > 0) {
+      payment = payments[payments.length - 1];
     }
   }
 
+  let dispatches = [];
   let dispatch = null;
   if (dispatchRows) {
     const active = dispatchRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Dispatch ID']))
       .filter((r) => parseText(r['Dispatch Status']).toLowerCase() !== 'cancelled');
-    if (active.length > 0) {
-      const row = active[active.length - 1];
-      dispatch = {
-        dispatchId: parseText(row['Dispatch ID']),
-        orderId,
-        invoiceId: parseText(row['Invoice ID']),
-        dispatchNumber: parseText(row['Dispatch Number']),
-        dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
-        transporter: parseText(row['Transporter']),
-        vehicleNumber: parseText(row['Vehicle Number']),
-        lrNumber: parseText(row['LR Number']),
-        dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
-        dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
-        dispatchAddress: parseText(row['Dispatch Address']),
-        preparedBy: parseText(row['Prepared By']),
-        approvedBy: parseText(row['Approved By']),
-        remark: parseText(row['Remark']),
-      };
+    dispatches = active.map((row) => ({
+      dispatchId: parseText(row['Dispatch ID']),
+      orderId,
+      invoiceId: parseText(row['Invoice ID']),
+      dispatchNumber: parseText(row['Dispatch Number']),
+      dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
+      transporter: parseText(row['Transporter']),
+      vehicleNumber: parseText(row['Vehicle Number']),
+      lrNumber: parseText(row['LR Number']),
+      dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
+      dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
+      dispatchAddress: parseText(row['Dispatch Address']),
+      preparedBy: parseText(row['Prepared By']),
+      approvedBy: parseText(row['Approved By']),
+      remark: parseText(row['Remark']),
+    }));
+    if (dispatches.length > 0) {
+      dispatch = dispatches[dispatches.length - 1];
     }
   }
 
+  let deliveries = [];
   let delivery = null;
   if (deliveryRows) {
     const active = deliveryRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Delivery ID']))
       .filter((r) => parseText(r['Delivery Status']).toLowerCase() !== 'cancelled');
-    if (active.length > 0) {
-      const row = active[active.length - 1];
-      delivery = {
-        deliveryId: parseText(row['Delivery ID']),
-        orderId,
-        dispatchId: parseText(row['Dispatch ID']),
-        deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
-        receivedBy: parseText(row['Received By']),
-        receiverContact: parseText(row['Receiver Contact']),
-        podNumber: parseText(row['POD Number']),
-        podFile: parseText(row['POD File']),
-        deliveryStatus: parseText(row['Delivery Status']) || 'Pending',
-        deliveryRemark: parseText(row['Delivery Remark']),
-        verifiedBy: parseText(row['Verified By']),
-        verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
-      };
+    deliveries = active.map((row) => ({
+      deliveryId: parseText(row['Delivery ID']),
+      orderId,
+      dispatchId: parseText(row['Dispatch ID']),
+      deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
+      receivedBy: parseText(row['Received By']),
+      receiverContact: parseText(row['Receiver Contact']),
+      podNumber: parseText(row['POD Number']),
+      podFile: parseText(row['POD File']),
+      deliveryStatus: parseText(row['Delivery Status']) || 'Pending',
+      deliveryRemark: parseText(row['Delivery Remark']),
+      verifiedBy: parseText(row['Verified By']),
+      verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+    }));
+    if (deliveries.length > 0) {
+      delivery = deliveries[deliveries.length - 1];
     }
   }
 
-  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery };
+  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries };
 }
 
 /**

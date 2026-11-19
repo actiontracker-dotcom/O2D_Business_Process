@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, RefreshCw, AlertCircle, FileText, CheckCircle2, DollarSign, Send, FileDown, CreditCard, XCircle, X } from 'lucide-react';
+import { ArrowLeft, RefreshCw, AlertCircle, FileText, CheckCircle2, DollarSign, Send, FileDown, CreditCard, XCircle, X, Plus, Trash2 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
 import { TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -28,7 +28,10 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [showSendToPaymentModal, setShowSendToPaymentModal] = useState(false);
-  const [paymentForm, setPaymentForm] = useState({ paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
+  const [showAddItemModal, setShowAddItemModal] = useState(false);
+
+  const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
+  const [newItemForm, setNewItemForm] = useState({ partNo: '', description: '', hsnCode: '', uom: 'Nos', quantity: 1, unitPrice: 0, gstRate: 18 });
 
   const customerName = invoiceDetail?.invoice?.customerName || orderData?.customerName;
 
@@ -86,6 +89,17 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
   const invoice = invoiceDetail?.invoice || invoiceDetail;
   const items = invoiceDetail?.items || [];
 
+  const openSendToPaymentModal = () => {
+    setPaymentForm({
+      paymentAmount: invoice?.totalInvoiceAmount || 0,
+      paymentMode: 'Bank Transfer',
+      transactionReference: '',
+      bank: '',
+      remark: '',
+    });
+    setShowSendToPaymentModal(true);
+  };
+
   const handleDownloadPdf = () => {
     if (!invoice) return;
     generateInvoicePdf(invoice, orderData || { customerName: invoice.customerName, orderId: invoice.orderId }, items);
@@ -103,13 +117,14 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
     setActionError('');
     setActionMessage('');
     try {
+      const recAmt = Number(paymentForm.paymentAmount);
       const res = await fetch(`/api/invoices/${invoiceId}/send-to-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          payment: paymentForm.paymentMode ? {
-            paymentAmount: invoice?.totalInvoiceAmount || 0,
-            paymentMode: paymentForm.paymentMode,
+          payment: recAmt > 0 ? {
+            paymentAmount: recAmt,
+            paymentMode: paymentForm.paymentMode || 'Bank Transfer',
             transactionReference: paymentForm.transactionReference,
             bank: paymentForm.bank,
             remark: paymentForm.remark,
@@ -119,8 +134,68 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to send invoice to payment');
 
-      setActionMessage('Invoice sent to Payment successfully! Created pending Payment record.');
+      setActionMessage('Invoice sent to Payment successfully!');
       setShowSendToPaymentModal(false);
+      loadData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAddItemSubmit = async (e) => {
+    e.preventDefault();
+    if (!invoiceId) return;
+    if (!newItemForm.partNo.trim()) {
+      setActionError('Part No is required');
+      return;
+    }
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/invoices/${invoiceId}/items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partNo: newItemForm.partNo.trim(),
+          description: newItemForm.description,
+          hsnCode: newItemForm.hsnCode,
+          uom: newItemForm.uom || 'Nos',
+          quantity: Number(newItemForm.quantity) || 1,
+          unitPrice: Number(newItemForm.unitPrice) || 0,
+          gstRate: Number(newItemForm.gstRate) || 0,
+          source: 'Manual',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to add item to invoice');
+
+      setActionMessage(`Item ${newItemForm.partNo} added to invoice successfully.`);
+      setShowAddItemModal(false);
+      setNewItemForm({ partNo: '', description: '', hsnCode: '', uom: 'Nos', quantity: 1, unitPrice: 0, gstRate: 18 });
+      loadData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteItem = async (item) => {
+    if (!window.confirm(`Are you sure you want to remove item ${item.partNo || item.invoiceItemId} from this invoice?`)) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/invoices/${invoiceId}/items/${item.invoiceItemId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to remove item from invoice');
+
+      setActionMessage(`Item ${item.partNo || item.invoiceItemId} removed from invoice.`);
       loadData();
     } catch (err) {
       setActionError(err.message);
@@ -143,25 +218,35 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-                Invoice: {invoice?.invoiceNumber || invoiceId}
-              </h1>
-              <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:ring-blue-800">
-                {invoice?.invoiceStatus || 'Draft'}
-              </span>
+              {loading ? (
+                <div className="h-6 w-52 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+              ) : (
+                <>
+                  <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                    Invoice: {invoice?.invoiceNumber || invoiceId}
+                  </h1>
+                  <span className="inline-flex rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:ring-blue-800">
+                    {invoice?.invoiceStatus || 'Draft'}
+                  </span>
+                </>
+              )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{invoice?.orderId || '—'}</span> ·
-              Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{invoice?.customerName || '—'}</span>
-            </p>
+            {loading ? (
+              <div className="mt-1 h-3.5 w-64 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{invoice?.orderId || '—'}</span> ·
+                Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{invoice?.customerName || '—'}</span>
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          {invoice && canSendToPayment && isInvoiceStage && !isCancelled && (
+          {!loading && invoice && canSendToPayment && isInvoiceStage && !isCancelled && (
             <button
               type="button"
-              onClick={() => setShowSendToPaymentModal(true)}
+              onClick={openSendToPaymentModal}
               disabled={actionLoading}
               className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
             >
@@ -169,7 +254,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
             </button>
           )}
 
-          {invoice && (
+          {!loading && invoice && (
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -254,8 +339,17 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
 
             {/* Invoice Items Table */}
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-              <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50">
+              <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Invoice Line Items ({items.length})</h2>
+                {!isCancelled && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddItemModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+                  >
+                    <Plus size={14} /> Add Item
+                  </button>
+                )}
               </div>
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
@@ -264,7 +358,9 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                     <th className="px-4 py-2.5">Description</th>
                     <th className="px-4 py-2.5 text-right">Qty</th>
                     <th className="px-4 py-2.5 text-right">Unit Price</th>
+                    <th className="px-4 py-2.5 text-right">GST Rate</th>
                     <th className="px-4 py-2.5 text-right">Total</th>
+                    {!isCancelled && <th className="px-4 py-2.5 text-center">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -274,7 +370,21 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                       <td className="px-4 py-2.5">{i.description || '—'}</td>
                       <td className="px-4 py-2.5 text-right font-semibold">{i.quantity}</td>
                       <td className="px-4 py-2.5 text-right">{formatCurrency(i.unitPrice)}</td>
+                      <td className="px-4 py-2.5 text-right">{i.gstRate || 0}%</td>
                       <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(i.totalAmount)}</td>
+                      {!isCancelled && (
+                        <td className="px-4 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(i)}
+                            disabled={actionLoading}
+                            className="p-1 rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                            title="Remove item from invoice"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -292,7 +402,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
         </div>
       ) : null}
 
-      {/* MODAL: Send to Payment */}
+      {/* MODAL 1: Send to Payment */}
       {showSendToPaymentModal && invoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
           <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
@@ -304,6 +414,24 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
               <div className="bg-blue-50/70 p-3 rounded-lg border border-blue-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
                 <p className="font-semibold text-blue-900 dark:text-blue-300">Invoice: {invoice.invoiceNumber || invoiceId}</p>
                 <p className="text-slate-600 dark:text-slate-400">Total Invoice Amount: <b className="text-slate-900 dark:text-slate-100">{formatCurrency(invoice.totalInvoiceAmount)}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Payment Amount Received Now (₹)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  max={invoice.totalInvoiceAmount}
+                  value={paymentForm.paymentAmount}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, paymentAmount: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 font-semibold"
+                />
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Enter amount received now (e.g. partial payment like ₹10,000). Remaining balance will be tracked in Pending Payments.
+                </p>
               </div>
 
               <div>
@@ -368,6 +496,118 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                   className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   {actionLoading ? 'Submitting...' : 'Confirm Send to Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Add Item */}
+      {showAddItemModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Add Item to Invoice</h3>
+              <button type="button" onClick={() => setShowAddItemModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleAddItemSubmit} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Part No *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. SERVICE CHARGES or PART-001"
+                  value={newItemForm.partNo}
+                  onChange={(e) => setNewItemForm((prev) => ({ ...prev, partNo: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Description</label>
+                <input
+                  type="text"
+                  placeholder="Item description"
+                  value={newItemForm.description}
+                  onChange={(e) => setNewItemForm((prev) => ({ ...prev, description: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">HSN Code</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 9987"
+                    value={newItemForm.hsnCode}
+                    onChange={(e) => setNewItemForm((prev) => ({ ...prev, hsnCode: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">UOM</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Nos / Pcs"
+                    value={newItemForm.uom}
+                    onChange={(e) => setNewItemForm((prev) => ({ ...prev, uom: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Quantity *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={newItemForm.quantity}
+                    onChange={(e) => setNewItemForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Unit Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={newItemForm.unitPrice}
+                    onChange={(e) => setNewItemForm((prev) => ({ ...prev, unitPrice: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">GST Rate (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={newItemForm.gstRate}
+                    onChange={(e) => setNewItemForm((prev) => ({ ...prev, gstRate: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddItemModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Adding...' : 'Add Item'}
                 </button>
               </div>
             </form>
