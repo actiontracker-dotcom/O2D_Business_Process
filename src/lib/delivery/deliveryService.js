@@ -222,8 +222,16 @@ export async function getDelivery(deliveryId) {
   const rows = await getRows(SHEET_NAMES.DELIVERY);
   const row = rows.find((r) => parseText(r['Delivery ID']) === deliveryId);
   if (!row) return null;
-  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])]);
-  return serializeDelivery(row, lifecycleMap, customerMap);
+  const orderId = parseText(row['Order ID']);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
+  const delivery = serializeDelivery(row, lifecycleMap, customerMap);
+  let items = [];
+  if (orderId) {
+    try {
+      items = await getOrderItems(orderId);
+    } catch { /* omit */ }
+  }
+  return { ...delivery, items };
 }
 
 export async function checkDeliveryEligibility(dispatchId) {

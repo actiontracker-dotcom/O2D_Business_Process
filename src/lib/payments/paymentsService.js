@@ -432,8 +432,16 @@ export async function getPayment(paymentId) {
   const rows = await getRows(SHEET_NAMES.PAYMENTS);
   const row = rows.find((r) => parseText(r['Payment ID']) === paymentId);
   if (!row) return null;
-  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])]);
-  return serializePayment(row, lifecycleMap, customerMap);
+  const orderId = parseText(row['Order ID']);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
+  const payment = serializePayment(row, lifecycleMap, customerMap);
+  let items = [];
+  if (orderId) {
+    try {
+      items = await getOrderItems(orderId);
+    } catch { /* omit */ }
+  }
+  return { ...payment, items };
 }
 
 /**

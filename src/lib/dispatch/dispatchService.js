@@ -198,8 +198,16 @@ export async function getDispatch(dispatchId) {
   const rows = await getRows(SHEET_NAMES.DISPATCH);
   const row = rows.find((r) => parseText(r['Dispatch ID']) === dispatchId);
   if (!row) return null;
-  const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])]);
-  return serializeDispatch(row, lifecycleMap, customerMap);
+  const orderId = parseText(row['Order ID']);
+  const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
+  const dispatch = serializeDispatch(row, lifecycleMap, customerMap);
+  let items = [];
+  if (orderId) {
+    try {
+      items = await getOrderItems(orderId);
+    } catch { /* omit */ }
+  }
+  return { ...dispatch, items };
 }
 
 export async function checkDispatchEligibility(orderId, invoiceId) {

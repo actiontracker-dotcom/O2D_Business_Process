@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, RefreshCw, AlertCircle, Truck, CheckCircle2, MapPin, XCircle, X } from 'lucide-react';
 import { TableSkeleton } from '@/components/ui/States';
+import { formatCurrency } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
@@ -35,6 +36,7 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
   });
 
   const dispatch = dispatchDetail?.dispatch || dispatchDetail;
+  const items = dispatchDetail?.items || [];
   const customerName = dispatch?.customerName || dispatchDetail?.customerName;
 
   useEffect(() => {
@@ -248,6 +250,45 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dispatch Address</h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">{dispatch.dispatchAddress || '—'}</p>
             </div>
+
+            {/* Order Parts & Items Table */}
+            {items.length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
+                <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dispatched Order Parts & Items ({items.length})</h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                      <tr>
+                        <th className="px-3 py-2.5">Part No</th>
+                        <th className="px-3 py-2.5">Description</th>
+                        <th className="px-3 py-2.5 text-right">Req Qty</th>
+                        <th className="px-3 py-2.5 text-right">Avail Qty</th>
+                        <th className="px-3 py-2.5 text-right">Dispatched</th>
+                        <th className="px-3 py-2.5 text-right">Delivered</th>
+                        <th className="px-3 py-2.5 text-right">Unit Price</th>
+                        <th className="px-3 py-2.5 text-right">Total Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
+                      {items.map((item) => (
+                        <tr key={item.orderItemId || item.partNo}>
+                          <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
+                          <td className="px-3 py-2.5 max-w-[160px] truncate">{item.description || '—'}</td>
+                          <td className="px-3 py-2.5 text-right font-semibold">{item.requiredQty || item.orderedQty}</td>
+                          <td className="px-3 py-2.5 text-right font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
+                          <td className="px-3 py-2.5 text-right font-bold text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
+                          <td className="px-3 py-2.5 text-right font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
+                          <td className="px-3 py-2.5 text-right">{formatCurrency(item.unitPrice)}</td>
+                          <td className="px-3 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Timeline Column */}
