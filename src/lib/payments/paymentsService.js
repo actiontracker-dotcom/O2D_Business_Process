@@ -377,9 +377,19 @@ export async function updatePayment(paymentId, updates, user = 'System') {
     }
   }
 
-  await updateRow(SHEET_NAMES.PAYMENTS, rowIndex, safeUpdates);
-
   const newStatus = safeUpdates['Payment Status'] || '';
+
+  // Auto-fill Verified By and Verification Date if status is Verified or Cleared
+  if (newStatus && ['verified', 'cleared'].includes(newStatus.toLowerCase())) {
+    if (!safeUpdates['Verified By'] || !safeUpdates['Verified By'].trim()) {
+      safeUpdates['Verified By'] = user || 'Admin';
+    }
+    if (!safeUpdates['Verification Date'] || !safeUpdates['Verification Date'].trim()) {
+      safeUpdates['Verification Date'] = todaySheetDate();
+    }
+  }
+
+  await updateRow(SHEET_NAMES.PAYMENTS, rowIndex, safeUpdates);
 
   // Payment verification advances the common Order lifecycle → Dispatch & creates real Dispatch record
   if (newStatus && ['verified', 'cleared'].includes(newStatus.toLowerCase())) {

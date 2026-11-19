@@ -148,7 +148,7 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
     async function loadOrdersList() {
       setLoading(true);
       try {
-        const res = await fetch('/api/orders?limit=100&status=all');
+        const res = await fetch('/api/orders?limit=100&status=any');
         const json = await res.json();
         if (res.ok && json.data) {
           setOrders(json.data);

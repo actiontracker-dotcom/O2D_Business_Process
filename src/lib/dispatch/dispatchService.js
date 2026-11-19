@@ -25,7 +25,7 @@ function serializeDispatch(row, lifecycleMap, customerMap) {
     dispatchNumber: parseText(row['Dispatch Number']),
     dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
     customerId: parseText(row['Customer ID']),
-    customerName: orderId ? (customerMap?.get(orderId) || '') : '',
+    customerName: parseText(row['Customer Name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
     transporter: parseText(row['Transporter']),
     vehicleNumber: parseText(row['Vehicle Number']),
     lrNumber: parseText(row['LR Number']),
@@ -382,9 +382,16 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
     }
   }
 
-  await updateRow(SHEET_NAMES.DISPATCH, rowIndex, safeUpdates);
-
   const newStatus = safeUpdates['Dispatch Status'] || '';
+
+  // Auto-fill Approved By if completing dispatch
+  if (newStatus && newStatus.toLowerCase() === 'completed') {
+    if (!safeUpdates['Approved By'] || !safeUpdates['Approved By'].trim()) {
+      safeUpdates['Approved By'] = user || 'Admin';
+    }
+  }
+
+  await updateRow(SHEET_NAMES.DISPATCH, rowIndex, safeUpdates);
 
   // Completing dispatch advances the common Order lifecycle → Delivery
   if (newStatus && newStatus.toLowerCase() === 'completed') {

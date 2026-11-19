@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
-  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown
+  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, X, ExternalLink
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
 import { TableSkeleton } from '@/components/ui/States';
@@ -35,25 +35,36 @@ function fulfillmentBadgeClass(type) {
 
 export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order Details' }) {
   const router = useRouter();
-  const { role } = useSession();
+  const sessionUser = useSession();
   const { setTitle } = useAppShell();
 
   const [orderDetail, setOrderDetail] = useState(null);
   const [timeline, setTimeline] = useState(null);
-  const [customerData, setCustomerData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Workflow actions state
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+
+  // Modal Dialog States
+  const [showSendToPaymentModal, setShowSendToPaymentModal] = useState(false);
+  const [showVerifyPaymentModal, setShowVerifyPaymentModal] = useState(false);
+  const [showCompleteDispatchModal, setShowCompleteDispatchModal] = useState(false);
+  const [showCompleteDeliveryModal, setShowCompleteDeliveryModal] = useState(false);
+
+  // Modal Form Inputs
+  const [paymentForm, setPaymentForm] = useState({ paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
+  const [verifyPaymentForm, setVerifyPaymentForm] = useState({ paymentMode: '', transactionReference: '', bank: '', remark: '' });
+  const [dispatchForm, setDispatchForm] = useState({ transporter: '', vehicleNumber: '', lrNumber: '', dispatchAddress: '', remark: '' });
+  const [deliveryForm, setDeliveryForm] = useState({ receivedBy: '', receiverContact: '', podNumber: '', podFile: '', remark: '' });
 
   useEffect(() => {
     if (orderDetail?.order?.customerName) {
       setTitle(`${titlePrefix}: ${orderDetail.order.customerName}`);
     }
   }, [orderDetail?.order?.customerName, titlePrefix, setTitle]);
-
-  // Workflow actions state
-  const [actionLoading, setActionLoading] = useState(false);
-  const [actionMessage, setActionMessage] = useState('');
-  const [actionError, setActionError] = useState('');
 
   const loadAllData = useCallback(async () => {
     if (!orderId) return;
@@ -85,7 +96,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     loadAllData();
   }, [loadAllData]);
 
-  // Back button handler with state restoration
+  // Back button handler
   const handleBack = () => {
     if (window.history.length > 2) {
       router.back();
@@ -156,36 +167,215 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     }
   };
 
+  // Workflow Transition Handlers
+  const handleSendToPaymentSubmit = async (e) => {
+    e.preventDefault();
+    if (!invoice?.invoiceId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/invoices/${invoice.invoiceId}/send-to-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payment: paymentForm.paymentMode ? {
+            paymentAmount: invoice.totalInvoiceAmount,
+            paymentMode: paymentForm.paymentMode,
+            transactionReference: paymentForm.transactionReference,
+            bank: paymentForm.bank,
+            remark: paymentForm.remark,
+          } : null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to send invoice to payment');
+      setActionMessage(`Invoice ${invoice.invoiceNumber || invoice.invoiceId} sent to Payment successfully.`);
+      setShowSendToPaymentModal(false);
+      loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleVerifyPaymentSubmit = async (e) => {
+    e.preventDefault();
+    if (!payment?.paymentId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const verifier = sessionUser?.user?.fullName || sessionUser?.user?.username || 'Admin';
+      const res = await fetch(`/api/payments/${payment.paymentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: {
+            'Payment Status': 'Verified',
+            'Payment Mode': verifyPaymentForm.paymentMode || payment.paymentMode || '',
+            'Transaction Reference': verifyPaymentForm.transactionReference || payment.transactionReference || '',
+            'Bank': verifyPaymentForm.bank || payment.bank || '',
+            'Verified By': verifier,
+            'Remark': verifyPaymentForm.remark || payment.remark || '',
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to verify payment');
+      setActionMessage(`Payment ${payment.paymentId} verified successfully by ${verifier}. Order moved to Dispatch.`);
+      setShowVerifyPaymentModal(false);
+      loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCompleteDispatchSubmit = async (e) => {
+    e.preventDefault();
+    if (!dispatch?.dispatchId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const verifier = sessionUser?.user?.fullName || sessionUser?.user?.username || 'Admin';
+      const res = await fetch(`/api/dispatch/${dispatch.dispatchId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: {
+            'Dispatch Status': 'Completed',
+            'Transporter': dispatchForm.transporter || dispatch.transporter || '',
+            'Vehicle Number': dispatchForm.vehicleNumber || dispatch.vehicleNumber || '',
+            'LR Number': dispatchForm.lrNumber || dispatch.lrNumber || '',
+            'Dispatch Address': dispatchForm.dispatchAddress || dispatch.dispatchAddress || '',
+            'Approved By': verifier,
+            'Remark': dispatchForm.remark || dispatch.remark || '',
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to complete dispatch');
+      setActionMessage(`Dispatch ${dispatch.dispatchNumber || dispatch.dispatchId} completed successfully by ${verifier}. Order moved to Delivery.`);
+      setShowCompleteDispatchModal(false);
+      loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCompleteDeliverySubmit = async (e) => {
+    e.preventDefault();
+    if (!delivery?.deliveryId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const verifier = sessionUser?.user?.fullName || sessionUser?.user?.username || 'Admin';
+      const res = await fetch(`/api/delivery/${delivery.deliveryId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: {
+            'Delivery Status': 'Completed',
+            'Received By': deliveryForm.receivedBy || delivery.receivedBy || '',
+            'Receiver Contact': deliveryForm.receiverContact || delivery.receiverContact || '',
+            'POD Number': deliveryForm.podNumber || delivery.podNumber || '',
+            'POD File': deliveryForm.podFile || delivery.podFile || '',
+            'Verified By': verifier,
+            'Delivery Remark': deliveryForm.remark || delivery.deliveryRemark || '',
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to complete delivery');
+      setActionMessage(`Delivery ${delivery.deliveryId} completed successfully by ${verifier}. Order marked as Delivered.`);
+      setShowCompleteDeliveryModal(false);
+      loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const order = orderDetail?.order;
   const items = orderDetail?.items || [];
   const summary = orderDetail?.summary;
   const invoice = orderDetail?.invoice;
   const materialRequest = orderDetail?.materialRequest;
+  const payment = orderDetail?.payment;
+  const dispatch = orderDetail?.dispatch;
+  const delivery = orderDetail?.delivery;
 
   const currentStatus = normalizeLifecycle(order?.orderStatus || '');
   const isCancelled = currentStatus === LIFECYCLE.CANCELLED;
   const isDelivered = currentStatus === LIFECYCLE.DELIVERED || currentStatus === LIFECYCLE.CLOSED;
+
+  // Permissions check
+  const canSendToPayment = moduleCanAct('sendToPayment', sessionUser);
+  const canVerifyPayment = moduleCanAct('verifyPayment', sessionUser);
+  const canCompleteDispatch = moduleCanAct('completeDispatch', sessionUser);
+  const canCompleteDelivery = moduleCanAct('completeDelivery', sessionUser);
 
   const handleDownloadPdf = () => {
     if (!invoice) return;
     generateInvoicePdf(invoice, order || {}, items || []);
   };
 
+  // Populate modals on opening
+  const openVerifyPaymentModal = () => {
+    setVerifyPaymentForm({
+      paymentMode: payment?.paymentMode || 'Bank Transfer',
+      transactionReference: payment?.transactionReference || '',
+      bank: payment?.bank || '',
+      remark: payment?.remark || '',
+    });
+    setShowVerifyPaymentModal(true);
+  };
+
+  const openCompleteDispatchModal = () => {
+    setDispatchForm({
+      transporter: dispatch?.transporter || '',
+      vehicleNumber: dispatch?.vehicleNumber || '',
+      lrNumber: dispatch?.lrNumber || '',
+      dispatchAddress: dispatch?.dispatchAddress || order?.billingAddress || '',
+      remark: dispatch?.remark || '',
+    });
+    setShowCompleteDispatchModal(true);
+  };
+
+  const openCompleteDeliveryModal = () => {
+    setDeliveryForm({
+      receivedBy: delivery?.receivedBy || '',
+      receiverContact: delivery?.receiverContact || '',
+      podNumber: delivery?.podNumber || '',
+      podFile: delivery?.podFile || '',
+      remark: delivery?.deliveryRemark || '',
+    });
+    setShowCompleteDeliveryModal(true);
+  };
+
   return (
     <div className="space-y-6 pb-12">
       {/* Top Section: Back Button & Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleBack}
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            <ArrowLeft size={16} /> Back to Orders
+            <ArrowLeft size={16} /> Back
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900">
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
                 Order: {order?.orderNumber || order?.customerPoNo || orderId}
               </h1>
               {order && (
@@ -194,21 +384,20 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Customer: <span className="font-medium text-slate-800">{order?.customerName || '—'}</span> ·
-              Order Date: <span className="font-medium text-slate-800">{formatDisplayDate(order?.orderDate) || '—'}</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Customer: <span className="font-medium text-slate-800 dark:text-slate-200">{order?.customerName || '—'}</span> ·
+              Order Date: <span className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(order?.orderDate) || '—'}</span>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-
           {!isCancelled && !isDelivered && (
             <button
               type="button"
               onClick={handleCancelOrder}
               disabled={actionLoading}
-              className="flex items-center gap-1.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-900/50"
             >
               <XCircle size={14} /> Cancel Order
             </button>
@@ -218,13 +407,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
       {/* Action Messages */}
       {actionMessage && (
-        <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-800 flex items-center justify-between">
+        <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-800 flex items-center justify-between dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300">
           <span>{actionMessage}</span>
           <button type="button" onClick={() => setActionMessage('')}><XCircle size={14} /></button>
         </div>
       )}
       {actionError && (
-        <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-800 flex items-center justify-between">
+        <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-800 flex items-center justify-between dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300">
           <span>{actionError}</span>
           <button type="button" onClick={() => setActionError('')}><XCircle size={14} /></button>
         </div>
@@ -233,13 +422,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       {loading ? (
         <TableSkeleton rows={6} cols={6} />
       ) : error ? (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800">
-          <AlertCircle size={24} className="mx-auto mb-2 text-rose-600" />
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300">
+          <AlertCircle size={24} className="mx-auto mb-2 text-rose-600 dark:text-rose-400" />
           <p className="font-semibold">{error}</p>
           <button
             type="button"
             onClick={loadAllData}
-            className="mt-3 rounded-lg bg-white border border-rose-200 px-4 py-1.5 text-xs font-medium text-rose-700 shadow-sm hover:bg-rose-100"
+            className="mt-3 rounded-lg bg-white border border-rose-200 px-4 py-1.5 text-xs font-medium text-rose-700 shadow-sm hover:bg-rose-100 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
           >
             Retry
           </button>
@@ -249,103 +438,109 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
           {/* Main Content Area (2 cols) */}
           <div className="lg:col-span-2 space-y-6">
             {/* Financials & Overview Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div>
-                <p className="text-[11px] font-medium text-slate-500">Order Value</p>
-                <p className="text-sm font-bold text-slate-900">{formatCurrency(order.orderValue)}</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Order Value</p>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatCurrency(order.orderValue)}</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-500">GST Amount</p>
-                <p className="text-sm font-bold text-slate-900">{formatCurrency(order.gstAmount)}</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">GST Amount</p>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatCurrency(order.gstAmount)}</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-500">Total Amount</p>
-                <p className="text-sm font-bold text-blue-700">{formatCurrency(order.totalOrderAmount)}</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Amount</p>
+                <p className="text-sm font-bold text-blue-700 dark:text-blue-400">{formatCurrency(order.totalOrderAmount)}</p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-500">Quotation No</p>
-                <p className="text-sm font-bold text-slate-800 font-mono">{order.quotationNo || '—'}</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Quotation No</p>
+                <p className="text-sm font-bold text-slate-800 dark:text-slate-200 font-mono">{order.quotationNo || '—'}</p>
               </div>
             </div>
 
             {/* Customer & Company Details */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Customer & Company Details</h2>
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Customer & Company Details</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs">
                 <div>
-                  <p className="text-slate-500">Customer Name</p>
-                  <p className="font-semibold text-slate-900">{order.customerName || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Customer Name</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">{order.customerName || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Division / Company</p>
-                  <p className="font-semibold text-slate-900">{order.division || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Division / Company</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">{order.division || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Sales Person / Assigned To</p>
-                  <p className="font-medium text-slate-800">{order.salesPerson || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Sales Person / Assigned To</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{order.salesPerson || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Source of Enquiry</p>
-                  <p className="font-medium text-slate-800">{order.sourceOfEnquiry || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Source of Enquiry</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{order.sourceOfEnquiry || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Payment Terms</p>
-                  <p className="font-medium text-slate-800">{order.paymentTerms || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Payment Terms</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{order.paymentTerms || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Terms of Delivery</p>
-                  <p className="font-medium text-slate-800">{order.termsOfDelivery || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Terms of Delivery</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{order.termsOfDelivery || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Expected Delivery Date</p>
-                  <p className="font-medium text-slate-800">{formatDisplayDate(order.expectedDeliveryDate) || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Expected Delivery Date</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(order.expectedDeliveryDate) || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Order Remark</p>
-                  <p className="font-medium text-slate-800">{order.orderRemark || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Order Remark</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{order.orderRemark || '—'}</p>
                 </div>
               </div>
             </div>
 
             {/* Order Items Table */}
-            <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">Order Items ({items.length})</h2>
+            <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
+              <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Order Items ({items.length})</h2>
                 {summary && (
                   <div className="flex items-center gap-3 text-xs">
-                    <span className="text-slate-500">Req: <b className="text-slate-900">{summary.totalRequired}</b></span>
-                    <span className="text-emerald-700">Avail: <b className="text-emerald-700">{summary.totalAvailable}</b></span>
-                    <span className="text-rose-700">Short: <b className="text-rose-700">{summary.totalShort}</b></span>
+                    <span className="text-slate-500 dark:text-slate-400">Req: <b className="text-slate-900 dark:text-slate-100">{summary.totalRequired}</b></span>
+                    <span className="text-emerald-700 dark:text-emerald-400">Avail: <b className="text-emerald-700 dark:text-emerald-400">{summary.totalAvailable}</b></span>
+                    <span className="text-rose-700 dark:text-rose-400">Short: <b className="text-rose-700 dark:text-rose-400">{summary.totalShort}</b></span>
                   </div>
                 )}
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200">
+                  <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
-                      <th className="px-4 py-2.5">Part No</th>
-                      <th className="px-4 py-2.5">Description</th>
-                      <th className="px-4 py-2.5 text-right">Req Qty</th>
-                      <th className="px-4 py-2.5 text-right">Avail Qty</th>
-                      <th className="px-4 py-2.5 text-right">Short Qty</th>
-                      <th className="px-4 py-2.5">Fulfillment</th>
-                      <th className="px-4 py-2.5 text-right">Total Amount</th>
+                      <th className="px-3 py-2.5">Part No</th>
+                      <th className="px-3 py-2.5">Description</th>
+                      <th className="px-3 py-2.5 text-right">Req Qty</th>
+                      <th className="px-3 py-2.5 text-right">Avail Qty</th>
+                      <th className="px-3 py-2.5 text-right">Short Qty</th>
+                      <th className="px-3 py-2.5 text-right">Invoiced</th>
+                      <th className="px-3 py-2.5 text-right">Dispatched</th>
+                      <th className="px-3 py-2.5 text-right">Delivered</th>
+                      <th className="px-3 py-2.5">Fulfillment</th>
+                      <th className="px-3 py-2.5 text-right">Total Amount</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                  <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
                     {items.map((item) => (
                       <tr key={item.orderItemId || item.partNo}>
-                        <td className="px-4 py-2.5 font-mono font-medium text-slate-900">{item.partNo}</td>
-                        <td className="px-4 py-2.5 max-w-[200px] truncate">{item.description || '—'}</td>
-                        <td className="px-4 py-2.5 text-right font-semibold">{item.requiredQty || item.orderedQty}</td>
-                        <td className="px-4 py-2.5 text-right font-medium text-emerald-700">{item.availableQty || 0}</td>
-                        <td className="px-4 py-2.5 text-right font-medium text-rose-700">{item.shortQty || 0}</td>
-                        <td className="px-4 py-2.5 whitespace-nowrap">
+                        <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
+                        <td className="px-3 py-2.5 max-w-[150px] truncate">{item.description || '—'}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold">{item.requiredQty || item.orderedQty}</td>
+                        <td className="px-3 py-2.5 text-right font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
+                        <td className="px-3 py-2.5 text-right font-medium text-rose-700 dark:text-rose-400">{item.shortQty || 0}</td>
+                        <td className="px-3 py-2.5 text-right font-medium text-blue-700 dark:text-blue-400">{item.invoicedQty || 0}</td>
+                        <td className="px-3 py-2.5 text-right font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
+                        <td className="px-3 py-2.5 text-right font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
                             {item.fulfillmentType || 'Pending'}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 text-right font-semibold text-slate-900">{formatCurrency(item.totalAmount)}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -353,45 +548,169 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               </div>
             </div>
 
-            {/* Workflow Action Buttons */}
-            {!isCancelled && !isDelivered && (
-              <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
+            {/* Dynamic Workflow Actions Section */}
+            <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-5 shadow-sm space-y-3 dark:border-blue-900/50 dark:bg-blue-950/30">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 pb-3 dark:border-blue-900/50">
                 <div>
-                  <p className="text-xs font-bold text-blue-900">Available Workflow Actions</p>
-                  <p className="text-[11px] text-blue-700">Trigger next step based on stock availability and lifecycle state.</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {summary?.hasShortage && !materialRequest && (
-                    <button
-                      type="button"
-                      onClick={handleCreateMR}
-                      disabled={actionLoading}
-                      className="rounded-lg bg-purple-600 text-white px-3.5 py-1.5 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50"
-                    >
-                      Create Material Request
-                    </button>
-                  )}
-                  {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
-                    <button
-                      type="button"
-                      onClick={handleCreateInvoice}
-                      disabled={actionLoading}
-                      className="rounded-lg bg-blue-600 text-white px-3.5 py-1.5 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      Create Invoice
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <p className="text-sm font-bold text-blue-900 dark:text-blue-200">Available Workflow Actions</p>
+                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(currentStatus))}>
+                      Current Stage: {currentStatus}
+                    </span>
+                  </div>
+                  <p className="text-xs text-blue-700 dark:text-blue-300 mt-0.5">
+                    Advance the order to its next eligible lifecycle stage directly from this page.
+                  </p>
                 </div>
               </div>
-            )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                {/* Pre-Invoice Actions */}
+                {PRE_INVOICE_STAGE(currentStatus) && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {summary?.hasShortage && !materialRequest && (
+                      <button
+                        type="button"
+                        onClick={handleCreateMR}
+                        disabled={actionLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50 transition-colors"
+                      >
+                        <ClipboardList size={14} /> Create Material Request
+                      </button>
+                    )}
+                    {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
+                      <button
+                        type="button"
+                        onClick={handleCreateInvoice}
+                        disabled={actionLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                      >
+                        <FileText size={14} /> Create Invoice
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Stage 1: Invoice -> Payment */}
+                {currentStatus === LIFECYCLE.INVOICE && (
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-blue-200 dark:bg-slate-900 dark:border-slate-800">
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Invoice Generated: <span className="font-mono font-bold text-blue-700 dark:text-blue-400">{invoice?.invoiceNumber || invoice?.invoiceId || '—'}</span>
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">Status: <span className="font-medium text-slate-700 dark:text-slate-300">{invoice?.invoiceStatus || 'Draft'}</span> · Amount: <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrency(invoice?.totalInvoiceAmount)}</span></p>
+                    </div>
+                    {canSendToPayment && invoice ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowSendToPaymentModal(true)}
+                        disabled={actionLoading || invoice?.invoiceStatus?.toLowerCase() === 'cancelled'}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                      >
+                        <CreditCard size={14} /> Send to Payment
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Send to Payment available for Billing/Admin</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Stage 2: Payment -> Dispatch */}
+                {currentStatus === LIFECYCLE.PAYMENT && (
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-cyan-200 dark:bg-slate-900 dark:border-slate-800">
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Payment Record: <span className="font-mono font-bold text-cyan-700 dark:text-cyan-400">{payment?.paymentId || 'Pending Record'}</span>
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">Status: <span className="font-medium text-amber-700 dark:text-amber-400">{payment?.paymentStatus || 'Pending'}</span> · Invoice Amount: <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrency(payment?.invoiceAmount || invoice?.totalInvoiceAmount)}</span></p>
+                    </div>
+                    {canVerifyPayment && payment ? (
+                      <button
+                        type="button"
+                        onClick={openVerifyPaymentModal}
+                        disabled={actionLoading || payment?.paymentStatus?.toLowerCase() === 'verified'}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-cyan-700 disabled:opacity-50 transition-colors"
+                      >
+                        <CheckCircle2 size={14} /> Verify Payment & Move to Dispatch
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Verify Payment available for Accounts/Admin</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Stage 3: Dispatch -> Delivery */}
+                {currentStatus === LIFECYCLE.DISPATCH && (
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-indigo-200 dark:bg-slate-900 dark:border-slate-800">
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Dispatch Record: <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">{dispatch?.dispatchNumber || dispatch?.dispatchId || 'Pending Record'}</span>
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">Status: <span className="font-medium text-amber-700 dark:text-amber-400">{dispatch?.dispatchStatus || 'Pending'}</span> · Transporter: <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch?.transporter || 'Not Assigned'}</span></p>
+                    </div>
+                    {canCompleteDispatch && dispatch ? (
+                      <button
+                        type="button"
+                        onClick={openCompleteDispatchModal}
+                        disabled={actionLoading || dispatch?.dispatchStatus?.toLowerCase() === 'completed'}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                      >
+                        <Truck size={14} /> Complete Dispatch & Move to Delivery
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Complete Dispatch available for Logistics/Admin</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Stage 4: Delivery -> Delivered */}
+                {currentStatus === LIFECYCLE.DELIVERY && (
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-teal-200 dark:bg-slate-900 dark:border-slate-800">
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Delivery Record: <span className="font-mono font-bold text-teal-700 dark:text-teal-400">{delivery?.deliveryId || 'Pending Record'}</span>
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">Status: <span className="font-medium text-amber-700 dark:text-amber-400">{delivery?.deliveryStatus || 'Pending'}</span> · Received By: <span className="font-medium text-slate-800 dark:text-slate-200">{delivery?.receivedBy || 'Pending Receipt'}</span></p>
+                    </div>
+                    {canCompleteDelivery && delivery ? (
+                      <button
+                        type="button"
+                        onClick={openCompleteDeliveryModal}
+                        disabled={actionLoading || delivery?.deliveryStatus?.toLowerCase() === 'completed'}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                      >
+                        <PackageCheck size={14} /> Complete Delivery & Mark Delivered
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">Complete Delivery available for Logistics/Admin</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Terminal States */}
+                {isDelivered && (
+                  <div className="w-full p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium flex items-center gap-2 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300">
+                    <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400" />
+                    <span>Order lifecycle is complete. This order is marked as {currentStatus}.</span>
+                  </div>
+                )}
+
+                {isCancelled && (
+                  <div className="w-full p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium flex items-center gap-2 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300">
+                    <XCircle size={16} className="text-rose-600 dark:text-rose-400" />
+                    <span>This order has been cancelled. No further workflow actions can be taken.</span>
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Dedicated Material Request History Section */}
             {materialRequest && (
-              <div className="rounded-xl border border-purple-200 bg-white p-5 shadow-sm space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-purple-100 pb-3">
+              <div className="rounded-xl border border-purple-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-purple-100 dark:border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
-                    <ClipboardList size={18} className="text-purple-600" />
-                    <h2 className="text-sm font-bold text-slate-900">Material Request History</h2>
+                    <ClipboardList size={18} className="text-purple-600 dark:text-purple-400" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Material Request History</h2>
                   </div>
                   <span className={cn(
                     'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset',
@@ -406,125 +725,250 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 </div>
 
                 {/* Metadata Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-purple-50/50 p-3 rounded-lg border border-purple-100">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-purple-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-purple-100 dark:border-slate-800">
                   <div>
-                    <span className="text-slate-500 block">MR ID</span>
-                    <span className="font-bold text-purple-900 font-mono">{materialRequest.mrId || 'Not Recorded'}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">MR ID</span>
+                    <span className="font-bold text-purple-900 dark:text-purple-300 font-mono">{materialRequest.mrId || 'Not Recorded'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Creation Date</span>
-                    <span className="font-semibold text-slate-800">{formatDisplayDate(materialRequest.requestDate) || 'Not Recorded'}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">Creation Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(materialRequest.requestDate) || 'Not Recorded'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Requested By</span>
-                    <span className="font-semibold text-slate-800">{materialRequest.requestedBy || 'Not Recorded'}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">Requested By</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{materialRequest.requestedBy || 'Not Recorded'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Completion Date</span>
-                    <span className="font-semibold text-emerald-700">{formatDisplayDate(materialRequest.completedDate) || 'Not Recorded'}</span>
+                    <span className="text-slate-500 dark:text-slate-400 block">Completion Date</span>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">{formatDisplayDate(materialRequest.completedDate) || 'Not Recorded'}</span>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block">Moved to Processing By</span>
-                    <span className="font-semibold text-slate-800">{materialRequest.completedBy || 'Not Recorded'}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Dedicated Invoice Details Section */}
+            {invoice && (
+              <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 dark:border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <FileText size={18} className="text-blue-600 dark:text-blue-400" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Invoice Record & Billing Details</h2>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block">Initial Shortage Qty</span>
-                    <span className="font-bold text-rose-700">{materialRequest.shortQty !== undefined ? materialRequest.shortQty : 'Not Recorded'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Department</span>
-                    <span className="font-medium text-slate-800">{materialRequest.department || 'Not Recorded'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Priority</span>
-                    <span className="font-medium text-slate-800">{materialRequest.priority || 'Not Recorded'}</span>
+                  <div className="flex items-center gap-2">
+                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', invoice.invoiceStatus === 'Sent' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-blue-50 text-blue-700 ring-blue-200')}>
+                      {invoice.invoiceStatus || 'Draft'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+                    >
+                      <FileDown size={14} /> PDF
+                    </button>
                   </div>
                 </div>
 
-                {/* Item-level arrangement progress table */}
-                {materialRequest.items && materialRequest.items.length > 0 && (
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-slate-800">Requested Items & Arrangement Progress</h3>
-                    <div className="overflow-x-auto rounded-lg border border-slate-200">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200">
-                          <tr>
-                            <th className="px-3 py-2">Part No</th>
-                            <th className="px-3 py-2">Description</th>
-                            <th className="px-3 py-2 text-right">Required</th>
-                            <th className="px-3 py-2 text-right">Initial Avail</th>
-                            <th className="px-3 py-2 text-right">Initial Short</th>
-                            <th className="px-3 py-2 text-right">Arranged</th>
-                            <th className="px-3 py-2 text-right">Remaining</th>
-                            <th className="px-3 py-2">Status</th>
-                            <th className="px-3 py-2">Remark</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {materialRequest.items.map((item, idx) => (
-                            <tr key={item.orderItemId || item.partNo || idx}>
-                              <td className="px-3 py-2 font-mono font-bold text-slate-900">{item.partNo || 'Not Recorded'}</td>
-                              <td className="px-3 py-2 max-w-[150px] truncate text-slate-600">{item.description || 'Not Recorded'}</td>
-                              <td className="px-3 py-2 text-right font-medium">{item.requiredQty ?? 'Not Recorded'}</td>
-                              <td className="px-3 py-2 text-right text-emerald-700 font-medium">{item.availableQty ?? 'Not Recorded'}</td>
-                              <td className="px-3 py-2 text-right font-semibold text-rose-700">{item.shortQty ?? 'Not Recorded'}</td>
-                              <td className="px-3 py-2 text-right font-bold text-indigo-700">{item.arrangedQty ?? 0}</td>
-                              <td className="px-3 py-2 text-right font-bold text-slate-700">{item.remainingQty ?? 0}</td>
-                              <td className="px-3 py-2">
-                                <span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium bg-slate-100 text-slate-700">
-                                  {item.itemArrangementStatus || 'Pending'}
-                                </span>
-                              </td>
-                              <td className="px-3 py-2 text-slate-500 italic max-w-[150px] truncate">{item.arrangementRemark || '—'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-blue-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-blue-100 dark:border-slate-800">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Invoice Number</span>
+                    <span className="font-bold text-blue-900 dark:text-blue-300 font-mono">{invoice.invoiceNumber || invoice.invoiceId}</span>
                   </div>
-                )}
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Invoice Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(invoice.invoiceDate) || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Total Invoice Amount</span>
+                    <span className="font-bold text-blue-700 dark:text-blue-400">{formatCurrency(invoice.totalInvoiceAmount)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Created By</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{invoice.createdBy || 'System'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">GST No</span>
+                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{invoice.gstNo || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Payment Terms</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{invoice.paymentTerms || '—'}</span>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-500 dark:text-slate-400 block">Billing Address</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">{invoice.billingAddress || '—'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
-                {/* Procurement & Shipment History */}
-                <div className="space-y-2 pt-1">
-                  <h3 className="text-xs font-bold text-slate-800">Procurement & Tracking Record</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200">
-                    <div>
-                      <span className="text-slate-500 block">Arranging From</span>
-                      <span className="font-medium text-slate-900">{materialRequest.arrangingFrom || 'Not Recorded'}</span>
+            {/* Dedicated Payment Details Section */}
+            {payment && (
+              <div className="rounded-xl border border-cyan-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-100 dark:border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <CreditCard size={18} className="text-cyan-600 dark:text-cyan-400" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Payment Record & Verification</h2>
+                  </div>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', payment.paymentStatus === 'Verified' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+                    {payment.paymentStatus || 'Pending'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-cyan-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-cyan-100 dark:border-slate-800">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Payment ID</span>
+                    <span className="font-bold text-cyan-900 dark:text-cyan-300 font-mono">{payment.paymentId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Payment Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.paymentDate) || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Payment Amount</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(payment.paymentAmount)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Payment Mode</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{payment.paymentMode || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Txn Reference</span>
+                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment.transactionReference || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Bank Name</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{payment.bank || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{payment.verifiedBy || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Verification Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.verificationDate) || '—'}</span>
+                  </div>
+                  {payment.remark && (
+                    <div className="sm:col-span-4 border-t border-cyan-100 pt-2 mt-1">
+                      <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
+                      <p className="text-slate-700 dark:text-slate-300 italic">{payment.remark}</p>
                     </div>
-                    <div>
-                      <span className="text-slate-500 block">Arrangement Order No</span>
-                      <span className="font-mono font-medium text-slate-900">{materialRequest.arrangementOrderNumber || 'Not Recorded'}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Arrangement Order Date</span>
-                      <span className="font-medium text-slate-900">{formatDisplayDate(materialRequest.arrangementOrderDate) || 'Not Recorded'}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Delivery Under</span>
-                      <span className="font-medium text-slate-900">{materialRequest.deliveryUnder || 'Not Recorded'}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Tracking ID</span>
-                      <span className="font-mono font-medium text-slate-900">{materialRequest.trackingId || 'Not Recorded'}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Estimated Time Arrival (ETA)</span>
-                      <span className="font-medium text-slate-900">{formatDisplayDate(materialRequest.estimatedTimeArrival) || 'Not Recorded'}</span>
-                    </div>
-                    <div className="sm:col-span-3 border-t border-slate-200 pt-2 mt-1">
-                      <span className="text-slate-500 block">Actual Material Receipt Date</span>
-                      <span className="font-semibold text-slate-900">
-                        {formatDisplayDate(materialRequest.materialReceivedDate) || formatDisplayDate(materialRequest.completedDate) || 'Not Recorded'}
-                      </span>
-                    </div>
-                    {materialRequest.adminRemark && (
-                      <div className="sm:col-span-3">
-                        <span className="text-slate-500 block">Admin Remarks</span>
-                        <p className="text-slate-700 italic">{materialRequest.adminRemark}</p>
-                      </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Dedicated Dispatch Details Section */}
+            {dispatch && (
+              <div className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 dark:border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Truck size={18} className="text-indigo-600 dark:text-indigo-400" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dispatch & Shipment Details</h2>
+                  </div>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', dispatch.dispatchStatus === 'Completed' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+                    {dispatch.dispatchStatus || 'Pending'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-indigo-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-indigo-100 dark:border-slate-800">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch ID / No</span>
+                    <span className="font-bold text-indigo-900 dark:text-indigo-300 font-mono">{dispatch.dispatchNumber || dispatch.dispatchId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(dispatch.dispatchDate) || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Transporter Name</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{dispatch.transporter || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">LR Number / Waybill</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{dispatch.lrNumber || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Vehicle Number</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.vehicleNumber || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Quantity</span>
+                    <span className="font-bold text-indigo-700 dark:text-indigo-400">{dispatch.dispatchQty}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Prepared By</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.preparedBy || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Approved By</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.approvedBy || '—'}</span>
+                  </div>
+                  <div className="sm:col-span-4 border-t border-indigo-100 pt-2 mt-1">
+                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Address</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{dispatch.dispatchAddress || '—'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Dedicated Delivery & POD Details Section */}
+            {delivery && (
+              <div className="rounded-xl border border-teal-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 dark:border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <PackageCheck size={18} className="text-teal-600 dark:text-teal-400" />
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Delivery & Proof of Delivery (POD)</h2>
+                  </div>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', delivery.deliveryStatus === 'Completed' || delivery.deliveryStatus === 'Verified' ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+                    {delivery.deliveryStatus || 'Pending'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-teal-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-teal-100 dark:border-slate-800">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Delivery ID</span>
+                    <span className="font-bold text-teal-900 dark:text-teal-300 font-mono">{delivery.deliveryId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Delivery Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(delivery.deliveryDate) || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Received By</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">{delivery.receivedBy || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Receiver Contact</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{delivery.receiverContact || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">POD Number</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{delivery.podNumber || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">POD Document</span>
+                    {delivery.podFile ? (
+                      <a href={delivery.podFile} target="_blank" rel="noreferrer" className="text-teal-600 hover:underline inline-flex items-center gap-1 font-medium">
+                        View POD <ExternalLink size={12} />
+                      </a>
+                    ) : (
+                      <span className="text-slate-400">Not Uploaded</span>
                     )}
                   </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{delivery.verifiedBy || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Verification Date</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(delivery.verificationDate) || '—'}</span>
+                  </div>
+                  {delivery.deliveryRemark && (
+                    <div className="sm:col-span-4 border-t border-teal-100 pt-2 mt-1">
+                      <span className="text-slate-500 dark:text-slate-400 block">Delivery Remark</span>
+                      <p className="text-slate-700 dark:text-slate-300 italic">{delivery.deliveryRemark}</p>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -533,36 +977,36 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
           {/* Right Side Column (1 col): Related Documents + Timeline */}
           <div className="space-y-6">
             {/* Related Documents Cards */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Related Module Documents</h2>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Related Module Documents</h2>
 
               <div className="space-y-2.5 text-xs">
                 {/* Material Request */}
-                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-1">
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 flex items-center gap-1.5"><ClipboardList size={14} className="text-purple-600" /> Material Request</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', materialRequest ? 'bg-purple-100 text-purple-800' : 'bg-slate-200 text-slate-600')}>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><ClipboardList size={14} className="text-purple-600 dark:text-purple-400" /> Material Request</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', materialRequest ? 'bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
                       {materialRequest ? materialRequest.status : 'None'}
                     </span>
                   </div>
                   {materialRequest ? (
-                    <p className="text-slate-600 font-mono text-[11px]">MR ID: {materialRequest.mrId} · Shortage: {materialRequest.shortQty}</p>
+                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">MR ID: {materialRequest.mrId} · Shortage: {materialRequest.shortQty}</p>
                   ) : (
                     <p className="text-slate-400 italic">No Material Request created</p>
                   )}
                 </div>
 
                 {/* Invoice */}
-                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 space-y-2">
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 flex items-center gap-1.5"><FileText size={14} className="text-blue-600" /> Invoice</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', invoice ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-600')}>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><FileText size={14} className="text-blue-600 dark:text-blue-400" /> Invoice</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', invoice ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
                       {invoice ? (invoice.invoiceStatus || 'Generated') : 'None'}
                     </span>
                   </div>
                   {invoice ? (
                     <div className="space-y-2 pt-0.5">
-                      <p className="text-slate-600 font-mono text-[11px]">No: {invoice.invoiceNumber || invoice.invoiceId} · Amt: {formatCurrency(invoice.totalInvoiceAmount)}</p>
+                      <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">No: {invoice.invoiceNumber || invoice.invoiceId} · Amt: {formatCurrency(invoice.totalInvoiceAmount)}</p>
                       <button
                         type="button"
                         onClick={handleDownloadPdf}
@@ -575,17 +1019,413 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <p className="text-slate-400 italic">No Invoice generated</p>
                   )}
                 </div>
+
+                {/* Payment */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><CreditCard size={14} className="text-cyan-600 dark:text-cyan-400" /> Payment</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', payment ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {payment ? (payment.paymentStatus || 'Pending') : 'None'}
+                    </span>
+                  </div>
+                  {payment ? (
+                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">ID: {payment.paymentId} · Amt: {formatCurrency(payment.paymentAmount || payment.invoiceAmount)}</p>
+                  ) : (
+                    <p className="text-slate-400 italic">No Payment recorded</p>
+                  )}
+                </div>
+
+                {/* Dispatch */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><Truck size={14} className="text-indigo-600 dark:text-indigo-400" /> Dispatch</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', dispatch ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {dispatch ? (dispatch.dispatchStatus || 'Pending') : 'None'}
+                    </span>
+                  </div>
+                  {dispatch ? (
+                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">No: {dispatch.dispatchNumber || dispatch.dispatchId} · Qty: {dispatch.dispatchQty}</p>
+                  ) : (
+                    <p className="text-slate-400 italic">No Dispatch record</p>
+                  )}
+                </div>
+
+                {/* Delivery */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><PackageCheck size={14} className="text-teal-600 dark:text-teal-400" /> Delivery</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', delivery ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {delivery ? (delivery.deliveryStatus || 'Pending') : 'None'}
+                    </span>
+                  </div>
+                  {delivery ? (
+                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">ID: {delivery.deliveryId} · Recv: {delivery.receivedBy || '—'}</p>
+                  ) : (
+                    <p className="text-slate-400 italic">No Delivery record</p>
+                  )}
+                </div>
               </div>
             </div>
 
             {/* Complete Order Timeline */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Order History Timeline</h2>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Order History Timeline</h2>
               <TrackerTimeline timeline={timeline} layout="vertical" />
             </div>
           </div>
         </div>
       ) : null}
+
+      {/* MODAL 1: Send to Payment */}
+      {showSendToPaymentModal && invoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Send Invoice to Payment</h3>
+              <button type="button" onClick={() => setShowSendToPaymentModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSendToPaymentSubmit} className="space-y-4 text-xs">
+              <div className="bg-blue-50/70 p-3 rounded-lg border border-blue-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-blue-900 dark:text-blue-300">Invoice: {invoice.invoiceNumber || invoice.invoiceId}</p>
+                <p className="text-slate-600 dark:text-slate-400">Total Invoice Amount: <b className="text-slate-900 dark:text-slate-100">{formatCurrency(invoice.totalInvoiceAmount)}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Payment Mode</label>
+                <select
+                  value={paymentForm.paymentMode}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, paymentMode: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                >
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cheque">Cheque</option>
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Online">Online</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transaction Reference / Cheque No</label>
+                <input
+                  type="text"
+                  placeholder="e.g. TXN12345678"
+                  value={paymentForm.transactionReference}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, transactionReference: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Bank Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. HDFC Bank"
+                  value={paymentForm.bank}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, bank: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Remark</label>
+                <input
+                  type="text"
+                  placeholder="Optional remark"
+                  value={paymentForm.remark}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowSendToPaymentModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Submitting...' : 'Confirm Send to Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Verify Payment */}
+      {showVerifyPaymentModal && payment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Verify Payment</h3>
+              <button type="button" onClick={() => setShowVerifyPaymentModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleVerifyPaymentSubmit} className="space-y-4 text-xs">
+              <div className="bg-cyan-50/70 p-3 rounded-lg border border-cyan-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-cyan-900 dark:text-cyan-300">Payment ID: {payment.paymentId}</p>
+                <p className="text-slate-600 dark:text-slate-400">Amount: <b className="text-slate-900 dark:text-slate-100">{formatCurrency(payment.paymentAmount || payment.invoiceAmount)}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Payment Mode</label>
+                <input
+                  type="text"
+                  placeholder="Bank Transfer / Cheque / UPI"
+                  value={verifyPaymentForm.paymentMode}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, paymentMode: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transaction Reference</label>
+                <input
+                  type="text"
+                  placeholder="Reference number"
+                  value={verifyPaymentForm.transactionReference}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, transactionReference: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Bank Name</label>
+                <input
+                  type="text"
+                  placeholder="Bank Name"
+                  value={verifyPaymentForm.bank}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, bank: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Verification Remark</label>
+                <input
+                  type="text"
+                  placeholder="Verified by Accounts team"
+                  value={verifyPaymentForm.remark}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowVerifyPaymentModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-cyan-600 px-4 py-1.5 font-semibold text-white hover:bg-cyan-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Verifying...' : 'Verify & Move to Dispatch'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: Complete Dispatch */}
+      {showCompleteDispatchModal && dispatch && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Complete Dispatch</h3>
+              <button type="button" onClick={() => setShowCompleteDispatchModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCompleteDispatchSubmit} className="space-y-4 text-xs">
+              <div className="bg-indigo-50/70 p-3 rounded-lg border border-indigo-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-indigo-900 dark:text-indigo-300">Dispatch: {dispatch.dispatchNumber || dispatch.dispatchId}</p>
+                <p className="text-slate-600 dark:text-slate-400">Dispatch Qty: <b className="text-slate-900 dark:text-slate-100">{dispatch.dispatchQty}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transporter Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. V-Trans / Blue Dart"
+                  value={dispatchForm.transporter}
+                  onChange={(e) => setDispatchForm((prev) => ({ ...prev, transporter: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">LR Number / Waybill</label>
+                <input
+                  type="text"
+                  placeholder="e.g. LR-987654"
+                  value={dispatchForm.lrNumber}
+                  onChange={(e) => setDispatchForm((prev) => ({ ...prev, lrNumber: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Vehicle Number</label>
+                <input
+                  type="text"
+                  placeholder="e.g. MH-04-AB-1234"
+                  value={dispatchForm.vehicleNumber}
+                  onChange={(e) => setDispatchForm((prev) => ({ ...prev, vehicleNumber: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Dispatch Address</label>
+                <textarea
+                  rows={2}
+                  placeholder="Destination delivery address"
+                  value={dispatchForm.dispatchAddress}
+                  onChange={(e) => setDispatchForm((prev) => ({ ...prev, dispatchAddress: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Remark</label>
+                <input
+                  type="text"
+                  placeholder="Optional remark"
+                  value={dispatchForm.remark}
+                  onChange={(e) => setDispatchForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowCompleteDispatchModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-indigo-600 px-4 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Completing...' : 'Complete & Move to Delivery'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: Complete Delivery */}
+      {showCompleteDeliveryModal && delivery && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Complete Delivery</h3>
+              <button type="button" onClick={() => setShowCompleteDeliveryModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleCompleteDeliverySubmit} className="space-y-4 text-xs">
+              <div className="bg-teal-50/70 p-3 rounded-lg border border-teal-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-teal-900 dark:text-teal-300">Delivery ID: {delivery.deliveryId}</p>
+                <p className="text-slate-600 dark:text-slate-400">Order ID: <b className="text-slate-900 dark:text-slate-100">{orderId}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Received By (Customer Contact)</label>
+                <input
+                  type="text"
+                  placeholder="Person name at receiving end"
+                  value={deliveryForm.receivedBy}
+                  onChange={(e) => setDeliveryForm((prev) => ({ ...prev, receivedBy: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Receiver Contact Number</label>
+                <input
+                  type="text"
+                  placeholder="Phone number"
+                  value={deliveryForm.receiverContact}
+                  onChange={(e) => setDeliveryForm((prev) => ({ ...prev, receiverContact: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">POD Number</label>
+                <input
+                  type="text"
+                  placeholder="Proof of Delivery Number"
+                  value={deliveryForm.podNumber}
+                  onChange={(e) => setDeliveryForm((prev) => ({ ...prev, podNumber: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">POD File URL / Reference</label>
+                <input
+                  type="text"
+                  placeholder="URL or document reference"
+                  value={deliveryForm.podFile}
+                  onChange={(e) => setDeliveryForm((prev) => ({ ...prev, podFile: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Delivery Remark</label>
+                <input
+                  type="text"
+                  placeholder="Optional remark"
+                  value={deliveryForm.remark}
+                  onChange={(e) => setDeliveryForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowCompleteDeliveryModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Completing...' : 'Complete Delivery & Mark Delivered'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+function PRE_INVOICE_STAGE(status) {
+  return [
+    LIFECYCLE.PROCESSING,
+    LIFECYCLE.WON,
+    LIFECYCLE.MATERIAL_REQUIRED,
+    LIFECYCLE.MATERIAL_AVAILABLE,
+  ].includes(status);
 }

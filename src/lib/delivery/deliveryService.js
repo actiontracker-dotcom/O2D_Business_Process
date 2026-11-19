@@ -22,7 +22,7 @@ function serializeDelivery(row, lifecycleMap, customerMap) {
     orderId,
     dispatchId: parseText(row['Dispatch ID']),
     customerId: parseText(row['Customer ID']),
-    customerName: orderId ? (customerMap?.get(orderId) || '') : '',
+    customerName: parseText(row['Customer Name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
     deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
     receivedBy: parseText(row['Received By']),
     receiverContact: parseText(row['Receiver Contact']),
@@ -416,6 +416,18 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     }
   }
 
+  const newStatus = safeUpdates['Delivery Status'] || oldStatus || '';
+
+  // Auto-fill Verified By and Verification Date if completing delivery
+  if (newStatus && ['completed', 'verified'].includes(newStatus.toLowerCase())) {
+    if (!safeUpdates['Verified By'] || !safeUpdates['Verified By'].trim()) {
+      safeUpdates['Verified By'] = user || 'Admin';
+    }
+    if (!safeUpdates['Verification Date'] || !safeUpdates['Verification Date'].trim()) {
+      safeUpdates['Verification Date'] = todaySheetDate();
+    }
+  }
+
   await updateRow(SHEET_NAMES.DELIVERY, rowIndex, safeUpdates);
 
   if (updates['POD File']) {
@@ -444,7 +456,6 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     });
   }
 
-  const newStatus = safeUpdates['Delivery Status'] || oldStatus || '';
   const completing = ['completed', 'verified'].includes(String(newStatus).toLowerCase());
   const wasCompleted = ['completed', 'verified'].includes(String(oldStatus).toLowerCase());
   const wasCancelled = String(oldStatus).toLowerCase() === 'cancelled';

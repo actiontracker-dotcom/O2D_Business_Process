@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils/cn';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Delivered', 'Cancelled'];
+const STATUS_TABS = ['All Orders', 'Delivered', 'Cancelled'];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -93,17 +93,13 @@ export default function AllOrdersPageClient() {
       const { search: fSearch, customer: fCustomer, division: fDivision, finalStatus: fFinalStatus, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
 
-      // All orders mode
-      params.set('status', 'all');
+      // All orders archive mode
+      params.set('status', 'archive');
 
       if (tab === 'Delivered') {
         params.set('orderStatus', 'Delivered');
       } else if (tab === 'Cancelled') {
         params.set('orderStatus', 'Cancelled');
-      } else if (tab === 'Processing') {
-        params.set('orderStatus', 'Processing');
-      } else if (tab === 'Material Required') {
-        params.set('orderStatus', 'Material Required');
       } else if (fFinalStatus) {
         params.set('orderStatus', fFinalStatus);
       }
@@ -303,9 +299,8 @@ export default function AllOrdersPageClient() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-3">Order ID / No</th>
-                    <th className="px-4 py-3">Order Date</th>
                     <th className="px-4 py-3">Customer Name</th>
+                    <th className="px-4 py-3">Order Date</th>
                     <th className="px-4 py-3">Division</th>
                     <th className="px-4 py-3">Final Status</th>
                     <th className="px-4 py-3 text-right">Order Amount</th>
@@ -321,20 +316,11 @@ export default function AllOrdersPageClient() {
 
                     return (
                       <tr key={row.orderId} className="hover:bg-slate-50/80 transition-colors cursor-pointer" onClick={() => navigateToArchiveDetail(row.orderId)}>
-                        <td className="px-4 py-3 font-semibold text-slate-900">
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); navigateToArchiveDetail(row.orderId); }}
-                            className="text-blue-600 hover:text-blue-800 hover:underline font-mono"
-                          >
-                            {row.orderNumber || row.orderId}
-                          </button>
+                        <td className="px-4 py-3 font-semibold text-slate-900 max-w-[180px] truncate" title={row.customerName}>
+                          {row.customerName || '—'}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-slate-500">
                           {formatDisplayDate(row.orderDate) || row.orderDate || '—'}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-800 max-w-[180px] truncate" title={row.customerName}>
-                          {row.customerName || '—'}
                         </td>
                         <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                           {row.division || '—'}

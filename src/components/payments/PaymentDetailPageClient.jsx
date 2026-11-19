@@ -2,21 +2,31 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, RefreshCw, AlertCircle, CreditCard, CheckCircle2, DollarSign, Building } from 'lucide-react';
+import { ArrowLeft, RefreshCw, AlertCircle, CreditCard, CheckCircle2, DollarSign, Building, XCircle, X } from 'lucide-react';
 import { TableSkeleton } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
 import { useAppShell } from '@/components/layout/AppShell';
+import { useSession } from '@/hooks/useSession';
+import { moduleCanAct } from '@/lib/orders/orderLifecycle';
 
 export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Payment Details' }) {
   const router = useRouter();
+  const sessionUser = useSession();
   const { setTitle } = useAppShell();
   const [paymentDetail, setPaymentDetail] = useState(null);
   const [timeline, setTimeline] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Actions state
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionMessage, setActionMessage] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [showVerifyPaymentModal, setShowVerifyPaymentModal] = useState(false);
+  const [verifyPaymentForm, setVerifyPaymentForm] = useState({ paymentMode: '', transactionReference: '', bank: '', remark: '' });
 
   const customerName = paymentDetail?.customerName || paymentDetail?.payment?.customerName;
 
@@ -65,42 +75,113 @@ export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Paym
   };
 
   const payment = paymentDetail;
+  const canVerifyPayment = moduleCanAct('verifyPayment', sessionUser);
+  const isVerified = payment?.paymentStatus?.toLowerCase() === 'verified';
+
+  const openVerifyPaymentModal = () => {
+    setVerifyPaymentForm({
+      paymentMode: payment?.paymentMode || 'Bank Transfer',
+      transactionReference: payment?.transactionReference || '',
+      bank: payment?.bank || '',
+      remark: payment?.remark || '',
+    });
+    setShowVerifyPaymentModal(true);
+  };
+
+  const handleVerifyPaymentSubmit = async (e) => {
+    e.preventDefault();
+    if (!paymentId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/payments/${paymentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: {
+            'Payment Status': 'Verified',
+            'Payment Mode': verifyPaymentForm.paymentMode || payment?.paymentMode || '',
+            'Transaction Reference': verifyPaymentForm.transactionReference || payment?.transactionReference || '',
+            'Bank': verifyPaymentForm.bank || payment?.bank || '',
+            'Verified By': sessionUser?.user?.fullName || sessionUser?.user?.username || 'Admin',
+            'Remark': verifyPaymentForm.remark || payment?.remark || '',
+          },
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to verify payment');
+      setActionMessage(`Payment ${paymentId} verified successfully. Order moved to Dispatch.`);
+      setShowVerifyPaymentModal(false);
+      loadData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-6 pb-12">
       {/* Top Header & Back Button */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleBack}
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <ArrowLeft size={16} /> Back to Payments
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-900">Payment: {paymentId}</h1>
-              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', payment?.paymentStatus === 'Verified' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Payment: {paymentId}</h1>
+              <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', isVerified ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-400')}>
                 {payment?.paymentStatus || 'Pending'}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Invoice ID: <span className="font-mono font-medium text-slate-800">{payment?.invoiceId || '—'}</span> ·
-              Order ID: <span className="font-mono font-medium text-slate-800">{payment?.orderId || '—'}</span>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Invoice ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.invoiceId || '—'}</span> ·
+              Order ID: <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{payment?.orderId || '—'}</span>
             </p>
           </div>
         </div>
 
+        <div className="flex items-center gap-2">
+          {payment && canVerifyPayment && !isVerified && (
+            <button
+              type="button"
+              onClick={openVerifyPaymentModal}
+              disabled={actionLoading}
+              className="flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-cyan-700 disabled:opacity-50 transition-colors"
+            >
+              <CheckCircle2 size={15} /> Verify Payment & Move to Dispatch
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Action Messages */}
+      {actionMessage && (
+        <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-800 flex items-center justify-between dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300">
+          <span>{actionMessage}</span>
+          <button type="button" onClick={() => setActionMessage('')}><XCircle size={14} /></button>
+        </div>
+      )}
+      {actionError && (
+        <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-800 flex items-center justify-between dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')}><XCircle size={14} /></button>
+        </div>
+      )}
 
       {loading ? (
         <TableSkeleton rows={4} cols={5} />
       ) : error ? (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800">
-          <AlertCircle size={24} className="mx-auto mb-2 text-rose-600" />
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300">
+          <AlertCircle size={24} className="mx-auto mb-2 text-rose-600 dark:text-rose-400" />
           <p className="font-semibold">{error}</p>
-          <button type="button" onClick={loadData} className="mt-3 rounded-lg bg-white border border-rose-200 px-4 py-1.5 text-xs font-medium text-rose-700 shadow-sm">
+          <button type="button" onClick={loadData} className="mt-3 rounded-lg bg-white border border-rose-200 px-4 py-1.5 text-xs font-medium text-rose-700 shadow-sm dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200">
             Retry
           </button>
         </div>
@@ -108,40 +189,40 @@ export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Paym
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
             {/* Payment Details Card */}
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Payment Details</h2>
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Payment Details</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-xs">
                 <div>
-                  <p className="text-slate-500">Payment Amount</p>
-                  <p className="text-base font-bold text-emerald-700">{formatCurrency(payment.paymentAmount)}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Payment Amount</p>
+                  <p className="text-base font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(payment.paymentAmount)}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Invoice Amount</p>
-                  <p className="text-base font-bold text-slate-900">{formatCurrency(payment.invoiceAmount)}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Invoice Amount</p>
+                  <p className="text-base font-bold text-slate-900 dark:text-slate-100">{formatCurrency(payment.invoiceAmount)}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Payment Mode</p>
-                  <p className="font-semibold text-slate-900">{payment.paymentMode || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Payment Mode</p>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">{payment.paymentMode || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Transaction Reference</p>
-                  <p className="font-mono font-semibold text-slate-900">{payment.transactionReference || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Transaction Reference</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">{payment.transactionReference || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Bank Name</p>
-                  <p className="font-medium text-slate-800">{payment.bank || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Bank Name</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{payment.bank || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Payment Date</p>
-                  <p className="font-medium text-slate-800">{formatDisplayDate(payment.paymentDate) || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Payment Date</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.paymentDate) || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Verified By</p>
-                  <p className="font-medium text-slate-800">{payment.verifiedBy || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Verified By</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{payment.verifiedBy || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-slate-500">Verification Date</p>
-                  <p className="font-medium text-slate-800">{formatDisplayDate(payment.verificationDate) || '—'}</p>
+                  <p className="text-slate-500 dark:text-slate-400">Verification Date</p>
+                  <p className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(payment.verificationDate) || '—'}</p>
                 </div>
               </div>
             </div>
@@ -149,13 +230,92 @@ export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Paym
 
           {/* Timeline Column */}
           <div className="space-y-6">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-              <h2 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2">Order History Timeline</h2>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Order History Timeline</h2>
               <TrackerTimeline timeline={timeline} layout="vertical" />
             </div>
           </div>
         </div>
       ) : null}
+
+      {/* MODAL: Verify Payment */}
+      {showVerifyPaymentModal && payment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Verify Payment</h3>
+              <button type="button" onClick={() => setShowVerifyPaymentModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleVerifyPaymentSubmit} className="space-y-4 text-xs">
+              <div className="bg-cyan-50/70 p-3 rounded-lg border border-cyan-100 dark:bg-slate-800 dark:border-slate-700 space-y-1">
+                <p className="font-semibold text-cyan-900 dark:text-cyan-300">Payment ID: {paymentId}</p>
+                <p className="text-slate-600 dark:text-slate-400">Amount: <b className="text-slate-900 dark:text-slate-100">{formatCurrency(payment.paymentAmount || payment.invoiceAmount)}</b></p>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Payment Mode</label>
+                <input
+                  type="text"
+                  placeholder="Bank Transfer / Cheque / UPI"
+                  value={verifyPaymentForm.paymentMode}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, paymentMode: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transaction Reference</label>
+                <input
+                  type="text"
+                  placeholder="Reference number"
+                  value={verifyPaymentForm.transactionReference}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, transactionReference: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Bank Name</label>
+                <input
+                  type="text"
+                  placeholder="Bank Name"
+                  value={verifyPaymentForm.bank}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, bank: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Verification Remark</label>
+                <input
+                  type="text"
+                  placeholder="Verified by Accounts team"
+                  value={verifyPaymentForm.remark}
+                  onChange={(e) => setVerifyPaymentForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowVerifyPaymentModal(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionLoading}
+                  className="rounded-lg bg-cyan-600 px-4 py-1.5 font-semibold text-white hover:bg-cyan-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Verifying...' : 'Verify & Move to Dispatch'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

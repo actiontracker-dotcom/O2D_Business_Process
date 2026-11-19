@@ -294,8 +294,13 @@ async function queryOrders({ status } = {}) {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
       });
-    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'history') {
-      // Return all orders for historical view
+    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'history' || wanted === 'archive' || wanted === 'all_archive' || wanted === 'all-orders' || wanted === 'all_orders') {
+      list = list.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return st === 'delivered' || st === 'closed' || st === 'cancelled';
+      });
+    } else if (wanted === 'any' || wanted === 'unfiltered') {
+      // Return all orders without status filtering
     } else if (wanted === 'material required' || wanted === 'mr') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
@@ -1080,13 +1085,16 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   const order = await getOrderById(orderId, { fresh });
   if (!order) return null;
 
-  // Independent reads: Order_Items / Invoices / Material_Requests are separate
+  // Independent reads: Order_Items / Invoices / Material_Requests / Payments / Dispatch / Delivery
   // sheets and none of them is derived from another. Failures stay isolated
-  // per sheet exactly as before (.catch -> null mirrors the old try/catch).
-  const [items, invoiceRows, mrRows] = await Promise.all([
+  // per sheet.
+  const [items, invoiceRows, mrRows, paymentRows, dispatchRows, deliveryRows] = await Promise.all([
     getOrderItems(orderId, { fresh }),
     getRows(SHEET_NAMES.INVOICES).catch(() => null),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => null),
+    getRows(SHEET_NAMES.PAYMENTS).catch(() => null),
+    getRows(SHEET_NAMES.DISPATCH).catch(() => null),
+    getRows(SHEET_NAMES.DELIVERY).catch(() => null),
   ]);
 
   // Order value backfill from items (in-memory only, never writes on GET).
@@ -1252,7 +1260,82 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     }
   } /* else: MR sheet unavailable */
 
-  return { order, items, summary, invoice, materialRequest };
+  let payment = null;
+  if (paymentRows) {
+    const active = paymentRows
+      .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Payment ID']))
+      .filter((r) => parseText(r['Payment Status']).toLowerCase() !== 'cancelled');
+    if (active.length > 0) {
+      const row = active[active.length - 1];
+      payment = {
+        paymentId: parseText(row['Payment ID']),
+        invoiceId: parseText(row['Invoice ID']),
+        orderId,
+        paymentAmount: parseNumber(row['Payment Amount']),
+        invoiceAmount: parseNumber(row['Invoice Amount']),
+        paymentDate: normalizeExcelDate(row['Payment Date']) || parseText(row['Payment Date']) || '',
+        paymentMode: parseText(row['Payment Mode']),
+        transactionReference: parseText(row['Transaction Reference']),
+        bank: parseText(row['Bank']),
+        paymentStatus: parseText(row['Payment Status']) || 'Pending',
+        verifiedBy: parseText(row['Verified By']),
+        verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+        remark: parseText(row['Remark']),
+      };
+    }
+  }
+
+  let dispatch = null;
+  if (dispatchRows) {
+    const active = dispatchRows
+      .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Dispatch ID']))
+      .filter((r) => parseText(r['Dispatch Status']).toLowerCase() !== 'cancelled');
+    if (active.length > 0) {
+      const row = active[active.length - 1];
+      dispatch = {
+        dispatchId: parseText(row['Dispatch ID']),
+        orderId,
+        invoiceId: parseText(row['Invoice ID']),
+        dispatchNumber: parseText(row['Dispatch Number']),
+        dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
+        transporter: parseText(row['Transporter']),
+        vehicleNumber: parseText(row['Vehicle Number']),
+        lrNumber: parseText(row['LR Number']),
+        dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
+        dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
+        dispatchAddress: parseText(row['Dispatch Address']),
+        preparedBy: parseText(row['Prepared By']),
+        approvedBy: parseText(row['Approved By']),
+        remark: parseText(row['Remark']),
+      };
+    }
+  }
+
+  let delivery = null;
+  if (deliveryRows) {
+    const active = deliveryRows
+      .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Delivery ID']))
+      .filter((r) => parseText(r['Delivery Status']).toLowerCase() !== 'cancelled');
+    if (active.length > 0) {
+      const row = active[active.length - 1];
+      delivery = {
+        deliveryId: parseText(row['Delivery ID']),
+        orderId,
+        dispatchId: parseText(row['Dispatch ID']),
+        deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
+        receivedBy: parseText(row['Received By']),
+        receiverContact: parseText(row['Receiver Contact']),
+        podNumber: parseText(row['POD Number']),
+        podFile: parseText(row['POD File']),
+        deliveryStatus: parseText(row['Delivery Status']) || 'Pending',
+        deliveryRemark: parseText(row['Delivery Remark']),
+        verifiedBy: parseText(row['Verified By']),
+        verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+      };
+    }
+  }
+
+  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery };
 }
 
 /**
