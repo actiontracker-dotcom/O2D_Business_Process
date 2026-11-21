@@ -407,10 +407,12 @@ export async function repairOrderValues() {
     const currentBasic = parseNumber(itemRow['Basic Amount']);
     const currentTotal = parseNumber(itemRow['Total Amount']);
 
-    if ((currentBasic === null || currentBasic === 0 || currentTotal === null || currentTotal === 0) && qty > 0 && effectivePrice > 0) {
+    if ((currentBasic === null || currentBasic <= 0 || currentTotal === null || currentTotal <= 0) && qty > 0 && effectivePrice > 0) {
       const expectedBasic = Math.max(0, qty * effectivePrice - discount);
       let expectedGst = parseNumberOrZero(itemRow['GST Amount']);
-      if (expectedGst <= 0 && expectedBasic > 0 && gstRate > 0) {
+      if (expectedBasic <= 0) {
+        expectedGst = 0;
+      } else if (expectedGst <= 0 && gstRate > 0) {
         expectedGst = (expectedBasic * gstRate) / 100;
       }
       const expectedTotal = expectedBasic + expectedGst;
@@ -458,7 +460,9 @@ export async function repairOrderValues() {
     const computedTotal = data.sumTotal > 0 ? data.sumTotal : data.sumBasic;
     const computedGst = data.sumGst;
 
-    if ((existingVal === null || existingVal === 0 || existingTotal === null || existingTotal === 0) && (computedBasic > 0 || computedTotal > 0)) {
+    const needsRepair = (existingVal === null || existingVal <= 0 || existingTotal === null || existingTotal <= 0 || Math.abs(computedBasic - existingVal) > 1) && (computedBasic > 0 || computedTotal > 0);
+
+    if (needsRepair) {
       orderTargets.push({
         rowIndex: row.__rowIndex,
         expectedId: orderId,
