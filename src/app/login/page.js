@@ -14,56 +14,44 @@ import {
   PackageCheck,
   AlertCircle,
   Loader2,
-  BookmarkCheck,
-  X,
-  UserCheck,
 } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
 import { getDefaultLandingPage } from '@/lib/permissions';
 
 // ---------------------------------------------------------------------------
-// Testing-Only Credential Storage Helpers (Browser LocalStorage)
+// Safe Remembered Email Helpers (Browser LocalStorage - Email Only)
 // ---------------------------------------------------------------------------
-const SAVED_LOGINS_KEY = 'otd_saved_credentials_v1';
+const REMEMBERED_EMAIL_KEY = 'otd_remembered_email';
+const LEGACY_SAVED_LOGINS_KEY = 'otd_saved_credentials_v1';
 
-function getSavedLogins() {
-  if (typeof window === 'undefined') return [];
+function getRememberedEmail() {
+  if (typeof window === 'undefined') return '';
   try {
-    const raw = localStorage.getItem(SAVED_LOGINS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    return localStorage.getItem(REMEMBERED_EMAIL_KEY) || '';
   } catch {
-    return [];
+    return '';
   }
 }
 
-function saveLoginCredential(email, password, fullName = '') {
-  if (typeof window === 'undefined' || !email || !password) return;
+function saveRememberedEmail(email) {
+  if (typeof window === 'undefined') return;
   try {
-    const cleanEmail = String(email).trim().toLowerCase();
-    const existing = getSavedLogins().filter(
-      (item) => String(item.email).trim().toLowerCase() !== cleanEmail
-    );
-    const updated = [
-      { email: cleanEmail, password, fullName: fullName || cleanEmail },
-      ...existing,
-    ].slice(0, 5);
-    localStorage.setItem(SAVED_LOGINS_KEY, JSON.stringify(updated));
+    if (email) {
+      localStorage.setItem(REMEMBERED_EMAIL_KEY, String(email).trim().toLowerCase());
+    } else {
+      localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    }
   } catch {
     // Ignore storage errors
   }
 }
 
-function removeSavedLoginCredential(email) {
-  if (typeof window === 'undefined') return [];
+function clearLegacySavedCredentials() {
+  if (typeof window === 'undefined') return;
   try {
-    const cleanEmail = String(email).trim().toLowerCase();
-    const updated = getSavedLogins().filter(
-      (item) => String(item.email).trim().toLowerCase() !== cleanEmail
-    );
-    localStorage.setItem(SAVED_LOGINS_KEY, JSON.stringify(updated));
-    return updated;
+    localStorage.removeItem(LEGACY_SAVED_LOGINS_KEY);
   } catch {
-    return [];
+    // Ignore storage errors
   }
 }
 
@@ -76,14 +64,20 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
-  const [savedLogins, setSavedLogins] = useState([]);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const redirectTo = searchParams.get('redirect');
 
   useEffect(() => {
-    setSavedLogins(getSavedLogins());
+    // Purge any legacy plain-text credentials stored in browser localStorage
+    clearLegacySavedCredentials();
+
+    const remembered = getRememberedEmail();
+    if (remembered) {
+      setEmail(remembered);
+      setRememberMe(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -92,19 +86,6 @@ function LoginForm() {
       router.replace(destination);
     }
   }, [user, sessionLoading, router, redirectTo]);
-
-  const handleSelectSavedLogin = (saved) => {
-    setEmail(saved.email);
-    setPassword(saved.password);
-    setRememberMe(true);
-    setError(null);
-  };
-
-  const handleRemoveSavedLogin = (e, targetEmail) => {
-    e.stopPropagation();
-    const updated = removeSavedLoginCredential(targetEmail);
-    setSavedLogins(updated);
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -124,8 +105,9 @@ function LoginForm() {
       if (!res.ok) throw new Error(json.error || 'Login failed');
 
       if (rememberMe) {
-        saveLoginCredential(cleanEmail, password, json.user?.fullName);
-        setSavedLogins(getSavedLogins());
+        saveRememberedEmail(cleanEmail);
+      } else {
+        saveRememberedEmail('');
       }
 
       const refreshedUser = await refresh();
@@ -335,51 +317,9 @@ function LoginForm() {
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-[#2F6FEB] focus:ring-[#2F6FEB]"
                 />
-                Remember Me (Save login)
+                Remember email ID
               </label>
             </div>
-
-            {savedLogins.length > 0 && (
-              <div className="rounded-xl border border-blue-100 bg-blue-50/50 dark:border-slate-800 dark:bg-slate-800/60 p-3">
-                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  <span className="flex items-center gap-1 text-[#2F6FEB] dark:text-blue-400">
-                    <BookmarkCheck size={13} /> Saved Credentials (Testing)
-                  </span>
-                  <span className="text-[10px] text-slate-400">Click to autofill</span>
-                </div>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
-                  {savedLogins.map((saved) => (
-                    <div
-                      key={saved.email}
-                      onClick={() => handleSelectSavedLogin(saved)}
-                      className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-xs transition-all hover:border-[#2F6FEB] hover:bg-blue-50/80 hover:shadow-xs dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 cursor-pointer group"
-                    >
-                      <div className="flex items-center gap-2 truncate pr-2">
-                        <UserCheck size={14} className="text-[#2F6FEB] dark:text-blue-400 shrink-0" />
-                        <div className="truncate">
-                          <p className="font-semibold text-slate-800 dark:text-slate-100 truncate leading-tight">
-                            {saved.email}
-                          </p>
-                          {saved.fullName && (
-                            <p className="text-[10px] text-slate-400 truncate">
-                              {saved.fullName}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => handleRemoveSavedLogin(e, saved.email)}
-                        className="p-1 text-slate-400 opacity-70 hover:opacity-100 hover:text-rose-600 transition-opacity"
-                        title="Remove saved login"
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {error && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:border-rose-800 dark:text-rose-400">
