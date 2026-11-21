@@ -2,7 +2,7 @@ import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns } 
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import {
-  parseNumber, parseNumberOrZero, parseText, normalizeExcelDate,
+  parseNumber, parseNumberOrZero, parseText, normalizeExcelDate, resolveEffectivePrice,
 } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
@@ -87,9 +87,13 @@ async function getAllOrderItemsGrouped() {
     for (const item of items) {
       let b = parseNumberOrZero(item['Basic Amount']);
       const qty = parseNumberOrZero(item['Ordered Qty']) || parseNumberOrZero(item['Required Qty']);
-      const price = parseNumberOrZero(item['Unit Price']);
-      if (b <= 0 && qty > 0 && price > 0) {
-        b = qty * price;
+      const unitPrice = parseNumberOrZero(item['Unit Price']);
+      const otherRate = parseNumberOrZero(item['Other Rate']);
+      const effectivePrice = resolveEffectivePrice(unitPrice, otherRate);
+      const discount = parseNumberOrZero(item['Discount']);
+
+      if (b <= 0 && qty > 0 && effectivePrice > 0) {
+        b = Math.max(0, qty * effectivePrice - discount);
       }
 
       let g = parseNumberOrZero(item['GST Amount']);
@@ -384,35 +388,112 @@ async function queryOrders({ status } = {}) {
  * Best-effort by design: a repair failure must never fail the sync itself.
  */
 export async function repairOrderValues() {
-  const [rows, itemSums] = await Promise.all([
+  // Phase 1: Repair Order_Items records where Basic Amount / Total Amount is 0 or missing,
+  // but valid pricing (effectivePrice > 0) and qty > 0 exist.
+  const itemRows = await getRows(SHEET_NAMES.ORDER_ITEMS);
+  const itemTargets = [];
+
+  for (const itemRow of itemRows) {
+    const orderItemId = parseText(itemRow['Order Item ID']);
+    if (!orderItemId) continue;
+
+    const qty = parseNumberOrZero(itemRow['Ordered Qty']) || parseNumberOrZero(itemRow['Required Qty']);
+    const unitPrice = parseNumberOrZero(itemRow['Unit Price']);
+    const otherRate = parseNumberOrZero(itemRow['Other Rate']);
+    const effectivePrice = resolveEffectivePrice(unitPrice, otherRate);
+    const discount = parseNumberOrZero(itemRow['Discount']);
+    const gstRate = parseNumberOrZero(itemRow['GST Rate']);
+
+    const currentBasic = parseNumber(itemRow['Basic Amount']);
+    const currentTotal = parseNumber(itemRow['Total Amount']);
+
+    if ((currentBasic === null || currentBasic === 0 || currentTotal === null || currentTotal === 0) && qty > 0 && effectivePrice > 0) {
+      const expectedBasic = Math.max(0, qty * effectivePrice - discount);
+      let expectedGst = parseNumberOrZero(itemRow['GST Amount']);
+      if (expectedGst <= 0 && expectedBasic > 0 && gstRate > 0) {
+        expectedGst = (expectedBasic * gstRate) / 100;
+      }
+      const expectedTotal = expectedBasic + expectedGst;
+
+      if (currentBasic !== expectedBasic || currentTotal !== expectedTotal) {
+        itemTargets.push({
+          rowIndex: itemRow.__rowIndex,
+          expectedId: orderItemId,
+          values: {
+            'Basic Amount': expectedBasic,
+            'GST Amount': expectedGst,
+            'Total Amount': expectedTotal,
+          },
+        });
+      }
+    }
+  }
+
+  let itemRowsRepaired = 0;
+  if (itemTargets.length > 0) {
+    await updateRows(SHEET_NAMES.ORDER_ITEMS, itemTargets, { expectedIdColumn: 'Order Item ID' });
+    itemRowsRepaired = itemTargets.length;
+  }
+
+  // Phase 2: Re-read Order_Items and Orders to calculate correct order sums and repair Orders
+  const [orderRows, itemSums] = await Promise.all([
     getRows(SHEET_NAMES.ORDERS),
     getAllOrderItemsGrouped(),
   ]);
 
-  const targets = [];
-  for (const row of rows) {
+  const orderTargets = [];
+  const repairedDetails = [];
+
+  for (const row of orderRows) {
     const orderId = parseText(row['Order ID']);
     if (!orderId) continue;
-    const existing = parseNumber(row['Order Value']);
-    if (existing !== null && existing !== 0) continue; // already correct — untouched
-    const data = itemSums.get(orderId);
-    if (!data || data.sumBasic <= 0) continue; // cannot compute — never invent
 
-    targets.push({
-      rowIndex: row.__rowIndex,
-      expectedId: orderId,
-      values: {
-        'Order Value': data.sumBasic,
-        'GST Amount': data.sumGst,
-        'Total Order Amount': data.sumTotal,
-      },
-    });
+    const existingVal = parseNumber(row['Order Value']);
+    const existingTotal = parseNumber(row['Total Order Amount']);
+
+    const data = itemSums.get(orderId);
+    if (!data) continue;
+
+    const computedBasic = data.sumBasic > 0 ? data.sumBasic : data.sumTotal;
+    const computedTotal = data.sumTotal > 0 ? data.sumTotal : data.sumBasic;
+    const computedGst = data.sumGst;
+
+    if ((existingVal === null || existingVal === 0 || existingTotal === null || existingTotal === 0) && (computedBasic > 0 || computedTotal > 0)) {
+      orderTargets.push({
+        rowIndex: row.__rowIndex,
+        expectedId: orderId,
+        values: {
+          'Order Value': computedBasic,
+          'GST Amount': computedGst,
+          'Total Order Amount': computedTotal,
+        },
+      });
+
+      repairedDetails.push({
+        orderId,
+        quotationNo: parseText(row['Quotation No']),
+        customerName: parseText(row['Customer Name']),
+        oldOrderValue: existingVal ?? 0,
+        oldTotalOrderAmount: existingTotal ?? 0,
+        newOrderValue: computedBasic,
+        newGstAmount: computedGst,
+        newTotalOrderAmount: computedTotal,
+      });
+    }
   }
 
-  if (targets.length === 0) return { repaired: 0 };
+  let ordersRepaired = 0;
+  if (orderTargets.length > 0) {
+    await updateRows(SHEET_NAMES.ORDERS, orderTargets, { expectedIdColumn: 'Order ID' });
+    ordersRepaired = orderTargets.length;
+  }
 
-  await updateRows(SHEET_NAMES.ORDERS, targets, { expectedIdColumn: 'Order ID' });
-  return { repaired: targets.length };
+  return {
+    repaired: ordersRepaired,
+    ordersRepaired,
+    itemRowsRepaired,
+    repairedDetails,
+  };
 }
 
 export function serializeOrder(row) {
@@ -605,12 +686,29 @@ async function runWonCustomerSync() {
     const seenParts = new Map();
 
     for (const line of group.items) {
-      orderValue += parseNumberOrZero(c(line, 'basic total amount'));
-      gstAmount += parseNumberOrZero(c(line, 'gst amount'));
-      totalAmount += parseNumberOrZero(c(line, 'total amount'));
-
+      const unitPrice = numOrBlank(c(line, 'unit price'));
+      const otherRate = numOrBlank(c(line, 'other rate'));
+      const effectivePrice = resolveEffectivePrice(unitPrice, otherRate);
       const orderedQty = numOrBlank(c(line, 'quantity'));
       const productQuantity = orderedQty === '' ? 0 : orderedQty;
+      const discount = parseNumberOrZero(c(line, 'disc.'));
+      const gstRate = parseNumberOrZero(c(line, 'gst rate'));
+
+      let lineBasic = parseNumberOrZero(c(line, 'sub amount')) || parseNumberOrZero(c(line, 'basic total amount'));
+      if (lineBasic <= 0 && productQuantity > 0 && effectivePrice > 0) {
+        lineBasic = Math.max(0, productQuantity * effectivePrice - discount);
+      }
+
+      let lineGst = parseNumberOrZero(c(line, 'gst amount'));
+      if (lineGst <= 0 && lineBasic > 0 && gstRate > 0) {
+        lineGst = (lineBasic * gstRate) / 100;
+      }
+
+      let lineTotal = parseNumberOrZero(c(line, 'total amount'));
+      if (lineTotal <= 0) {
+        lineTotal = lineBasic + lineGst;
+      }
+
       const partNo = parseText(c(line, 'part number'));
       const partKey = partNo.trim().toLowerCase();
 
@@ -618,9 +716,9 @@ async function runWonCustomerSync() {
         // Merge: add quantity to existing item
         const existing = seenParts.get(partKey);
         existing._mergedQty += productQuantity;
-        existing._mergedBasic += parseNumberOrZero(c(line, 'sub amount'));
-        existing._mergedGst += parseNumberOrZero(c(line, 'gst amount'));
-        existing._mergedTotal += parseNumberOrZero(c(line, 'total amount'));
+        existing._mergedBasic += lineBasic;
+        existing._mergedGst += lineGst;
+        existing._mergedTotal += lineTotal;
         continue;
       }
 
@@ -636,13 +734,13 @@ async function runWonCustomerSync() {
         'HSN Code': parseText(c(line, 'hsn code')),
         'UOM': parseText(c(line, 'uom')),
         'Ordered Qty': productQuantity,
-        'Unit Price': numOrBlank(c(line, 'unit price')),
-        'Discount': numOrBlank(c(line, 'disc.')),
-        'Other Rate': numOrBlank(c(line, 'other rate')),
-        'GST Rate': numOrBlank(c(line, 'gst rate')),
-        'Basic Amount': parseNumberOrZero(c(line, 'sub amount')),
-        'GST Amount': parseNumberOrZero(c(line, 'gst amount')),
-        'Total Amount': parseNumberOrZero(c(line, 'total amount')),
+        'Unit Price': unitPrice,
+        'Discount': discount,
+        'Other Rate': otherRate,
+        'GST Rate': gstRate,
+        'Basic Amount': lineBasic,
+        'GST Amount': lineGst,
+        'Total Amount': lineTotal,
         'Availability': parseText(c(line, 'availability')),
         'Required Qty': productQuantity,
         'Available Qty': 0,
@@ -653,22 +751,25 @@ async function runWonCustomerSync() {
         'Expected Date': '',
         'Remark': '',
         _mergedQty: productQuantity,
-        _mergedBasic: parseNumberOrZero(c(line, 'sub amount')),
-        _mergedGst: parseNumberOrZero(c(line, 'gst amount')),
-        _mergedTotal: parseNumberOrZero(c(line, 'total amount')),
+        _mergedBasic: lineBasic,
+        _mergedGst: lineGst,
+        _mergedTotal: lineTotal,
       };
 
       seenParts.set(partKey, itemRow);
       itemRows.push(itemRow);
     }
 
-    // Apply merged quantities back to items
+    // Apply merged quantities back to items and calculate order totals from items
     for (const item of seenParts.values()) {
       item['Ordered Qty'] = item._mergedQty;
       item['Required Qty'] = item._mergedQty;
       item['Basic Amount'] = item._mergedBasic;
       item['GST Amount'] = item._mergedGst;
       item['Total Amount'] = item._mergedTotal;
+      orderValue += item._mergedBasic;
+      gstAmount += item._mergedGst;
+      totalAmount += item._mergedTotal;
       delete item._mergedQty;
       delete item._mergedBasic;
       delete item._mergedGst;
@@ -1104,8 +1205,9 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       let b = item.basicAmount || 0;
       if (b <= 0) {
         const qty = item.orderedQty || item.requiredQty || 0;
-        const price = item.unitPrice || 0;
-        b = qty * price;
+        const effectivePrice = resolveEffectivePrice(item.unitPrice, item.otherRate);
+        const discount = item.discount || 0;
+        b = Math.max(0, qty * effectivePrice - discount);
       }
       return sum + b;
     }, 0);
@@ -1113,7 +1215,13 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     const sumGst = items.reduce((sum, item) => {
       let g = item.gstAmount || 0;
       if (g <= 0) {
-        const b = (item.basicAmount || 0) > 0 ? item.basicAmount : ((item.orderedQty || 0) * (item.unitPrice || 0));
+        let b = item.basicAmount || 0;
+        if (b <= 0) {
+          const qty = item.orderedQty || item.requiredQty || 0;
+          const effectivePrice = resolveEffectivePrice(item.unitPrice, item.otherRate);
+          const discount = item.discount || 0;
+          b = Math.max(0, qty * effectivePrice - discount);
+        }
         const rate = item.gstRate || 0;
         if (rate > 0) g = (b * rate) / 100;
       }
@@ -1123,7 +1231,13 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     const sumTotal = items.reduce((sum, item) => {
       let t = item.totalAmount || 0;
       if (t <= 0) {
-        const b = (item.basicAmount || 0) > 0 ? item.basicAmount : ((item.orderedQty || 0) * (item.unitPrice || 0));
+        let b = item.basicAmount || 0;
+        if (b <= 0) {
+          const qty = item.orderedQty || item.requiredQty || 0;
+          const effectivePrice = resolveEffectivePrice(item.unitPrice, item.otherRate);
+          const discount = item.discount || 0;
+          b = Math.max(0, qty * effectivePrice - discount);
+        }
         let g = item.gstAmount || 0;
         if (g <= 0) {
           const rate = item.gstRate || 0;

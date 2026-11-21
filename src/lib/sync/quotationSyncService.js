@@ -1,7 +1,7 @@
 import { readSheet, getRows, appendRow, appendRows, updateRow, updateRows, findRows, findById } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES, ID_COLUMNS } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
-import { parseText, parseNumber } from '@/lib/googleSheets/sheetHelpers';
+import { parseText, parseNumber, resolveEffectivePrice } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { upsertCustomer } from '@/lib/customers/customersService';
 import { checkOrderStock } from '@/lib/orders/ordersService';
@@ -133,10 +133,10 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
   let totalOrderAmount = 0;
   for (const item of items) {
     const qty = item.qty || 0;
-    const unitPrice = item.unitPrice || 0;
+    const effectivePrice = resolveEffectivePrice(item.unitPrice, item.otherRate);
     const gstRate = item.gstRate || 0;
     const discount = item.discount || 0;
-    const basicAmount = qty * unitPrice - discount;
+    const basicAmount = Math.max(0, qty * effectivePrice - discount);
     const gst = basicAmount * (gstRate / 100);
     orderValue += basicAmount;
     gstAmountTotal += gst;
@@ -386,9 +386,11 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
 function buildItemRow(itemId, orderId, customerId, item, itemIndex, quotationNo) {
   const qty = item.qty || 0;
   const unitPrice = item.unitPrice || 0;
+  const otherRate = item.otherRate || 0;
+  const effectivePrice = resolveEffectivePrice(unitPrice, otherRate);
   const gstRate = item.gstRate || 0;
   const discount = item.discount || 0;
-  const basicAmount = qty * unitPrice - discount;
+  const basicAmount = Math.max(0, qty * effectivePrice - discount);
   const gstAmount = basicAmount * (gstRate / 100);
   const totalAmount = basicAmount + gstAmount;
 
@@ -403,7 +405,7 @@ function buildItemRow(itemId, orderId, customerId, item, itemIndex, quotationNo)
     'Ordered Qty': qty,
     'Unit Price': unitPrice,
     'Discount': discount,
-    'Other Rate': item.otherRate || 0,
+    'Other Rate': otherRate,
     'GST Rate': gstRate,
     'Basic Amount': basicAmount,
     'GST Amount': gstAmount,
@@ -420,9 +422,11 @@ function buildItemFieldUpdate(existingRow, item) {
 
   const qty = item.qty !== undefined ? item.qty : parseNumber(existingRow['Ordered Qty']) || 0;
   const unitPrice = item.unitPrice !== undefined ? item.unitPrice : parseNumber(existingRow['Unit Price']) || 0;
+  const otherRate = item.otherRate !== undefined ? item.otherRate : parseNumber(existingRow['Other Rate']) || 0;
+  const effectivePrice = resolveEffectivePrice(unitPrice, otherRate);
   const gstRate = item.gstRate !== undefined ? item.gstRate : parseNumber(existingRow['GST Rate']) || 0;
   const discount = item.discount !== undefined ? item.discount : parseNumber(existingRow['Discount']) || 0;
-  const basicAmount = qty * unitPrice - discount;
+  const basicAmount = Math.max(0, qty * effectivePrice - discount);
   const gstAmount = basicAmount * (gstRate / 100);
   const totalAmount = basicAmount + gstAmount;
 
@@ -435,7 +439,7 @@ function buildItemFieldUpdate(existingRow, item) {
   if (item.qty !== undefined) values['Ordered Qty'] = qty;
   if (item.unitPrice !== undefined) values['Unit Price'] = unitPrice;
   if (item.discount !== undefined) values['Discount'] = discount;
-  if (item.otherRate !== undefined) values['Other Rate'] = item.otherRate;
+  if (item.otherRate !== undefined) values['Other Rate'] = otherRate;
   if (item.gstRate !== undefined) values['GST Rate'] = gstRate;
   values['Basic Amount'] = basicAmount;
   values['GST Amount'] = gstAmount;

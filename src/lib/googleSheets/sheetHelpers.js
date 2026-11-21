@@ -64,6 +64,22 @@ export function parseNumberOrZero(value) {
   return n === null ? 0 : n;
 }
 
+/**
+ * Resolves the effective selling unit price using precedence:
+ *   1. Unit Price if it is a valid positive number (> 0)
+ *   2. Other Rate if it is a valid positive number (> 0)
+ *   3. Otherwise 0
+ * Handles numbers, strings, comma/currency formatted amounts (e.g. "75,169", "₹75,169"),
+ * null/undefined/blank/zero.
+ */
+export function resolveEffectivePrice(unitPrice, otherRate) {
+  const u = parseNumberOrZero(unitPrice);
+  if (u > 0) return u;
+  const o = parseNumberOrZero(otherRate);
+  if (o > 0) return o;
+  return 0;
+}
+
 const MONTH_NAMES = {
   jan: 0, january: 0,
   feb: 1, february: 1,
