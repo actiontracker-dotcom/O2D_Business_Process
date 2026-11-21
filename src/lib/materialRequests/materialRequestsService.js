@@ -781,6 +781,8 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
   triggerEmailNotification({
     event: EMAIL_EVENTS.MATERIAL_REQUIRED,
     orderId: normalizedOrderId,
+    previousStage: 'Processing',
+    newStage: 'Material Required',
     recordData: {
       id: mrId,
       customerName: order.customerName || '—',

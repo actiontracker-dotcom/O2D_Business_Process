@@ -339,6 +339,8 @@ async function createOrder(orderId, data) {
   triggerEmailNotification({
     event: EMAIL_EVENTS.ORDER_WON,
     orderId,
+    previousStage: 'Won',
+    newStage: 'Processing',
     recordData: {
       customerName: data.customerName,
       orderNumber: data.orderNumber || data.quotationNo,

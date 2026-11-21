@@ -1,7 +1,7 @@
 /**
- * Durable File-backed Email Queue Engine
- * Stores pending/failed email jobs in '.data/email-queue.json' for cron retries
- * without requiring Google Sheets or external paid queue databases.
+ * Durable File-backed Email Queue & Idempotency Engine
+ * Stores pending, completed, and failed email jobs in '.data/email-queue.json' for cron retries
+ * and persistent multi-instance idempotency deduplication.
  */
 
 import fs from 'node:fs/promises';
@@ -49,15 +49,64 @@ export async function writeEmailQueue(queue) {
   }
 }
 
+/** Checks if a job for the given idempotency key has already been completed or is pending. */
+export async function isJobAlreadyProcessed(id) {
+  if (!id) return false;
+  try {
+    const queue = await readEmailQueue();
+    const existing = queue.find((item) => item.id === id && (item.status === 'completed' || item.status === 'pending'));
+    return Boolean(existing);
+  } catch {
+    return false;
+  }
+}
+
+/** Records a successfully sent email job into disk for persistent idempotency log. */
+export async function recordCompletedJob({ id, event, orderId, recipients, subject, html, text, provider = 'SMTP' }) {
+  try {
+    const queue = await readEmailQueue();
+    const index = queue.findIndex((item) => item.id === id);
+    const now = new Date().toISOString();
+
+    if (index >= 0) {
+      queue[index].status = 'completed';
+      queue[index].sentAt = now;
+      queue[index].updatedAt = now;
+      queue[index].provider = provider;
+    } else {
+      queue.push({
+        id,
+        event,
+        orderId,
+        recipients,
+        subject,
+        html,
+        text: text || '',
+        status: 'completed',
+        attempts: 1,
+        provider,
+        createdAt: now,
+        updatedAt: now,
+        sentAt: now,
+        lastError: '',
+      });
+    }
+
+    await writeEmailQueue(queue);
+  } catch (err) {
+    console.error('[emailQueue] Error recording completed job:', err.message);
+  }
+}
+
 /**
  * Enqueues a failed or pending email job for background retry.
  */
-export async function enqueueEmailJob({ id, event, orderId, recipients, subject, html, error }) {
+export async function enqueueEmailJob({ id, event, orderId, recipients, subject, html, text, error }) {
   try {
     const queue = await readEmailQueue();
 
-    // Idempotency check: prevent duplicate pending jobs for same event + order
-    const existing = queue.find((item) => item.id === id && item.status === 'pending');
+    // Idempotency check: prevent duplicate pending jobs for same id
+    const existing = queue.find((item) => item.id === id && (item.status === 'pending' || item.status === 'completed'));
     if (existing) return existing;
 
     const job = {
@@ -67,6 +116,7 @@ export async function enqueueEmailJob({ id, event, orderId, recipients, subject,
       recipients,
       subject,
       html,
+      text: text || '',
       status: 'pending',
       attempts: 1,
       lastError: error || '',
@@ -86,10 +136,11 @@ export async function enqueueEmailJob({ id, event, orderId, recipients, subject,
 
 /**
  * Cron Processor for pending queue retries.
+ * Secure fail-closed authentication: requires matching CRON_SECRET.
  */
 export async function processPendingEmailQueue({ cronSecret } = {}) {
   const configuredSecret = process.env.CRON_SECRET;
-  if (configuredSecret && cronSecret !== configuredSecret) {
+  if (!configuredSecret || cronSecret !== configuredSecret) {
     throw new Error('Unauthorized: Invalid or missing Cron Secret token.');
   }
 
@@ -119,6 +170,7 @@ export async function processPendingEmailQueue({ cronSecret } = {}) {
         recipients: job.recipients,
         subject: job.subject,
         html: job.html,
+        text: job.text,
       });
 
       if (res.success) {
@@ -147,3 +199,4 @@ export async function processPendingEmailQueue({ cronSecret } = {}) {
     mockMode: getMailConfig().testMode,
   };
 }
+

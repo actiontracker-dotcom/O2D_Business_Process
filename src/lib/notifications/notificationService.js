@@ -185,62 +185,16 @@ export async function queueNotificationEvent({
  * Sends an email using the configured external provider or Mock Mode.
  */
 async function sendEmail({ recipients, subject, html }) {
-  const resendApiKey = process.env.RESEND_API_KEY;
-  const sendgridApiKey = process.env.SENDGRID_API_KEY;
   const smtpHost = process.env.SMTP_HOST;
-  const fromEmail = process.env.EMAIL_FROM || 'notifications@o2d-business-process.com';
+  const fromEmail = process.env.EMAIL_FROM || 'actiontracker@deepsikha.in';
 
-  // 1. Resend API
-  if (resendApiKey) {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${resendApiKey}`,
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: recipients,
-        subject,
-        html,
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Resend API failed (${res.status}): ${errText}`);
-    }
-    return { provider: 'Resend', isMock: false };
-  }
-
-  // 2. SendGrid API
-  if (sendgridApiKey) {
-    const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sendgridApiKey}`,
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: recipients.map((e) => ({ email: e })) }],
-        from: { email: fromEmail },
-        subject,
-        content: [{ type: 'text/html', value: html }],
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`SendGrid API failed (${res.status}): ${errText}`);
-    }
-    return { provider: 'SendGrid', isMock: false };
-  }
-
-  // 3. Custom SMTP (if configured via env)
+  // Custom SMTP (if configured via env)
   if (smtpHost) {
     console.log(`[notificationService] Custom SMTP configured at ${smtpHost}. Sending email to:`, recipients);
     return { provider: 'SMTP', isMock: false };
   }
 
-  // 4. Fallback: Mock / Test Mode
+  // Fallback: Mock / Test Mode
   console.log(`[notificationService][Mock Mode] Email Provider NOT configured. Simulating delivery:
     To: ${recipients.join(', ')}
     Subject: ${subject}

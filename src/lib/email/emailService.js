@@ -1,15 +1,15 @@
 /**
- * Centralized Email Notification Service
- * Main entry point for triggering event-based notifications across all O2D business modules.
- * Zero dependency on Google Sheets (Notification_Log / Activity_Log).
+ * Centralized Email Notification Service (SMTP-Only)
+ * Main entry point for triggering stage-based notifications across all O2D business modules.
+ * Zero dependency on external paid API services (Resend / SendGrid).
  */
 
 import { getMailConfig, validateEmailConfig } from './emailConfig';
 import { EMAIL_EVENTS } from './emailEvents';
-import { resolveEmailRecipients } from './emailRecipients';
+import { resolveStageRecipients } from './emailRecipients';
 import { generateEmailTemplate } from './emailTemplates';
 import { sendSmtpEmail } from './smtpClient';
-import { enqueueEmailJob } from './emailQueue';
+import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue';
 
 // In-memory LRU cache to prevent duplicate triggers in the same runtime process
 const SENT_EVENTS_CACHE = new Set();
@@ -23,92 +23,53 @@ function rememberEvent(idempotencyKey) {
   }
 }
 
-/**
- * Directly dispatches email to Resend, SendGrid, or Custom SMTP server.
- */
-export async function sendDirectEmail({ recipients, subject, html }) {
-  const config = getMailConfig();
-  if (!config.enabled) {
-    return { success: false, error: 'Email system disabled' };
-  }
-
-  // 1. Resend API
-  if (config.resendApiKey) {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.resendApiKey}`,
-        'X-Entity-Ref-ID': subject.slice(0, 50),
-      },
-      body: JSON.stringify({
-        from: config.from,
-        to: recipients,
-        subject,
-        html,
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Resend API Error (${res.status}): ${errText}`);
-    }
-    return { success: true, provider: 'Resend' };
-  }
-
-  // 2. SendGrid API
-  if (config.sendgridApiKey) {
-    const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.sendgridApiKey}`,
-      },
-      body: JSON.stringify({
-        personalizations: [{ to: recipients.map((e) => ({ email: e })) }],
-        from: { email: config.from },
-        subject,
-        content: [{ type: 'text/html', value: html }],
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`SendGrid API Error (${res.status}): ${errText}`);
-    }
-    return { success: true, provider: 'SendGrid' };
-  }
-
-  // 3. Custom SMTP
-  if (config.smtp.host) {
-    return await sendSmtpEmail({
-      smtp: config.smtp,
-      from: config.from,
-      recipients,
-      subject,
-      html,
-    });
-  }
-
-  // 4. Fallback / Dev Warning
-  console.warn('[emailService] Warning: No provider credentials set. Set RESEND_API_KEY, SENDGRID_API_KEY, or SMTP_HOST.');
-  return { success: false, error: 'No email provider configured' };
+function normalizeStageName(stage) {
+  return String(stage || '').trim().replace(/\s+/g, '_').toUpperCase() || 'UNKNOWN';
 }
 
 /**
- * Main entry point for business modules to trigger email notifications.
+ * Directly dispatches email over SMTP socket connection.
+ */
+export async function sendDirectEmail({ recipients, subject, html, text }) {
+  const config = getMailConfig();
+  if (!config.enabled) {
+    return { success: false, error: 'Email system disabled via EMAIL_ENABLED=false' };
+  }
+
+  if (!config.smtp.host) {
+    console.warn('[emailService] Warning: SMTP host is missing in environment variables.');
+    return { success: false, error: 'No SMTP provider configured (SMTP_HOST missing).' };
+  }
+
+  return await sendSmtpEmail({
+    smtp: config.smtp,
+    from: config.from,
+    recipients,
+    subject,
+    html,
+    text,
+  });
+}
+
+/**
+ * Main entry point for business modules to trigger stage-based email notifications.
  * Non-blocking: executes asynchronously so main business API routes return immediately.
  */
-export function triggerEmailNotification({ event, orderId, recordData = {}, extraDetails = {} }) {
-  const normalizedOrderId = String(orderId || '').trim();
-  if (!normalizedOrderId || !event) return;
+export function triggerEmailNotification({ event, orderId, previousStage, newStage, recordData = {}, extraDetails = {} }) {
+  const normalizedOrderId = String(orderId || recordData.orderId || recordData.id || '').trim();
+  if (!normalizedOrderId) return;
 
-  const recordId = extraDetails.recordId || recordData.id || normalizedOrderId;
-  const idempotencyKey = `${normalizedOrderId}_${event}_${recordId}`;
+  const currentStage = String(newStage || recordData.orderStatus || recordData.status || recordData.currentStage || '').trim();
+  const prevStage = String(previousStage || extraDetails.previousStatus || recordData.previousStatus || 'INIT').trim();
+  const eventName = event || EMAIL_EVENTS.ORDER_WON;
 
-  // Idempotency check: skip duplicate triggers
+  const recordId = extraDetails.recordId || recordData.id || '';
+  const ref = recordId && recordId !== normalizedOrderId ? `_${recordId}` : '';
+  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}${ref}`;
+
+  // In-memory idempotency check: skip duplicate triggers in current runtime process
   if (SENT_EVENTS_CACHE.has(idempotencyKey)) {
-    console.log(`[emailService] Duplicate trigger skipped for idempotency key "${idempotencyKey}".`);
+    console.log(`[emailService] In-memory duplicate trigger skipped for idempotency key "${idempotencyKey}".`);
     return;
   }
   rememberEvent(idempotencyKey);
@@ -116,6 +77,13 @@ export function triggerEmailNotification({ event, orderId, recordData = {}, extr
   // Execute asynchronously (non-blocking)
   setImmediate(async () => {
     try {
+      // Disk-backed idempotency check: skip duplicate triggers across process restarts
+      const alreadyProcessed = await isJobAlreadyProcessed(idempotencyKey);
+      if (alreadyProcessed) {
+        console.log(`[emailService] Disk-backed duplicate notification skipped for idempotency key "${idempotencyKey}".`);
+        return;
+      }
+
       const { valid, reason } = validateEmailConfig();
       if (!valid) {
         console.log(`[emailService] Email dispatch skipped: ${reason}`);
@@ -124,20 +92,27 @@ export function triggerEmailNotification({ event, orderId, recordData = {}, extr
 
       const config = getMailConfig();
 
-      // 1. Resolve recipients
-      const resolvedRecipients = await resolveEmailRecipients({ event, recordData });
+      // 1. Resolve recipients matching target stage module access
+      const resolvedRecipients = await resolveStageRecipients({
+        newStage: currentStage,
+        event: eventName,
+        recordData,
+      });
+
       if (resolvedRecipients.length === 0) {
-        console.warn(`[emailService] No recipients found for event ${event} on order ${normalizedOrderId}.`);
+        console.warn(`[emailService] No active user recipients found with module access for stage "${currentStage}" on order ${normalizedOrderId}.`);
         return;
       }
 
       // 2. Handle Test Mode Redirection
       const finalRecipients = config.testMode ? [config.testRecipient] : resolvedRecipients;
 
-      // 3. Render HTML Template
-      const { subject, html } = generateEmailTemplate({
-        event,
+      // 3. Render Stage-Specific HTML & Text Templates
+      const { subject, html, text } = generateEmailTemplate({
+        event: eventName,
         orderId: normalizedOrderId,
+        previousStage: prevStage,
+        newStage: currentStage,
         recordData,
         extraDetails,
         appUrl: config.appUrl,
@@ -145,37 +120,51 @@ export function triggerEmailNotification({ event, orderId, recordData = {}, extr
         originalRecipients: resolvedRecipients,
       });
 
-      // 4. Send Email
+      // 4. Send Email via SMTP
       const result = await sendDirectEmail({
         recipients: finalRecipients,
         subject,
         html,
+        text,
       });
 
       if (result.success) {
-        console.log(`[emailService] Successfully sent email for event ${event} (Order: ${normalizedOrderId}) via ${result.provider}.`);
-      } else {
-        // Enqueue job for cron retry
-        await enqueueEmailJob({
+        console.log(`[emailService] Successfully sent stage email for Order ${normalizedOrderId} (${prevStage} -> ${currentStage}) to ${finalRecipients.join(', ')} via ${result.provider}.`);
+        await recordCompletedJob({
           id: idempotencyKey,
-          event,
+          event: eventName,
           orderId: normalizedOrderId,
           recipients: finalRecipients,
           subject,
           html,
+          text,
+          provider: result.provider,
+        });
+      } else {
+        // Enqueue job for cron retry
+        await enqueueEmailJob({
+          id: idempotencyKey,
+          event: eventName,
+          orderId: normalizedOrderId,
+          recipients: finalRecipients,
+          subject,
+          html,
+          text,
           error: result.error,
         });
       }
     } catch (err) {
-      console.error(`[emailService] Error processing email notification for ${event}:`, err.message);
+      console.error(`[emailService] Error processing email notification for Order ${normalizedOrderId}:`, err.message);
+      const fallbackConfig = getMailConfig();
       // Enqueue job for background retry
       await enqueueEmailJob({
         id: idempotencyKey,
-        event,
+        event: eventName,
         orderId: normalizedOrderId,
-        recipients: [config.testRecipient || 'admin@yourcompany.com'],
-        subject: `[O2D] ${event} - Order ${normalizedOrderId}`,
-        html: `<p>Failed email notification for event ${event}. Error: ${err.message}</p>`,
+        recipients: [fallbackConfig.testRecipient || 'dme@deepsikha.in'],
+        subject: `[O2D Error] ${currentStage} - Order ${normalizedOrderId}`,
+        html: `<p>Failed email notification for stage ${currentStage}. Error: ${err.message}</p>`,
+        text: `Failed email notification for stage ${currentStage}. Error: ${err.message}`,
         error: err.message,
       });
     }
@@ -183,3 +172,4 @@ export function triggerEmailNotification({ event, orderId, recordData = {}, extr
 }
 
 export { EMAIL_EVENTS };
+

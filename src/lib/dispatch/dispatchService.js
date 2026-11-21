@@ -336,9 +336,12 @@ export async function createDispatch(dispatchData, user = 'System') {
   triggerEmailNotification({
     event: EMAIL_EVENTS.DISPATCH_CREATED,
     orderId,
+    previousStage: 'Payment',
+    newStage: 'Dispatch',
     recordData: {
       id: dispatchId,
       dispatchNumber,
+      customerName: order.customerName,
       orderStatus: 'Dispatch',
     },
     extraDetails: { user, recordId: dispatchId },

@@ -21,7 +21,6 @@ function DonutTooltip({ active, payload, total }) {
     </div>
   );
 }
-
 export default function StockStatusDonut({ data }) {
   const total = data.reduce((sum, d) => sum + d.value, 0);
 

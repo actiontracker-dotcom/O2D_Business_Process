@@ -375,8 +375,11 @@ export async function createDelivery(deliveryData, user = 'System') {
   triggerEmailNotification({
     event: EMAIL_EVENTS.DELIVERY_CREATED,
     orderId: dispatch.orderId,
+    previousStage: 'Dispatch',
+    newStage: 'Delivery',
     recordData: {
       id: deliveryId,
+      customerName: dispatch.customerName,
       orderStatus: 'Delivery',
     },
     extraDetails: { user, recordId: deliveryId },
@@ -569,6 +572,8 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
         triggerEmailNotification({
           event: EMAIL_EVENTS.ORDER_DELIVERED,
           orderId,
+          previousStage: 'Delivery',
+          newStage: life.status || 'Delivered',
           recordData: {
             id: deliveryId,
             orderStatus: life.status || 'Delivered',

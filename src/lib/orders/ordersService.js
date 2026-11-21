@@ -833,6 +833,8 @@ async function runWonCustomerSync() {
     triggerEmailNotification({
       event: EMAIL_EVENTS.ORDER_WON,
       orderId,
+      previousStage: 'New',
+      newStage: 'Processing',
       recordData: { orderStatus: 'Processing' },
       extraDetails: { user: 'System Sync' },
     });
@@ -1029,10 +1031,12 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
     },
   });
 
-  if (target === 'Processing' && currentStatus === 'Material Required') {
+  if (currentStatus !== target) {
     triggerEmailNotification({
-      event: EMAIL_EVENTS.MATERIAL_AVAILABLE,
+      event: target === 'Processing' && currentStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
       orderId,
+      previousStage: currentStatus,
+      newStage: target,
       recordData: { orderStatus: target },
       extraDetails: { user, previousStatus: currentStatus },
     });
@@ -1128,10 +1132,12 @@ export async function updateOrder(orderId, updates, user = 'System') {
       },
     });
 
-    if (newStatus === 'Processing' && oldStatus === 'Material Required') {
+    if (newStatus && oldStatus !== newStatus) {
       triggerEmailNotification({
-        event: EMAIL_EVENTS.MATERIAL_AVAILABLE,
+        event: newStatus === 'Processing' && oldStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
         orderId,
+        previousStage: oldStatus,
+        newStage: newStatus,
         recordData: { orderStatus: newStatus },
         extraDetails: { user, previousStatus: oldStatus },
       });

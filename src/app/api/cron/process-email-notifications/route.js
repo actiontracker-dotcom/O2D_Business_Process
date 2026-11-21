@@ -21,8 +21,8 @@ async function handleCronRequest(req) {
     const providedToken = extractCronToken(req);
     const configuredSecret = process.env.CRON_SECRET;
 
-    // If CRON_SECRET is configured, enforce strict authorization check
-    if (configuredSecret && providedToken !== configuredSecret) {
+    // Strict fail-closed authorization check: CRON_SECRET must be configured and match provided token
+    if (!configuredSecret || providedToken !== configuredSecret) {
       return NextResponse.json(
         { success: false, error: 'Unauthorized: Invalid or missing cron secret token.' },
         { status: 401 }
@@ -47,3 +47,4 @@ export async function GET(req) {
 export async function POST(req) {
   return handleCronRequest(req);
 }
+

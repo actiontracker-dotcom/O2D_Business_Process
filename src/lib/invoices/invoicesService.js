@@ -482,6 +482,8 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
   triggerEmailNotification({
     event: EMAIL_EVENTS.INVOICE_CREATED,
     orderId,
+    previousStage: order.orderStatus || 'Processing',
+    newStage: 'Invoice',
     recordData: {
       id: invoiceId,
       invoiceNumber,

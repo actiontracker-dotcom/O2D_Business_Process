@@ -1,9 +1,10 @@
 /**
- * Dynamic Recipient Resolution Engine
- * Resolves active user emails based on Module Access permissions and order assignments.
+ * Dynamic Recipient Resolution Engine (Stage-Based Module Access)
+ * Resolves active user emails based on Target Module Access permissions in Users sheet.
  */
 
 import { listUsers } from '@/lib/users/usersService';
+import { hasModuleAccess } from '@/lib/permissions';
 import { EMAIL_EVENTS } from './emailEvents';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -18,68 +19,59 @@ export function normalizeEmail(email) {
 }
 
 /**
- * Maps email event type to target module access permissions.
+ * Maps new target order stage or email event to target module key.
  */
-function getEventModuleKey(event) {
-  switch (event) {
-    case EMAIL_EVENTS.ORDER_WON:
-    case EMAIL_EVENTS.MATERIAL_AVAILABLE:
+export function getStageTargetModule(newStage, event) {
+  const stage = String(newStage || '').trim();
+  switch (stage) {
+    case 'Processing':
       return 'order';
-    case EMAIL_EVENTS.MATERIAL_REQUIRED:
-      return 'order'; // also matches purchase/inventory users
-    case EMAIL_EVENTS.INVOICE_CREATED:
+    case 'Material Required':
+      return 'materialRequest';
+    case 'Material Available':
+      return 'order';
+    case 'Invoice':
       return 'invoice';
-    case EMAIL_EVENTS.PAYMENT_CREATED:
+    case 'Payment':
       return 'payment';
-    case EMAIL_EVENTS.DISPATCH_CREATED:
+    case 'Dispatch':
       return 'dispatch';
-    case EMAIL_EVENTS.DELIVERY_CREATED:
-    case EMAIL_EVENTS.ORDER_DELIVERED:
+    case 'Delivery':
+    case 'Delivered':
       return 'delivery';
     default:
+      if (event === EMAIL_EVENTS.ORDER_WON || event === EMAIL_EVENTS.MATERIAL_AVAILABLE) return 'order';
+      if (event === EMAIL_EVENTS.MATERIAL_REQUIRED) return 'materialRequest';
+      if (event === EMAIL_EVENTS.INVOICE_CREATED) return 'invoice';
+      if (event === EMAIL_EVENTS.PAYMENT_CREATED) return 'payment';
+      if (event === EMAIL_EVENTS.DISPATCH_CREATED) return 'dispatch';
+      if (event === EMAIL_EVENTS.DELIVERY_CREATED || event === EMAIL_EVENTS.ORDER_DELIVERED) return 'delivery';
       return 'order';
   }
 }
 
 /**
- * Resolves target email addresses for a specific event and order record.
+ * Resolves target active user emails based strictly on target Module Access permissions.
  */
-export async function resolveEmailRecipients({ event, recordData = {} }) {
-  const targetModule = getEventModuleKey(event);
+export async function resolveStageRecipients({ newStage, event, recordData = {} }) {
+  const targetModule = getStageTargetModule(newStage, event);
   const recipientEmails = new Set();
 
   try {
     const users = await listUsers();
-    const activeUsers = (users || []).filter((u) => String(u.status || '').toLowerCase() === 'active');
+    // Filter active users with valid email addresses
+    const activeUsers = (users || []).filter(
+      (u) => String(u.status || '').trim().toLowerCase() === 'active'
+    );
 
     for (const user of activeUsers) {
       const email = normalizeEmail(user.email);
       if (!isValidEmail(email)) continue;
 
-      const role = String(user.role || '').toLowerCase();
-      const access = user.moduleAccess;
-
-      // 1. Admin users always qualify
-      if (role === 'admin' || access === 'all' || access === 'all+user') {
-        recipientEmails.add(email);
-        continue;
-      }
-
-      // 2. Specific module access match
-      if (Array.isArray(access) && access.includes(targetModule)) {
-        recipientEmails.add(email);
-        continue;
-      }
-
-      // 3. Department string match
-      const dept = String(user.department || '').toLowerCase();
-      if (
-        (targetModule === 'order' && (dept.includes('order') || dept.includes('sales'))) ||
-        (targetModule === 'invoice' && (dept.includes('invoice') || dept.includes('account') || dept.includes('billing'))) ||
-        (targetModule === 'payment' && (dept.includes('payment') || dept.includes('account') || dept.includes('finance'))) ||
-        (targetModule === 'dispatch' && (dept.includes('dispatch') || dept.includes('logistics') || dept.includes('shipping'))) ||
-        (targetModule === 'delivery' && (dept.includes('delivery') || dept.includes('logistics')))
-      ) {
+      // Check if user has required module access for target module (e.g. 'order', 'invoice', etc.)
+      // Note: hasModuleAccess evaluates user.moduleAccess ('all', 'all+user', or array including targetModule).
+      // If user's module access does not match, user is not included.
+      if (hasModuleAccess(user, targetModule)) {
         recipientEmails.add(email);
       }
     }
@@ -87,17 +79,9 @@ export async function resolveEmailRecipients({ event, recordData = {} }) {
     console.error('[emailRecipients] Error fetching active users:', err.message);
   }
 
-  // Add assigned salesperson email if present
-  if (recordData.salesPersonEmail && isValidEmail(recordData.salesPersonEmail)) {
-    recipientEmails.add(normalizeEmail(recordData.salesPersonEmail));
-  }
-  if (recordData.createdByEmail && isValidEmail(recordData.createdByEmail)) {
-    recipientEmails.add(normalizeEmail(recordData.createdByEmail));
-  }
-
-  // Fallback to environment notification recipient if no users match
+  // Fallback to environment notification recipient strictly if zero active user emails were resolved
   if (recipientEmails.size === 0) {
-    const fallbackEnv = process.env.NOTIFICATION_FALLBACK_EMAIL || process.env.FALLBACK_NOTIFICATION_EMAIL || process.env.DEFAULT_NOTIFICATION_EMAIL;
+    const fallbackEnv = process.env.NOTIFICATION_FALLBACK_EMAIL || process.env.FALLBACK_NOTIFICATION_EMAIL || process.env.DEFAULT_NOTIFICATION_EMAIL || 'dme@deepsikha.in';
     if (fallbackEnv) {
       for (const raw of fallbackEnv.split(',')) {
         const e = normalizeEmail(raw);
@@ -108,3 +92,10 @@ export async function resolveEmailRecipients({ event, recordData = {} }) {
 
   return Array.from(recipientEmails);
 }
+
+/** Legacy wrapper for backward compatibility */
+export async function resolveEmailRecipients({ event, recordData = {} }) {
+  const newStage = recordData.orderStatus || recordData.newStatus || recordData.status || '';
+  return resolveStageRecipients({ newStage, event, recordData });
+}
+

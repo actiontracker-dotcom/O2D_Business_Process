@@ -535,6 +535,8 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
   triggerEmailNotification({
     event: EMAIL_EVENTS.PAYMENT_CREATED,
     orderId: invoice.orderId,
+    previousStage: 'Invoice',
+    newStage: 'Payment',
     recordData: {
       id: paymentId,
       invoiceNumber: invoice.invoiceNumber,
