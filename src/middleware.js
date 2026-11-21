@@ -107,19 +107,27 @@ export async function middleware(request) {
   if (!session) {
     // For API routes, return 401 JSON instead of redirect
     if (pathname.startsWith('/api/')) {
-      return NextResponse.json(
+      const res = NextResponse.json(
         { error: 'Authentication required.' },
         { status: 401 }
       );
+      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      return res;
     }
 
     // For page routes, redirect to login with return URL
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('redirect', pathname);
-    return NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(loginUrl);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    return res;
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  response.headers.set('Pragma', 'no-cache');
+  response.headers.set('Expires', '0');
+  return response;
 }
 
 export const config = {

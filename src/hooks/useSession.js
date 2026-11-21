@@ -4,9 +4,12 @@ import { useEffect, useState, useCallback, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 
 /**
- * Shared client-side session state.
+ * Shared client-side session state & multi-tab logout synchronization.
  */
 const SESSION_TTL_MS = 30 * 1000;
+const AUTH_CHANNEL_NAME = 'o2d_auth_channel';
+const LOGOUT_STORAGE_KEY = 'o2d_logout_event';
+
 let cachedUser = null; // last authenticated user
 let cachedExpiresAt = null; // session expiration timestamp (ms)
 let cachedAt = 0; // timestamp of cachedUser
@@ -93,6 +96,38 @@ function loadSession({ force = false, supersede = false } = {}) {
   return startRequest();
 }
 
+/** Clears protected UI filter states from sessionStorage (e.g. O2D_STATE_orders). */
+function clearProtectedSessionStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key && (key.startsWith('O2D_STATE_') || key.startsWith('o2d_'))) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+/** Broadcasts logout event across all open browser tabs/windows. */
+function broadcastLogout() {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+      channel.postMessage({ type: 'LOGOUT', timestamp: Date.now() });
+      channel.close();
+    }
+    localStorage.setItem(LOGOUT_STORAGE_KEY, String(Date.now()));
+  } catch {
+    // Fallback if broadcast/localStorage blocked
+  }
+}
+
 function clearSessionCache() {
   requestEpoch += 1;
   cachedUser = null;
@@ -123,12 +158,14 @@ export function useSession() {
     } catch {
       // Local auth state must be cleared even when the API call fails.
     } finally {
+      clearProtectedSessionStorage();
       clearSessionCache();
+      broadcastLogout();
       setLoading(false);
       try {
-        await router.replace('/login');
+        window.location.href = '/login';
       } catch {
-        // Ignore navigation errors
+        router.replace('/login');
       }
     }
   }, [router]);
@@ -158,12 +195,43 @@ export function useSession() {
     }
 
     const revalidate = () => settle(loadSession({ force: true }));
+
     const handlePageShow = (event) => {
       if (event.persisted) revalidate();
     };
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') revalidate();
     };
+
+    // Multi-tab logout listener
+    let channel = null;
+    let handleStorageEvent = null;
+
+    if (typeof window !== 'undefined') {
+      if ('BroadcastChannel' in window) {
+        try {
+          channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+          channel.onmessage = (event) => {
+            if (event?.data?.type === 'LOGOUT') {
+              clearProtectedSessionStorage();
+              clearSessionCache();
+              revalidate();
+            }
+          };
+        } catch {}
+      }
+
+      handleStorageEvent = (event) => {
+        if (event.key === LOGOUT_STORAGE_KEY) {
+          clearProtectedSessionStorage();
+          clearSessionCache();
+          revalidate();
+        }
+      };
+
+      window.addEventListener('storage', handleStorageEvent);
+    }
 
     window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -171,6 +239,14 @@ export function useSession() {
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {}
+      }
+      if (handleStorageEvent) {
+        window.removeEventListener('storage', handleStorageEvent);
+      }
       window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -187,3 +263,4 @@ export function useSession() {
     logout,
   };
 }
+
