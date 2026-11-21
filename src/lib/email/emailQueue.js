@@ -6,7 +6,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getMailConfig } from './emailConfig';
+import { getMailConfig } from './emailConfig.js';
 
 const QUEUE_DIR = path.join(process.cwd(), '.data');
 const QUEUE_FILE = path.join(QUEUE_DIR, 'email-queue.json');

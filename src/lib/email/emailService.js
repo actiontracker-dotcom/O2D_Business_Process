@@ -4,12 +4,12 @@
  * Zero dependency on external paid API services (Resend / SendGrid).
  */
 
-import { getMailConfig, validateEmailConfig } from './emailConfig';
-import { EMAIL_EVENTS } from './emailEvents';
-import { resolveStageRecipients } from './emailRecipients';
-import { generateEmailTemplate } from './emailTemplates';
-import { sendSmtpEmail } from './smtpClient';
-import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue';
+import { getMailConfig, validateEmailConfig } from './emailConfig.js';
+import { EMAIL_EVENTS } from './emailEvents.js';
+import { resolveStageRecipients } from './emailRecipients.js';
+import { generateEmailTemplate } from './emailTemplates.js';
+import { sendSmtpEmail } from './smtpClient.js';
+import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue.js';
 
 // In-memory LRU cache to prevent duplicate triggers in the same runtime process
 const SENT_EVENTS_CACHE = new Set();

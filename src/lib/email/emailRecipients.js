@@ -5,7 +5,7 @@
 
 import { listUsers } from '@/lib/users/usersService';
 import { hasModuleAccess } from '@/lib/permissions';
-import { EMAIL_EVENTS } from './emailEvents';
+import { EMAIL_EVENTS } from './emailEvents.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

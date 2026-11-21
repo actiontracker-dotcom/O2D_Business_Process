@@ -3,7 +3,7 @@
  * Constructs responsive HTML and plain-text templates for all O2D stage transition events.
  */
 
-import { EVENT_METADATA } from './emailEvents';
+import { EVENT_METADATA } from './emailEvents.js';
 
 function escapeHtml(str) {
   if (str === undefined || str === null) return '';

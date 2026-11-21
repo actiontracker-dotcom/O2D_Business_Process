@@ -25,7 +25,7 @@ export async function authenticateUser(emailOrUsername, password) {
     return { user: null, error: 'Invalid email ID or password.' };
   }
 
-  if (user.status !== 'Active') {
+  if (String(user.status || '').trim().toLowerCase() !== 'active') {
     return { user: null, error: 'Your account is inactive. Please contact an administrator.' };
   }
 

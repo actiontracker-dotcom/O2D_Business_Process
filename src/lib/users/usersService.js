@@ -100,7 +100,7 @@ function toSafeUser(user) {
  *     return await bcrypt.compare(inputPassword, storedPasswordHash);
  */
 export async function verifyPassword(inputPassword, storedPasswordHash) {
-  return inputPassword === storedPasswordHash;
+  return String(inputPassword || '').trim() === String(storedPasswordHash || '').trim();
 }
 
 /**
@@ -148,7 +148,8 @@ export async function findUserByEmailOrUsername(identifier) {
   const rows = await findRows(SHEET, (r) => {
     const email = String(r['Email'] || '').trim().toLowerCase();
     const username = String(r['Username'] || '').trim().toLowerCase();
-    return email === target || username === target;
+    const fullName = String(r['Full Name'] || '').trim().toLowerCase();
+    return email === target || username === target || fullName === target;
   });
   if (rows.length === 0) return null;
   return normalizeUser(rows[0]);
