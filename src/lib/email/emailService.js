@@ -10,6 +10,7 @@ import { resolveStageRecipients } from './emailRecipients.js';
 import { generateEmailTemplate } from './emailTemplates.js';
 import { sendSmtpEmail } from './smtpClient.js';
 import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue.js';
+import { getOrderById, getOrderItems } from '../orders/ordersService.js';
 
 // In-memory LRU cache to prevent duplicate triggers in the same runtime process
 const SENT_EVENTS_CACHE = new Set();
@@ -92,11 +93,33 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
 
       const config = getMailConfig();
 
+      // Fetch complete order details and order items
+      let fetchedOrder = null;
+      try {
+        fetchedOrder = await getOrderById(normalizedOrderId, { fresh: false });
+      } catch (err) {
+        console.warn(`[emailService] Could not fetch order record for ${normalizedOrderId}:`, err.message);
+      }
+
+      let fetchedItems = [];
+      try {
+        fetchedItems = await getOrderItems(normalizedOrderId, { fresh: false });
+      } catch (err) {
+        console.warn(`[emailService] Could not fetch order items for ${normalizedOrderId}:`, err.message);
+      }
+
+      const mergedRecordData = {
+        ...(fetchedOrder || {}),
+        ...recordData,
+        customerName: recordData.customerName || recordData.CustomerName || fetchedOrder?.customerName || fetchedOrder?.['Customer Name'] || '',
+        totalOrderAmount: recordData.totalOrderAmount || recordData.totalInvoiceAmount || recordData.orderValue || fetchedOrder?.totalOrderAmount || fetchedOrder?.orderValue || 0,
+      };
+
       // 1. Resolve recipients matching target stage module access
       const resolvedRecipients = await resolveStageRecipients({
         newStage: currentStage,
         event: eventName,
-        recordData,
+        recordData: mergedRecordData,
       });
 
       if (resolvedRecipients.length === 0) {
@@ -113,8 +136,9 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
         orderId: normalizedOrderId,
         previousStage: prevStage,
         newStage: currentStage,
-        recordData,
+        recordData: mergedRecordData,
         extraDetails,
+        orderItems: fetchedItems,
         appUrl: config.appUrl,
         isTestMode: config.testMode,
         originalRecipients: resolvedRecipients,
