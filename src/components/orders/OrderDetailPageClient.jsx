@@ -941,72 +941,132 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
             )}
 
             {/* Dedicated Dispatch Details Section */}
-            {dispatch && (
-              <div className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 dark:border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Truck size={18} className="text-indigo-600 dark:text-indigo-400" />
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dispatch & Shipment Details</h2>
-                  </div>
-                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', dispatch.dispatchStatus === 'Completed' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
-                    {dispatch.dispatchStatus || 'Pending'}
-                  </span>
+            <div className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Truck size={18} className="text-indigo-600 dark:text-indigo-400" />
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dispatch & Shipment Details</h2>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-indigo-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-indigo-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch ID / No</span>
-                    <span className="font-bold text-indigo-900 dark:text-indigo-300 font-mono">{dispatch.dispatchNumber || dispatch.dispatchId}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Dispatch Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(dispatch.dispatchDate) || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Transporter Name</span>
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">{dispatch.transporter || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">LR Number / Waybill</span>
-                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{dispatch.lrNumber || '—'}</span>
-                  </div>
-                </div>
+                <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', (dispatch?.dispatchStatus === 'Completed' || (dispatchesList && dispatchesList.some(d => d.dispatchStatus === 'Completed'))) ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+                  {dispatch?.dispatchStatus || (dispatchesList && dispatchesList[0]?.dispatchStatus) || 'Pending'}
+                </span>
               </div>
-            )}
+
+              {dispatchesList && dispatchesList.length > 0 ? (
+                <div className="space-y-3">
+                  {dispatchesList.map((disp, idx) => (
+                    <div key={disp.dispatchId || idx} className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-indigo-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-indigo-100 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Dispatch ID / No</span>
+                        <span className="font-bold text-indigo-900 dark:text-indigo-300 font-mono">{disp.dispatchNumber || disp.dispatchId}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Dispatch Date</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(disp.dispatchDate) || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Transporter Name</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{disp.transporter || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">LR Number / Waybill</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">{disp.lrNumber || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Vehicle Number</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{disp.vehicleNumber || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Dispatch Qty</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{disp.dispatchQty ? formatNumber(disp.dispatchQty) : '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Dispatch Address</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{disp.dispatchAddress || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Prepared / Approved By</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{disp.preparedBy || disp.approvedBy || '—'}</span>
+                      </div>
+                      {disp.remark && (
+                        <div className="sm:col-span-4 border-t border-indigo-100 dark:border-slate-800 pt-2 mt-1">
+                          <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
+                          <p className="text-slate-700 dark:text-slate-300 italic">{disp.remark}</p>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400 italic">No dispatch record generated yet.</p>
+              )}
+            </div>
 
             {/* Dedicated Delivery & POD Details Section */}
-            {delivery && (
-              <div className="rounded-xl border border-teal-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 dark:border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <PackageCheck size={18} className="text-teal-600 dark:text-teal-400" />
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Delivery & Proof of Delivery (POD)</h2>
-                  </div>
-                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', delivery.deliveryStatus === 'Completed' || delivery.deliveryStatus === 'Verified' ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
-                    {delivery.deliveryStatus || 'Pending'}
-                  </span>
+            <div className="rounded-xl border border-teal-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <PackageCheck size={18} className="text-teal-600 dark:text-teal-400" />
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Delivery & Proof of Delivery (POD)</h2>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-teal-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-teal-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Delivery ID</span>
-                    <span className="font-bold text-teal-900 dark:text-teal-300 font-mono">{delivery.deliveryId}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Delivery Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(delivery.deliveryDate) || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Received By</span>
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">{delivery.receivedBy || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Receiver Contact</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{delivery.receiverContact || '—'}</span>
-                  </div>
-                </div>
+                <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', (delivery?.deliveryStatus === 'Completed' || delivery?.deliveryStatus === 'Verified' || (deliveriesList && deliveriesList.some(d => d.deliveryStatus === 'Completed' || d.deliveryStatus === 'Verified'))) ? 'bg-teal-50 text-teal-700 ring-teal-200' : 'bg-amber-50 text-amber-700 ring-amber-200')}>
+                  {delivery?.deliveryStatus || (deliveriesList && deliveriesList[0]?.deliveryStatus) || 'Pending'}
+                </span>
               </div>
-            )}
+
+              {deliveriesList && deliveriesList.length > 0 ? (
+                <div className="space-y-3">
+                  {deliveriesList.map((del, idx) => (
+                    <div key={del.deliveryId || idx} className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-teal-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-teal-100 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Delivery ID</span>
+                        <span className="font-bold text-teal-900 dark:text-teal-300 font-mono">{del.deliveryId}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Delivery Date</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(del.deliveryDate) || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Received By</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{del.receivedBy || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Receiver Contact</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{del.receiverContact || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">POD Number</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{del.podNumber || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">POD Document</span>
+                        {del.podFile ? (
+                          <a href={del.podFile} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline font-medium">View File</a>
+                        ) : (
+                          <span className="text-slate-400 font-medium">—</span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{del.verifiedBy || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Status</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{del.deliveryStatus || '—'}</span>
+                      </div>
+                      {(del.deliveryRemark || del.remark) && (
+                        <div className="sm:col-span-4 border-t border-teal-100 dark:border-slate-800 pt-2 mt-1">
+                          <span className="text-slate-500 dark:text-slate-400 block">Delivery Remark</span>
+                          <p className="text-slate-700 dark:text-slate-300 italic">{del.deliveryRemark || del.remark}</p>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400 italic">No delivery record generated yet. Record will be updated upon receipt of goods.</p>
+              )}
+            </div>
           </div>
 
           {/* Right Side Column (1 col): Related Documents + Timeline */}

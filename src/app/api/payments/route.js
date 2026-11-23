@@ -60,7 +60,7 @@ export async function POST(request) {
       return jsonError('paymentAmount must be greater than zero.', 400);
     }
 
-    const user = session.sub || session.username || 'Admin';
+    const user = session.fullName || session.username || session.sub || 'Admin';
     const result = await createPayment(invoiceId, {
       paymentAmount,
       paymentDate,

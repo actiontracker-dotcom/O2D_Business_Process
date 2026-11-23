@@ -26,7 +26,8 @@ export async function POST(request, { params }) {
       remark = body?.remark;
     } catch { /* empty body ok */ }
 
-    const result = await verifyPayment(paymentId, session.sub || session.username || 'Admin', { remark });
+    const user = session.fullName || session.username || session.sub || 'Admin';
+    const result = await verifyPayment(paymentId, user, { remark });
     if (!result.success) {
       return jsonError(result.error, 400);
     }

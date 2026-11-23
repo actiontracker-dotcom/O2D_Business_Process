@@ -15,6 +15,7 @@ import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
 import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
 import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
+import { listUsers } from '@/lib/users/usersService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
 // Never reorders or rewrites existing columns — see ensureColumns.
@@ -340,12 +341,12 @@ export async function getOrders({ status } = {}) {
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
   const [queryResult, allOrdersRows, invoiceRows, paymentRows] = await Promise.all([
-    queryOrders({ status }),
+    queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
     getRows(SHEET_NAMES.INVOICES).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
   ]);
-  const { list, totalShortFor } = queryResult;
+  const { list: allOrdersList, totalShortFor } = queryResult;
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
 
   const getCustomerOutstanding = await buildCustomerOutstandingCalculator({
@@ -354,9 +355,8 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     paymentRows,
   });
 
-  // Apply search + date filters on the status-filtered list. Filtering happens
-  // before pagination so only matching records are counted and sliced.
-  const filtered = list.filter((row) => {
+  // Base filtering for non-status filters (search, customer, salesPerson, division, orderStatus, priority, dateRange)
+  const baseFiltered = allOrdersList.filter((row) => {
     if (search) {
       const term = String(search).trim().toLowerCase();
       if (term) {
@@ -410,6 +410,99 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     return true;
   });
 
+  // Compute live counts across all stages
+  const stageCounts = {
+    'Active Orders': 0,
+    'All Orders': baseFiltered.length,
+    'All Orders (History)': 0,
+    'Processing': 0,
+    'Material Required': 0,
+    'Material Available': 0,
+    'Invoice': 0,
+    'Payment': 0,
+    'Dispatch': 0,
+    'Delivery': 0,
+    'Delivered': 0,
+    'Cancelled': 0,
+    'Closed': 0,
+  };
+
+  for (const row of baseFiltered) {
+    const st = parseText(row['Order Status']).trim().toLowerCase();
+    const shortQty = totalShortFor(row);
+
+    if ((st === 'processing' || st === 'material available' || st === 'won') && shortQty === 0) {
+      stageCounts['Active Orders']++;
+    }
+
+    if (st === 'delivered' || st === 'closed' || st === 'cancelled') {
+      stageCounts['All Orders (History)']++;
+    }
+
+    if (st === 'processing' || (st === 'won' && shortQty === 0)) {
+      stageCounts['Processing']++;
+    }
+
+    if ((st === 'material required' || shortQty > 0) && !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st)) {
+      stageCounts['Material Required']++;
+    }
+
+    if ((st === 'material available' || st === 'processing' || st === 'won') && shortQty === 0) {
+      stageCounts['Material Available']++;
+    }
+
+    if (st === 'invoice') stageCounts['Invoice']++;
+    if (st === 'payment') stageCounts['Payment']++;
+    if (st === 'dispatch') stageCounts['Dispatch']++;
+    if (st === 'delivery') stageCounts['Delivery']++;
+    if (st === 'delivered') stageCounts['Delivered']++;
+    if (st === 'cancelled') stageCounts['Cancelled']++;
+    if (st === 'closed') stageCounts['Closed']++;
+  }
+
+  // Filter by requested status
+  let filtered = baseFiltered;
+  if (status) {
+    const wanted = parseText(status).trim().toLowerCase();
+    if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+      });
+    } else if (wanted === 'all orders (history)' || wanted === 'history' || wanted === 'archive' || wanted === 'all_archive') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return st === 'delivered' || st === 'closed' || st === 'cancelled';
+      });
+    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'any' || wanted === 'unfiltered') {
+      // Keep all
+    } else if (wanted === 'material required' || wanted === 'mr') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'material required' || totalShortFor(row) > 0) &&
+          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st);
+      });
+    } else if (wanted === 'material available' || wanted === 'available') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'material available' || st === 'processing' || st === 'won') && totalShortFor(row) === 0;
+      });
+    } else if (wanted === 'processing') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        return (st === 'processing' || st === 'won');
+      });
+    } else {
+      filtered = baseFiltered.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
+    }
+  } else {
+    // Default active view: return active processing orders with full stock available
+    filtered = baseFiltered.filter((row) => {
+      const st = parseText(row['Order Status']).trim().toLowerCase();
+      return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+    });
+  }
+
   const total = filtered.length;
   const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
@@ -461,10 +554,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   });
 
   // Extract filter options from the list
-  const customers = [...new Set(list.map((row) => parseText(row['Customer Name'])).filter(Boolean))];
-  const divisions = [...new Set(list.map((row) => parseText(row['Division'])).filter(Boolean))];
-  const salesPersons = [...new Set(list.map((row) => parseText(row['Sales Person'])).filter(Boolean))];
-  const priorities = [...new Set(list.map((row) => parseText(row['Priority'])).filter(Boolean))];
+  const customers = [...new Set(allOrdersList.map((row) => parseText(row['Customer Name'])).filter(Boolean))].sort();
+  const divisions = [...new Set(allOrdersList.map((row) => parseText(row['Division'])).filter(Boolean))].sort();
+  const salesPersons = [...new Set(allOrdersList.map((row) => parseText(row['Sales Person'])).filter(Boolean))].sort();
+  const priorities = [...new Set(allOrdersList.map((row) => parseText(row['Priority'])).filter(Boolean))].sort();
 
   const deliveredCount = filtered.filter((r) =>
     ['delivered', 'closed', 'completed'].includes(parseText(r['Order Status']).trim().toLowerCase())
@@ -481,6 +574,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   return {
     data,
     total,
+    stageCounts,
     summary: {
       totalCount: total,
       deliveredCount,
@@ -1616,6 +1710,24 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     }
   } /* else: MR sheet unavailable */
 
+  // Load user map to resolve User IDs (e.g. USR-20261017-0007) to User Full Names
+  const users = await listUsers().catch(() => []);
+  const userMap = new Map();
+  for (const u of users) {
+    const name = u.fullName || u.username || u.userId;
+    if (u.userId) userMap.set(String(u.userId).trim().toLowerCase(), name);
+    if (u.username) userMap.set(String(u.username).trim().toLowerCase(), name);
+    if (u.email) userMap.set(String(u.email).trim().toLowerCase(), name);
+  }
+
+  const resolveUserName = (raw) => {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    if (!trimmed) return '';
+    const mapped = userMap.get(trimmed.toLowerCase());
+    return mapped || trimmed;
+  };
+
   let payments = [];
   let payment = null;
   if (paymentRows) {
@@ -1633,7 +1745,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       transactionReference: parseText(row['Transaction Reference']),
       bank: parseText(row['Bank']),
       paymentStatus: parseText(row['Payment Status']) || 'Pending',
-      verifiedBy: parseText(row['Verified By']),
+      verifiedBy: resolveUserName(parseText(row['Verified By'])),
       verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
       remark: parseText(row['Remark']),
     }));
@@ -1660,8 +1772,8 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
       dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
       dispatchAddress: parseText(row['Dispatch Address']),
-      preparedBy: parseText(row['Prepared By']),
-      approvedBy: parseText(row['Approved By']),
+      preparedBy: resolveUserName(parseText(row['Prepared By'])),
+      approvedBy: resolveUserName(parseText(row['Approved By'])),
       remark: parseText(row['Remark']),
     }));
     if (dispatches.length > 0) {
@@ -1680,13 +1792,13 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       orderId,
       dispatchId: parseText(row['Dispatch ID']),
       deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
-      receivedBy: parseText(row['Received By']),
+      receivedBy: resolveUserName(parseText(row['Received By'])),
       receiverContact: parseText(row['Receiver Contact']),
       podNumber: parseText(row['POD Number']),
       podFile: parseText(row['POD File']),
       deliveryStatus: parseText(row['Delivery Status']) || 'Pending',
       deliveryRemark: parseText(row['Delivery Remark']),
-      verifiedBy: parseText(row['Verified By']),
+      verifiedBy: resolveUserName(parseText(row['Verified By'])),
       verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
     }));
     if (deliveries.length > 0) {

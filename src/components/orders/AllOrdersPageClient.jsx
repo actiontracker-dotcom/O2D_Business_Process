@@ -236,24 +236,43 @@ export default function AllOrdersPageClient() {
         </div>
       </div>
 
-      {/* Tabs */}
+      {/* Tabs with Counts */}
       <div className="border-b border-slate-200">
-        <nav className="-mb-px flex space-x-6 overflow-x-auto">
+        <nav className="-mb-px flex space-x-4 overflow-x-auto">
           {STATUS_TABS.map((tab) => {
             const active = activeTab === tab;
+            const count = tab === 'All Orders'
+              ? archiveSummary?.totalCount
+              : tab === 'Delivered'
+                ? archiveSummary?.deliveredCount
+                : tab === 'Cancelled'
+                  ? archiveSummary?.cancelledCount
+                  : null;
             return (
               <button
                 key={tab}
                 type="button"
                 onClick={() => handleTabChange(tab)}
                 className={cn(
-                  'whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors',
+                  'flex items-center gap-2 whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors cursor-pointer',
                   active
                     ? 'border-blue-600 text-blue-600 font-semibold'
                     : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
                 )}
               >
-                {tab}
+                <span>{tab}</span>
+                {count !== undefined && count !== null && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset',
+                      active
+                        ? 'bg-blue-100 text-blue-700 ring-blue-300'
+                        : 'bg-slate-100 text-slate-600 ring-slate-200'
+                    )}
+                  >
+                    {formatNumber(count)}
+                  </span>
+                )}
               </button>
             );
           })}

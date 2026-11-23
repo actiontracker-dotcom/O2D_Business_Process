@@ -19,7 +19,7 @@ import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 
 // Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['Active Orders', 'All Orders (History)', ...LIFECYCLE_TABS];
+const STATUS_TABS = ['Active Orders', 'Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Cancelled', 'Closed', 'All Orders (History)'];
 
 // ---------------------------------------------------------------------------
 // Date helpers (ISO YYYY-MM-DD <-> DD-MM-YYYY display)
@@ -112,6 +112,7 @@ export default function OrdersPageClient() {
   const [activeTab, setActiveTab] = useState('Active Orders');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
+  const [stageCounts, setStageCounts] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
   const [outstandingModalData, setOutstandingModalData] = useState(null);
 
@@ -242,6 +243,9 @@ export default function OrdersPageClient() {
       if (seq !== reqSeqRef.current) return;
       setOrders(json.data || []);
       setPagination(json.pagination || null);
+      if (json.stageCounts) {
+        setStageCounts(json.stageCounts);
+      }
       if (json.filterOptions) {
         setFilterOptions({
           customers: json.filterOptions.customers || [],
@@ -799,6 +803,61 @@ export default function OrdersPageClient() {
         </div>
       )}
 
+      {/* Top Stage Navigation Cards / Tabs with Live Order Counts */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <div className="flex items-center gap-2">
+            <Package className="w-4 h-4 text-blue-600" />
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Order Stage Overview
+            </span>
+          </div>
+          {stageCounts && (
+            <span className="text-xs font-medium text-slate-500">
+              Total Orders: <strong className="text-slate-900 font-bold">{formatNumber(stageCounts['All Orders'] || 0)}</strong>
+            </span>
+          )}
+        </div>
+
+        <nav className="-mb-px flex space-x-2 overflow-x-auto pb-1.5 pt-1 scrollbar-none" aria-label="Order Stages">
+          {STATUS_TABS.map((tab) => {
+            const active = activeTab === tab;
+            const count = stageCounts ? (stageCounts[tab] ?? 0) : null;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab);
+                  setPage(1);
+                  loadOrders(1, tab);
+                }}
+                className={cn(
+                  'flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer border',
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
+                )}
+              >
+                <span>{tab}</span>
+                {count !== null && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset',
+                      active
+                        ? 'bg-white text-blue-600 ring-white/20'
+                        : 'bg-white text-slate-700 ring-slate-200'
+                    )}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
       <CommonFilterBar
         stageTitle="Order Processing Stage"
         search={search}
@@ -831,7 +890,7 @@ export default function OrdersPageClient() {
         <div className="table-shell">
           <EmptyState
             title="No orders found"
-            description="Orders currently in processing stage will appear here."
+            description={`Orders currently in ${activeTab} stage will appear here.`}
           />
         </div>
       ) : (
