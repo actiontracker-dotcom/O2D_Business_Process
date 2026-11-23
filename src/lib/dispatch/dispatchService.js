@@ -195,8 +195,14 @@ export async function getDispatchesPage({ status, search, customer, transporter,
 }
 
 export async function getDispatch(dispatchId) {
+  if (!dispatchId) return null;
+  const target = String(dispatchId).trim().toLowerCase();
   const rows = await getRows(SHEET_NAMES.DISPATCH);
-  const row = rows.find((r) => parseText(r['Dispatch ID']) === dispatchId);
+  const row = rows.find((r) => {
+    const id = parseText(r['Dispatch ID']).toLowerCase();
+    const num = parseText(r['Dispatch Number']).toLowerCase();
+    return id === target || num === target;
+  });
   if (!row) return null;
   const orderId = parseText(row['Order ID']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
@@ -362,6 +368,7 @@ export async function createDispatch(dispatchData, user = 'System') {
 export async function updateDispatch(dispatchId, updates, user = 'System') {
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.DISPATCH, { forceRefresh: true });
 
+  const target = String(dispatchId || '').trim().toLowerCase();
   let rowIndex = -1;
   let oldStatus = '';
   for (let i = 0; i < dataRows.length; i++) {
@@ -369,7 +376,9 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
     headerIndex.forEach(({ colIndex, original }) => {
       rowObj[original] = dataRows[i][colIndex];
     });
-    if (parseText(rowObj['Dispatch ID']) === dispatchId) {
+    const id = parseText(rowObj['Dispatch ID']).toLowerCase();
+    const num = parseText(rowObj['Dispatch Number']).toLowerCase();
+    if (id === target || num === target) {
       rowIndex = i;
       oldStatus = parseText(rowObj['Dispatch Status']) || '';
       break;

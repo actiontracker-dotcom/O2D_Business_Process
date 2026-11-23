@@ -429,8 +429,14 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
 }
 
 export async function getPayment(paymentId) {
+  if (!paymentId) return null;
+  const target = String(paymentId).trim().toLowerCase();
   const rows = await getRows(SHEET_NAMES.PAYMENTS);
-  const row = rows.find((r) => parseText(r['Payment ID']) === paymentId);
+  const row = rows.find((r) => {
+    const id = parseText(r['Payment ID']).toLowerCase();
+    const ref = parseText(r['Transaction Reference']).toLowerCase();
+    return id === target || ref === target;
+  });
   if (!row) return null;
   const orderId = parseText(row['Order ID']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);

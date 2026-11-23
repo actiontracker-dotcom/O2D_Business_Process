@@ -219,8 +219,14 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
 }
 
 export async function getDelivery(deliveryId) {
+  if (!deliveryId) return null;
+  const target = String(deliveryId).trim().toLowerCase();
   const rows = await getRows(SHEET_NAMES.DELIVERY);
-  const row = rows.find((r) => parseText(r['Delivery ID']) === deliveryId);
+  const row = rows.find((r) => {
+    const id = parseText(r['Delivery ID']).toLowerCase();
+    const num = parseText(r['Delivery Number']).toLowerCase();
+    return id === target || num === target;
+  });
   if (!row) return null;
   const orderId = parseText(row['Order ID']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);

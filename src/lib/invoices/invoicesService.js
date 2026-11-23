@@ -231,8 +231,14 @@ export async function getInvoicesPage({ status, search, customer, invoiceStatus,
 }
 
 export async function getInvoice(invoiceId) {
+  if (!invoiceId) return null;
+  const target = String(invoiceId).trim().toLowerCase();
   const rows = await getRows(SHEET_NAMES.INVOICES);
-  const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
+  const row = rows.find((r) => {
+    const id = parseText(r['Invoice ID']).toLowerCase();
+    const num = parseText(r['Invoice Number']).toLowerCase();
+    return id === target || num === target;
+  });
   if (!row) return null;
   const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])].filter(Boolean));
   return serializeInvoice(row, lifecycleMap, customerMap);
