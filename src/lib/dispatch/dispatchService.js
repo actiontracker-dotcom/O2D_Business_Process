@@ -500,3 +500,59 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
 
   return { success: true, dispatchId };
 }
+
+export async function moveToDelivery(dispatchId, user = 'Admin') {
+  const dispatchObj = await getDispatch(dispatchId);
+  if (!dispatchObj) {
+    return { success: false, error: 'Dispatch record not found' };
+  }
+
+  const orderId = dispatchObj.orderId;
+  if (!orderId) {
+    return { success: false, error: 'Order ID is missing on this dispatch record' };
+  }
+
+  // Idempotently advance Order lifecycle -> Delivery
+  try {
+    const orderRows = await getRows(SHEET_NAMES.ORDERS);
+    const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
+    const currentOrderStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'])) : '';
+
+    if (currentOrderStatus !== LIFECYCLE.DELIVERY && currentOrderStatus !== LIFECYCLE.DELIVERED && currentOrderStatus !== LIFECYCLE.CLOSED) {
+      await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user, { force: true });
+    }
+  } catch (err) {
+    console.warn('[dispatch] Could not set order lifecycle to Delivery:', err.message);
+  }
+
+  // Idempotently create Delivery record
+  let deliveryId = '';
+  try {
+    const existingList = await getDeliveries({ dispatchId: dispatchObj.dispatchId });
+    if (existingList.length === 0) {
+      const createRes = await createDelivery({ dispatchId: dispatchObj.dispatchId }, user);
+      if (createRes && createRes.deliveryId) {
+        deliveryId = createRes.deliveryId;
+      }
+    } else {
+      deliveryId = existingList[0].deliveryId;
+    }
+  } catch (err) {
+    console.warn('[dispatch] Could not create Delivery record:', err.message);
+  }
+
+  logActivity({
+    type: 'Order Moved to Delivery',
+    user,
+    message: `Order ${orderId} moved to Delivery stage from Dispatch ${dispatchObj.dispatchId}`,
+    meta: { entityType: 'Dispatch', department: 'Dispatch', entityId: dispatchObj.dispatchId, orderId, deliveryId },
+  });
+
+  return {
+    success: true,
+    dispatchId: dispatchObj.dispatchId,
+    orderId,
+    deliveryId,
+    orderLifecycle: 'Delivery',
+  };
+}

@@ -84,7 +84,34 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
   };
 
   const canCompleteDispatch = moduleCanAct('completeDispatch', sessionUser);
-  const isCompleted = dispatch?.dispatchStatus?.toLowerCase() === 'completed';
+  const isDispatchCompleted = dispatch?.dispatchStatus?.toLowerCase() === 'completed';
+  const orderLifecycle = (dispatch?.orderLifecycle || '').toLowerCase();
+  const isOrderInDeliveryOrLater = ['delivery', 'delivered', 'closed'].includes(orderLifecycle);
+
+  const showCompleteDispatchBtn = dispatch && canCompleteDispatch && !isDispatchCompleted;
+  const showMoveToDeliveryBtn = dispatch && canCompleteDispatch && isDispatchCompleted && !isOrderInDeliveryOrLater;
+
+  const handleMoveToDeliverySubmit = async () => {
+    if (!dispatchId) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/dispatch/${dispatchId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to move order to Delivery');
+
+      setActionMessage(`Order ${json.orderId || ''} successfully moved to Delivery stage.`);
+      loadData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const openCompleteDispatchModal = () => {
     setDispatchForm({
@@ -172,15 +199,32 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
         </div>
 
         <div className="flex items-center gap-2">
-          {dispatch && canCompleteDispatch && !isCompleted && (
+          {showCompleteDispatchBtn && (
             <button
               type="button"
               onClick={openCompleteDispatchModal}
               disabled={actionLoading}
-              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Truck size={15} /> Complete Dispatch & Move to Delivery
             </button>
+          )}
+
+          {showMoveToDeliveryBtn && (
+            <button
+              type="button"
+              onClick={handleMoveToDeliverySubmit}
+              disabled={actionLoading}
+              className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Truck size={15} /> Move Order to Delivery
+            </button>
+          )}
+
+          {isDispatchCompleted && isOrderInDeliveryOrLater && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-700 ring-1 ring-inset ring-teal-200">
+              <CheckCircle2 size={13} /> Moved to Delivery
+            </span>
           )}
         </div>
       </div>
