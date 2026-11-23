@@ -178,57 +178,6 @@ export default function InvoicesPageClient() {
 
   return (
     <div className="space-y-4">
-      {/* Top Stage Navigation Cards / Tabs with Live Counts */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-            Invoice Stage Overview
-          </span>
-          {stageCounts && (
-            <span className="text-xs font-medium text-slate-500">
-              Total Invoices: <strong className="text-slate-900 font-bold">{formatNumber(stageCounts['All Invoices'] || 0)}</strong>
-            </span>
-          )}
-        </div>
-
-        <nav className="-mb-px flex space-x-2 overflow-x-auto pb-1.5 pt-1 scrollbar-none" aria-label="Invoice Stages">
-          {STATUS_TABS.map((tab) => {
-            const active = activeTab === tab;
-            const count = stageCounts ? (stageCounts[tab] ?? 0) : null;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => {
-                  setActiveTab(tab);
-                  setPage(1);
-                }}
-                className={cn(
-                  'flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150 cursor-pointer border',
-                  active
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300'
-                )}
-              >
-                <span>{tab}</span>
-                {count !== null && (
-                  <span
-                    className={cn(
-                      'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset',
-                      active
-                        ? 'bg-white text-blue-600 ring-white/20'
-                        : 'bg-white text-slate-700 ring-slate-200'
-                    )}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
       <CommonFilterBar
         stageTitle="Active Invoices Stage"
         search={search}
