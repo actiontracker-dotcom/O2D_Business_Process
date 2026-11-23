@@ -9,6 +9,7 @@ import { generateId } from '../ids.js';
 import { getOrderById } from '../orders/ordersService.js';
 import { resolveDepartmentRecipients } from './notificationRecipients.js';
 import { generateEmailTemplate } from './notificationTemplates.js';
+import { formatFromAddress } from '../email/emailConfig.js';
 
 const SHEET = SHEET_NAMES.NOTIFICATION_LOG || 'Notification_Log';
 const MAX_ATTEMPTS = 3;
@@ -186,7 +187,7 @@ export async function queueNotificationEvent({
  */
 async function sendEmail({ recipients, subject, html }) {
   const smtpHost = process.env.SMTP_HOST;
-  const fromEmail = process.env.EMAIL_FROM || 'actiontracker@deepsikha.in';
+  const fromEmail = formatFromAddress(process.env.EMAIL_FROM || 'actiontracker@deepsikha.in');
 
   // Custom SMTP (if configured via env)
   if (smtpHost) {

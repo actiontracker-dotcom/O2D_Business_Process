@@ -47,18 +47,18 @@ function wrapHtmlLayout({ title, badgeText, badgeBg, contentHtml, orderId, appUr
 <body>
   <div class="container">
     <div class="header">
-      <h1>O2D Business Process</h1>
+      <h1>Order to deliver</h1>
       <p>Order Notification Service</p>
     </div>
     <div class="body">
       <div class="badge">${badgeText}</div>
       ${contentHtml}
       <div style="text-align: center; margin-top: 24px;">
-        <a href="${appUrl}/orders?orderId=${encodeURIComponent(orderId || '')}" class="btn">View Order Details in O2D</a>
+        <a href="${appUrl}/orders?orderId=${encodeURIComponent(orderId || '')}" class="btn">View Order Details in Order to deliver</a>
       </div>
     </div>
     <div class="footer">
-      <p>This is an automated notification from the O2D Business Process System. Please do not reply directly to this email.</p>
+      <p>This is an automated notification from Order to deliver. Please do not reply directly to this email.</p>
     </div>
   </div>
 </body>
