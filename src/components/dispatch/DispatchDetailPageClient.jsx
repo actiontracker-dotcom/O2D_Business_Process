@@ -85,6 +85,7 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
 
   const canCompleteDispatch = moduleCanAct('completeDispatch', sessionUser);
   const isDispatchCompleted = dispatch?.dispatchStatus?.toLowerCase() === 'completed';
+  const isCompleted = isDispatchCompleted;
   const orderLifecycle = (dispatch?.orderLifecycle || '').toLowerCase();
   const isOrderInDeliveryOrLater = ['delivery', 'delivered', 'closed'].includes(orderLifecycle);
 
