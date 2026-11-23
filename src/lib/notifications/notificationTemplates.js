@@ -182,6 +182,8 @@ export function generateEmailTemplate({
       break;
   }
 
+  const division = orderData.division || orderData['Division'] || '—';
+
   const contentHtml = `
     ${mainMessage}
     <table class="details-table">
@@ -192,6 +194,10 @@ export function generateEmailTemplate({
       <tr>
         <td class="label">Customer Name</td>
         <td class="value">${customerName}</td>
+      </tr>
+      <tr>
+        <td class="label">Division</td>
+        <td class="value">${division}</td>
       </tr>
       <tr>
         <td class="label">Order Date</td>

@@ -117,6 +117,210 @@ async function getAllOrderItemsGrouped() {
 }
 
 /**
+ * Calculates customer previous outstanding balances across all orders, invoices, and payments.
+ * Returns a resolver function getCustomerOutstanding(currentOrderId, customerId, customerName)
+ */
+export async function buildCustomerOutstandingCalculator({ ordersRows, invoiceRows, paymentRows } = {}) {
+  const allOrders = ordersRows || (await getRows(SHEET_NAMES.ORDERS).catch(() => []));
+  const allInvoices = invoiceRows || (await getRows(SHEET_NAMES.INVOICES).catch(() => []));
+  const allPayments = paymentRows || (await getRows(SHEET_NAMES.PAYMENTS).catch(() => []));
+
+  // 1. Build Invoice ID -> Order ID map & Order ID -> Active Invoices list map
+  const invoiceToOrderMap = new Map();
+  const orderInvoicesMap = new Map();
+
+  for (const inv of allInvoices) {
+    const invId = parseText(inv['Invoice ID']);
+    const oid = parseText(inv['Order ID']);
+    const status = parseText(inv['Invoice Status']).toLowerCase();
+
+    if (invId && oid) {
+      invoiceToOrderMap.set(invId, oid);
+    }
+
+    if (oid && status !== 'cancelled') {
+      if (!orderInvoicesMap.has(oid)) {
+        orderInvoicesMap.set(oid, []);
+      }
+      orderInvoicesMap.get(oid).push({
+        invoiceId: invId,
+        invoiceNumber: parseText(inv['Invoice Number']) || invId,
+        invoiceAmount: parseNumberOrZero(inv['Total Invoice Amount']),
+        invoiceDate: normalizeExcelDate(inv['Invoice Date']) || parseText(inv['Invoice Date']) || '',
+      });
+    }
+  }
+
+  // 2. Build Invoice ID / Order ID -> Verified Payments Total
+  const verifiedPaymentsMap = new Map(); // key = invoiceId or orderId
+
+  for (const p of allPayments) {
+    const pStatus = parseText(p['Payment Status']).toLowerCase();
+    // Strictly require verified/cleared/paid status according to O2D Payment rules
+    if (pStatus === 'verified' || pStatus === 'cleared' || pStatus === 'paid') {
+      const pAmt = parseNumberOrZero(p['Payment Amount']);
+      const invId = parseText(p['Invoice ID']);
+      const oid = parseText(p['Order ID']) || (invId ? invoiceToOrderMap.get(invId) : '');
+
+      if (invId) {
+        verifiedPaymentsMap.set(`inv:${invId}`, (verifiedPaymentsMap.get(`inv:${invId}`) || 0) + pAmt);
+      }
+      if (oid) {
+        verifiedPaymentsMap.set(`ord:${oid}`, (verifiedPaymentsMap.get(`ord:${oid}`) || 0) + pAmt);
+      }
+    }
+  }
+
+  // 3. Process Orders to build Customer Orders Map
+  const customerOrdersMap = new Map();
+
+  function getCustomerKeys(cid, cname) {
+    const keys = [];
+    const cleanId = String(cid || '').trim().toLowerCase();
+    if (cleanId) keys.push(`id:${cleanId}`);
+    const cleanName = String(cname || '').trim().toLowerCase();
+    if (cleanName) keys.push(`name:${cleanName}`);
+    return keys;
+  }
+
+  for (const r of allOrders) {
+    const oid = parseText(r['Order ID']);
+    if (!oid) continue;
+
+    const st = normalizeLifecycle(parseText(r['Order Status']));
+    if (st === 'Cancelled') continue; // Exclude cancelled orders
+
+    const cid = parseText(r['Customer ID']);
+    const cname = parseText(r['Customer Name']);
+    const ckeys = getCustomerKeys(cid, cname);
+    if (ckeys.length === 0) continue;
+
+    const orderDate = normalizeExcelDate(r['Order Date']) || parseText(r['Order Date']) || '';
+    const orderVal = parseNumber(r['Total Order Amount']) || parseNumber(r['Order Value']) || 0;
+
+    // Check if order has active invoices in Invoices sheet
+    const activeInvoices = orderInvoicesMap.get(oid) || [];
+
+    let totalBilled = 0;
+    let totalPaid = 0;
+    let outstanding = 0;
+
+    if (activeInvoices.length > 0) {
+      // Invoiced order: calculate receivable and verified payments per active invoice
+      for (const inv of activeInvoices) {
+        const invAmt = inv.invoiceAmount;
+        const paidForInv = verifiedPaymentsMap.get(`inv:${inv.invoiceId}`) || 0;
+        const paidForOrd = verifiedPaymentsMap.get(`ord:${oid}`) || 0;
+        const paid = Math.max(paidForInv, paidForOrd);
+
+        totalBilled += invAmt;
+        totalPaid += paid;
+        outstanding += Math.max(0, invAmt - paid);
+      }
+    } else {
+      // Uninvoiced order:
+      // Orders in early pipeline stages (Won, Processing, Material Required, Material Available)
+      // are unbilled and do NOT generate receivable dues yet (outstanding = 0).
+      // Only post-invoice stages (Invoice, Payment, Dispatch, Delivery, Delivered, Closed)
+      // without an Invoice row fallback to checking payments against Order ID.
+      const postInvoiceStages = ['invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed'];
+      if (postInvoiceStages.includes(st.toLowerCase())) {
+        totalBilled = orderVal;
+        totalPaid = verifiedPaymentsMap.get(`ord:${oid}`) || 0;
+        outstanding = Math.max(0, totalBilled - totalPaid);
+      } else {
+        totalBilled = 0;
+        totalPaid = 0;
+        outstanding = 0;
+      }
+    }
+
+    const orderSummary = {
+      orderId: oid,
+      orderDate,
+      orderValue: totalBilled > 0 ? totalBilled : orderVal,
+      paidAmount: totalPaid,
+      outstandingAmount: Math.round(outstanding * 100) / 100,
+      orderStatus: st,
+      customerId: cid,
+      customerName: cname,
+    };
+
+    for (const key of ckeys) {
+      if (!customerOrdersMap.has(key)) {
+        customerOrdersMap.set(key, []);
+      }
+      const existing = customerOrdersMap.get(key);
+      if (!existing.some((o) => o.orderId === oid)) {
+        existing.push(orderSummary);
+      }
+    }
+  }
+
+  return function getCustomerOutstanding(currentOrderId, customerId, customerName) {
+    const ckeys = getCustomerKeys(customerId, customerName);
+    let customerOrders = [];
+
+    for (const key of ckeys) {
+      if (customerOrdersMap.has(key)) {
+        customerOrders = customerOrdersMap.get(key);
+        break;
+      }
+    }
+
+    if (customerOrders.length === 0) {
+      return {
+        status: 'NEW_CUSTOMER',
+        label: 'New Customer',
+        totalOutstanding: 0,
+        unpaidCount: 0,
+        previousOrdersCount: 0,
+        orders: [],
+      };
+    }
+
+    // Exclude current order itself
+    const previousOrders = customerOrders.filter((o) => o.orderId !== currentOrderId);
+
+    if (previousOrders.length === 0) {
+      return {
+        status: 'NEW_CUSTOMER',
+        label: 'New Customer',
+        totalOutstanding: 0,
+        unpaidCount: 0,
+        previousOrdersCount: 0,
+        orders: [],
+      };
+    }
+
+    const unpaidOrders = previousOrders.filter((o) => o.outstandingAmount > 0.01);
+    const totalOutstanding = Math.round(
+      unpaidOrders.reduce((sum, o) => sum + o.outstandingAmount, 0) * 100
+    ) / 100;
+
+    if (unpaidOrders.length === 0 || totalOutstanding < 0.01) {
+      return {
+        status: 'PAYMENT_CLEAR',
+        label: 'Payment Clear',
+        totalOutstanding: 0,
+        unpaidCount: 0,
+        previousOrdersCount: previousOrders.length,
+        orders: [],
+      };
+    }
+
+    return {
+      status: 'PENDING',
+      label: `₹${totalOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Pending`,
+      totalOutstanding,
+      unpaidCount: unpaidOrders.length,
+      previousOrdersCount: previousOrders.length,
+      orders: unpaidOrders,
+    };
+  };
+}
+
+/**
  * Reads all orders from the "Orders" tab, newest first by Order Date.
  * Rows without an Order ID are ignored (they are not real records).
  *
@@ -134,8 +338,20 @@ export async function getOrders({ status } = {}) {
 }
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const { list, totalShortFor } = await queryOrders({ status });
+  const [queryResult, allOrdersRows, invoiceRows, paymentRows] = await Promise.all([
+    queryOrders({ status }),
+    getRows(SHEET_NAMES.ORDERS).catch(() => []),
+    getRows(SHEET_NAMES.INVOICES).catch(() => []),
+    getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
+  ]);
+  const { list, totalShortFor } = queryResult;
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const getCustomerOutstanding = await buildCustomerOutstandingCalculator({
+    ordersRows: allOrdersRows,
+    invoiceRows,
+    paymentRows,
+  });
 
   // Apply search + date filters on the status-filtered list. Filtering happens
   // before pagination so only matching records are counted and sliced.
@@ -202,6 +418,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     const order = serializeOrder(row);
     const totalShort = totalShortFor(row);
     const oid = parseText(row['Order ID']);
+    const cid = parseText(row['Customer ID']);
+    const cname = parseText(row['Customer Name']);
+
+    const previousOutstanding = getCustomerOutstanding(oid, cid, cname);
 
     const st = parseText(row['Order Status']).trim();
     const updatedDate = normalizeExcelDate(row['Updated Date']) || parseText(row['Updated Date']) || '';
@@ -225,6 +445,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       deliveryCompletedDate,
       cancellationDate,
       cancellationReason,
+      previousOutstanding,
     };
   });
 

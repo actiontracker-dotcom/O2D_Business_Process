@@ -76,6 +76,7 @@ export function generateEmailTemplate({
 
   const rawCustomerName = recordData.customerName || recordData.CustomerName || recordData['Customer Name'] || '';
   const displayCustomerName = formatCustomerName(rawCustomerName);
+  const division = recordData.division || recordData.Division || recordData['Division'] || '—';
 
   const orderNumber = recordData.orderNumber || recordData.OrderNumber || recordData.quotationNo || orderId || 'N/A';
   const orderDate = recordData.orderDate || recordData.OrderDate || new Date().toISOString().slice(0, 10);
@@ -212,6 +213,10 @@ export function generateEmailTemplate({
             <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${escapeHtml(displayCustomerName)}</td>
           </tr>
           <tr>
+            <td style="padding: 6px 0; color: #64748b; font-weight: 500;">Division:</td>
+            <td style="padding: 6px 0; color: #334155; font-weight: 600;">${escapeHtml(division)}</td>
+          </tr>
+          <tr>
             <td style="padding: 6px 0; color: #64748b; font-weight: 500;">Quotation / PO No:</td>
             <td style="padding: 6px 0; color: #334155;">${escapeHtml(orderNumber)}</td>
           </tr>
@@ -278,6 +283,7 @@ export function generateEmailTemplate({
 ${subjectTitle}
 Order ID: ${orderId}
 Customer Name: ${displayCustomerName}
+Division: ${division}
 Order Number: ${orderNumber}
 Order Date: ${orderDate}
 ${prevStage ? `Previous Stage: ${prevStage}\n` : ''}New Stage: ${currentStage}
