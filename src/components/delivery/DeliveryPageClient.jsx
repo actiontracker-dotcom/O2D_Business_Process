@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
-import { formatNumber } from '@/lib/utils/format';
+import { formatCurrency, formatNumber } from '@/lib/utils/format';
+import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
 import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { moduleCanAct, LIFECYCLE_TABS, LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
@@ -187,26 +188,41 @@ export default function DeliveryPageClient() {
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Delivery Date</th>
                 <th className="px-4 py-3">Received By</th>
+                <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
                 <th className="px-4 py-3">Order Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
-              {visibleDeliveries.map((d) => (
-                <tr key={d.deliveryId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToDeliveryDetail(d.deliveryId)}>
-                  <td className="px-4 py-3 text-slate-700">{d.customerName || d.customerId || '—'}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">{d.deliveryDate || '—'}</td>
-                  <td className="px-4 py-3 text-slate-600">{d.receivedBy || '—'}</td>
-                  <td className="px-4 py-3">
-                    {d.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.orderLifecycle))}>
-                        {d.orderLifecycle}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {visibleDeliveries.map((d) => {
+                const fin = d.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
+                return (
+                  <tr key={d.deliveryId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToDeliveryDetail(d.deliveryId)}>
+                    <td className="px-4 py-3 text-slate-700 font-medium">{d.customerName || d.customerId || '—'}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{d.deliveryDate ? formatDisplayDate(d.deliveryDate) : '—'}</td>
+                    <td className="px-4 py-3 text-slate-600">{d.receivedBy || '—'}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                      {fin.status === 'PAID' ? (
+                        <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                          Fully Paid
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                          {formatCurrency(fin.outstandingAmount || fin.totalAmount || 0)} Pending
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {d.orderLifecycle ? (
+                        <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(d.orderLifecycle))}>
+                          {d.orderLifecycle}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {pagination && pagination.totalPages > 1 && (

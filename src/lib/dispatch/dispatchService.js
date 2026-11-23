@@ -8,6 +8,7 @@ import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, lifecycleA
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createDelivery, getDeliveries } from '@/lib/delivery/deliveryService';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
+import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -169,7 +170,17 @@ export async function getDispatchesPage({ status, search, customer, transporter,
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
-  const data = filtered.slice(start, start + safeLimit);
+  const engine = await getFinancialSummaryEngine();
+  const rawSliced = filtered.slice(start, start + safeLimit);
+  const data = rawSliced.map((d) => {
+    const finSummary = d.invoiceId
+      ? engine.getInvoiceFinancialSummary(d.invoiceId)
+      : engine.getOrderFinancialSummary(d.orderId);
+    return {
+      ...d,
+      financialSummary: finSummary,
+    };
+  });
 
   const customers = [...new Set(allDispatches.map((d) => d.customerName).filter(Boolean))];
   const transporters = [...new Set(allDispatches.map((d) => d.transporter).filter(Boolean))];

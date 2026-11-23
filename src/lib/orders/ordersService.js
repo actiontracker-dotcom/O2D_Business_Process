@@ -14,6 +14,7 @@ import {
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
 import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
+import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
 // Never reorders or rewrites existing columns — see ensureColumns.
@@ -414,6 +415,12 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
+  const engine = await getFinancialSummaryEngine({
+    ordersRows: allOrdersRows,
+    invoiceRows,
+    paymentRows,
+  });
+
   const data = filtered.slice(start, start + safeLimit).map((row) => {
     const order = serializeOrder(row);
     const totalShort = totalShortFor(row);
@@ -422,6 +429,8 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     const cname = parseText(row['Customer Name']);
 
     const previousOutstanding = getCustomerOutstanding(oid, cid, cname);
+    const financialSummary = engine.getOrderFinancialSummary(oid);
+    const customerOutstandingSummary = engine.getCustomerOutstandingSummary(oid, cid, cname);
 
     const st = parseText(row['Order Status']).trim();
     const updatedDate = normalizeExcelDate(row['Updated Date']) || parseText(row['Updated Date']) || '';
@@ -446,6 +455,8 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       cancellationDate,
       cancellationReason,
       previousOutstanding,
+      financialSummary,
+      customerOutstandingSummary,
     };
   });
 
@@ -1682,6 +1693,17 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       delivery = deliveries[deliveries.length - 1];
     }
   }
+
+  const allOrdersRows = await getRows(SHEET_NAMES.ORDERS).catch(() => []);
+  const engine = await getFinancialSummaryEngine({
+    ordersRows: allOrdersRows,
+    invoiceRows: invoiceRows || [],
+    paymentRows: paymentRows || [],
+  });
+
+  order.financialSummary = engine.getOrderFinancialSummary(order.orderId);
+  order.customerOutstandingSummary = engine.getCustomerOutstandingSummary(order.orderId, order.customerId, order.customerName);
+  order.previousOutstanding = order.customerOutstandingSummary;
 
   return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries };
 }

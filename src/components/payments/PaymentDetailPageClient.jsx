@@ -238,6 +238,49 @@ export default function PaymentDetailPageClient({ paymentId, titlePrefix = 'Paym
               </div>
             </div>
 
+            {/* Financial Outstanding Card */}
+            {payment.financialSummary && (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-cyan-600" />
+                    Invoice Financial &amp; Outstanding Balance
+                  </h2>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', payment.financialSummary.badgeClass)}>
+                    {payment.financialSummary.label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 dark:bg-slate-800/50 dark:border-slate-800">
+                    <p className="text-slate-500 dark:text-slate-400">Total Invoice Amount</p>
+                    <p className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-1">
+                      {formatCurrency(payment.financialSummary.totalAmount || payment.invoiceAmount)}
+                    </p>
+                  </div>
+                  <div className="bg-emerald-50/70 p-3 rounded-lg border border-emerald-100 dark:bg-emerald-950/40 dark:border-emerald-900">
+                    <p className="text-emerald-700 dark:text-emerald-400 font-medium">Verified Payment Received</p>
+                    <p className="text-lg font-bold text-emerald-800 dark:text-emerald-300 mt-1">
+                      {formatCurrency(payment.financialSummary.verifiedPaid)}
+                    </p>
+                  </div>
+                  <div className="bg-rose-50/70 p-3 rounded-lg border border-rose-100 dark:bg-rose-950/40 dark:border-rose-900">
+                    <p className="text-rose-700 dark:text-rose-400 font-medium">Outstanding Amount Due</p>
+                    <p className="text-lg font-bold text-rose-800 dark:text-rose-300 mt-1">
+                      {formatCurrency(payment.financialSummary.outstandingAmount)}
+                    </p>
+                  </div>
+                </div>
+                {payment.financialSummary.hasUnverifiedPayments && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900 flex items-center justify-between dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Notice: An unverified payment of <strong>{formatCurrency(payment.financialSummary.unverifiedAmount)}</strong> is currently pending verification.</span>
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Order Parts & Items Table */}
             {items.length > 0 && (
               <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">

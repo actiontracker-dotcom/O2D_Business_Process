@@ -592,31 +592,51 @@ export default function PaymentsPageClient() {
                   <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                     <th className="px-4 py-3">Customer</th>
                     <th className="px-4 py-3">Payment Date</th>
-                    <th className="px-4 py-3 text-right">Amount</th>
+                    <th className="px-4 py-3 text-right">Payment Amount</th>
                     <th className="px-4 py-3">Mode</th>
+                    <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
                     <th className="px-4 py-3">Order Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {visiblePayments.map((p) => (
-                    <tr key={p.paymentId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToPaymentDetail(p.paymentId)}>
-                      <td className="px-4 py-3 text-slate-700">{p.customerName || p.customerId || '—'}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                        {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(p.paymentAmount)}</td>
-                      <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
-                      <td className="px-4 py-3">
-                        {p.orderLifecycle ? (
-                          <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(p.orderLifecycle))}>
-                            {p.orderLifecycle}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {visiblePayments.map((p) => {
+                    const fin = p.financialSummary || { status: 'UNPAID', outstandingAmount: p.invoiceAmount || 0, label: 'Unpaid' };
+                    return (
+                      <tr key={p.paymentId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToPaymentDetail(p.paymentId)}>
+                        <td className="px-4 py-3 text-slate-700 font-medium">{p.customerName || p.customerId || '—'}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                          {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(p.paymentAmount)}</td>
+                        <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          {fin.status === 'PAID' ? (
+                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                              Fully Paid
+                            </span>
+                          ) : fin.status === 'PARTIAL' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                              <span>{formatCurrency(fin.outstandingAmount)} Pending</span>
+                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-medium">Partial</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                              {formatCurrency(fin.outstandingAmount || p.invoiceAmount || 0)} Pending
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {p.orderLifecycle ? (
+                            <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(p.orderLifecycle))}>
+                              {p.orderLifecycle}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               {pagination && pagination.totalPages > 1 && (

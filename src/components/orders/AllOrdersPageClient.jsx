@@ -304,6 +304,7 @@ export default function AllOrdersPageClient() {
                     <th className="px-4 py-3">Division</th>
                     <th className="px-4 py-3">Final Status</th>
                     <th className="px-4 py-3 text-right">Order Amount</th>
+                    <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
                     <th className="px-4 py-3">Product / Summary</th>
                     <th className="px-4 py-3">Completed / Cancelled Date</th>
                     <th className="px-4 py-3">Reason / Details</th>
@@ -312,7 +313,7 @@ export default function AllOrdersPageClient() {
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {orders.map((row) => {
                     const isCancelled = row.orderStatus === 'Cancelled';
-                    const isDelivered = row.orderStatus === 'Delivered' || row.orderStatus === 'Closed';
+                    const fin = row.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
 
                     return (
                       <tr key={row.orderId} className="hover:bg-slate-50/80 transition-colors cursor-pointer" onClick={() => navigateToArchiveDetail(row.orderId)}>
@@ -333,6 +334,19 @@ export default function AllOrdersPageClient() {
                         </td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">
                           {formatCurrency(row.totalOrderAmount || row.orderValue)}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {isCancelled ? (
+                            <span className="text-slate-400">—</span>
+                          ) : fin.status === 'PAID' ? (
+                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                              Fully Paid
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                              {formatCurrency(fin.outstandingAmount || fin.totalAmount || 0)} Pending
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3 max-w-[200px] truncate text-slate-600" title={row.productSummary}>
                           {row.productSummary || '—'}

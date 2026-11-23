@@ -8,6 +8,7 @@ import { createDispatch, getDispatches } from '@/lib/dispatch/dispatchService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
+import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -202,7 +203,17 @@ export async function getPaymentsPage({ status, search, customer, paymentStatus,
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
-  const data = filtered.slice(start, start + safeLimit);
+  const engine = await getFinancialSummaryEngine();
+  const rawSliced = filtered.slice(start, start + safeLimit);
+  const data = rawSliced.map((p) => {
+    const finSummary = p.invoiceId
+      ? engine.getInvoiceFinancialSummary(p.invoiceId)
+      : engine.getOrderFinancialSummary(p.orderId);
+    return {
+      ...p,
+      financialSummary: finSummary,
+    };
+  });
 
   const customers = [...new Set(allPayments.map((p) => p.customerName).filter(Boolean))];
   const statuses = [...new Set(allPayments.map((p) => p.paymentStatus).filter(Boolean))];
@@ -439,15 +450,22 @@ export async function getPayment(paymentId) {
   });
   if (!row) return null;
   const orderId = parseText(row['Order ID']);
+  const invoiceId = parseText(row['Invoice ID']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
   const payment = serializePayment(row, lifecycleMap, customerMap);
+
+  const engine = await getFinancialSummaryEngine();
+  const financialSummary = invoiceId
+    ? engine.getInvoiceFinancialSummary(invoiceId)
+    : engine.getOrderFinancialSummary(orderId);
+
   let items = [];
   if (orderId) {
     try {
       items = await getOrderItems(orderId);
     } catch { /* omit */ }
   }
-  return { ...payment, items };
+  return { ...payment, items, financialSummary };
 }
 
 /**

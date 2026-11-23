@@ -529,6 +529,53 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               </div>
             </div>
 
+            {/* Customer Payment Outstanding Summary Card */}
+            {order.customerOutstandingSummary && (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-500" />
+                    Customer Payment Outstanding Summary
+                  </h2>
+                  <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', order.customerOutstandingSummary.previousOutstanding > 0 ? 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-400' : 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400')}>
+                    {order.customerOutstandingSummary.previousOutstanding > 0 ? `${formatCurrency(order.customerOutstandingSummary.previousOutstanding)} Previous Outstanding` : 'Payment Clear'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div className="bg-amber-50/70 p-3 rounded-lg border border-amber-200/80 dark:bg-amber-950/30 dark:border-amber-900/60">
+                    <p className="text-amber-800 dark:text-amber-300 font-semibold">Previous Outstanding</p>
+                    <p className="text-base font-bold text-amber-900 dark:text-amber-200 mt-1">
+                      {formatCurrency(order.customerOutstandingSummary.previousOutstanding)}
+                    </p>
+                    <p className="text-[10px] text-amber-700 dark:text-amber-400 mt-0.5">
+                      From {order.customerOutstandingSummary.unpaidCount} previous unpaid order(s)
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 dark:bg-slate-800/50 dark:border-slate-800">
+                    <p className="text-slate-600 dark:text-slate-300 font-semibold">Current Order Outstanding</p>
+                    <p className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1">
+                      {formatCurrency(order.customerOutstandingSummary.currentOrderOutstanding)}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Order ID: {order.orderId}
+                    </p>
+                  </div>
+
+                  <div className="bg-rose-50/80 p-3 rounded-lg border border-rose-200 dark:bg-rose-950/40 dark:border-rose-900">
+                    <p className="text-rose-800 dark:text-rose-300 font-bold">Total Customer Outstanding</p>
+                    <p className="text-base font-bold text-rose-900 dark:text-rose-200 mt-1">
+                      {formatCurrency(order.customerOutstandingSummary.totalCustomerOutstanding)}
+                    </p>
+                    <p className="text-[10px] text-rose-700 dark:text-rose-400 mt-0.5">
+                      Cumulative across all customer orders
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Order Items Table */}
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
               <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
