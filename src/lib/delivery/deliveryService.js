@@ -86,7 +86,64 @@ function serializeDocument(row) {
   };
 }
 
+async function ensureDeliveryRecordsForDeliveryStageOrders() {
+  try {
+    const [orderRows, dispatchRows, deliveryRows] = await Promise.all([
+      getRows(SHEET_NAMES.ORDERS, { forceRefresh: true }),
+      getRows(SHEET_NAMES.DISPATCH, { forceRefresh: true }),
+      getRows(SHEET_NAMES.DELIVERY, { forceRefresh: true }),
+    ]);
+
+    const deliveryStageOrders = orderRows.filter((r) => {
+      const st = normalizeLifecycle(parseText(r['Order Status'] || r['order status'])).toLowerCase();
+      return st === 'delivery';
+    });
+
+    if (deliveryStageOrders.length === 0) return;
+
+    const existingDeliveryOrderIds = new Set(
+      deliveryRows.map((r) => parseText(r['Order ID'] || r['order id'])).filter(Boolean)
+    );
+
+    for (const orderRow of deliveryStageOrders) {
+      const orderId = parseText(orderRow['Order ID'] || orderRow['order id']);
+      if (!orderId || existingDeliveryOrderIds.has(orderId)) continue;
+
+      const dispatchRow = dispatchRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
+      if (!dispatchRow) continue;
+
+      const dispatchId = parseText(dispatchRow['Dispatch ID'] || dispatchRow['dispatch id']);
+      if (!dispatchId) continue;
+
+      const today = todaySheetDate();
+      const deliveryId = await generateId(SHEET_NAMES.DELIVERY);
+      const deliveryRow = {
+        'Delivery ID': deliveryId,
+        'Order ID': orderId,
+        'Dispatch ID': dispatchId,
+        'Customer ID': parseText(dispatchRow['Customer ID'] || dispatchRow['customer id'] || orderRow['Customer ID'] || orderRow['customer id']) || '',
+        'Delivery Date': today,
+        'Received By': '',
+        'Receiver Contact': '',
+        'POD Number': '',
+        'POD File': '',
+        'Delivery Status': 'Pending',
+        'Delivery Remark': '',
+        'Verified By': '',
+        'Verification Date': '',
+      };
+
+      await appendRows(SHEET_NAMES.DELIVERY, [deliveryRow]);
+      invalidateAllSheetsCache();
+    }
+  } catch (err) {
+    console.warn('[delivery] ensureDeliveryRecords error:', err.message);
+  }
+}
+
 export async function getDeliveries({ status, orderId, dispatchId, forceRefresh = true } = {}) {
+  await ensureDeliveryRecordsForDeliveryStageOrders();
+
   let list = [];
   try {
     const rows = await getRows(SHEET_NAMES.DELIVERY, { forceRefresh });
@@ -288,7 +345,7 @@ export async function checkDeliveryEligibility(dispatchId) {
 
   let dispatchRow = null;
   try {
-    const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
+    const dispatchRows = await getRows(SHEET_NAMES.DISPATCH, { forceRefresh: true });
     dispatchRow = dispatchRows.find((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim().toLowerCase() === String(dispatchId).trim().toLowerCase());
   } catch { /* omit */ }
 
@@ -306,7 +363,7 @@ export async function checkDeliveryEligibility(dispatchId) {
   let orderStatus = '';
   if (orderId) {
     try {
-      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const orderRows = await getRows(SHEET_NAMES.ORDERS, { forceRefresh: true });
       const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
       if (orderRow) {
         orderStatus = normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status']));
@@ -323,7 +380,7 @@ export async function checkDeliveryEligibility(dispatchId) {
   }
 
   try {
-    const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
+    const deliveryRows = await getRows(SHEET_NAMES.DELIVERY, { forceRefresh: true });
     const existingDeliveries = deliveryRows.filter((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim().toLowerCase() === String(dispatchId).trim().toLowerCase());
 
     if (existingDeliveries.length > 0) {
