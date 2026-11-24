@@ -429,17 +429,24 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                       mrDetail.items.map((item) => {
                         const itemKey = item.orderItemId || item.partNo;
                         const currentArr = itemArrangements[itemKey] || { arrangedQty: 0, remark: '' };
-                        const targetQty = item.shortQty > 0 ? item.shortQty : item.requiredQty;
-                        const remaining = Math.max(0, targetQty - (currentArr.arrangedQty || 0));
+                        const isShort = (item.shortQty || 0) > 0;
+                        const targetQty = isShort ? item.shortQty : 0;
+                        const arranged = isShort ? Math.max(0, Math.min(Number(currentArr.arrangedQty) || 0, targetQty)) : 0;
+                        const remaining = isShort ? Math.max(0, targetQty - arranged) : 0;
 
-                        let statusBadge = 'Pending';
-                        let badgeStyle = 'bg-amber-50 text-amber-700 ring-amber-200';
-                        if (targetQty > 0 && (currentArr.arrangedQty || 0) >= targetQty) {
-                          statusBadge = 'Arranged';
-                          badgeStyle = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
-                        } else if ((currentArr.arrangedQty || 0) > 0) {
-                          statusBadge = 'Partially Arranged';
-                          badgeStyle = 'bg-blue-50 text-blue-700 ring-blue-200';
+                        let statusBadge = 'Arranged';
+                        let badgeStyle = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+                        if (isShort) {
+                          if (arranged >= targetQty) {
+                            statusBadge = 'Arranged';
+                            badgeStyle = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+                          } else if (arranged > 0) {
+                            statusBadge = 'Partially Arranged';
+                            badgeStyle = 'bg-blue-50 text-blue-700 ring-blue-200';
+                          } else {
+                            statusBadge = 'Pending';
+                            badgeStyle = 'bg-amber-50 text-amber-700 ring-amber-200';
+                          }
                         }
 
                         return (
@@ -451,24 +458,28 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                             <td className="px-3 py-3 text-right font-medium">{item.requiredQty}</td>
                             <td className="px-3 py-3 text-right font-semibold text-rose-700">{item.shortQty}</td>
                             <td className="px-3 py-3">
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max={targetQty}
-                                  value={currentArr.arrangedQty}
-                                  onChange={(e) => handleItemArrangementChange(itemKey, 'arrangedQty', e.target.value)}
-                                  className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900 text-right focus:border-indigo-500 focus:outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleQuickArranged(itemKey, targetQty)}
-                                  title="Mark fully arranged"
-                                  className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 px-1.5 py-1 rounded"
-                                >
-                                  Full
-                                </button>
-                              </div>
+                              {isShort ? (
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max={targetQty}
+                                    value={currentArr.arrangedQty ?? 0}
+                                    onChange={(e) => handleItemArrangementChange(itemKey, 'arrangedQty', e.target.value)}
+                                    className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900 text-right focus:border-indigo-500 focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickArranged(itemKey, targetQty)}
+                                    title="Mark fully arranged"
+                                    className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 px-1.5 py-1 rounded"
+                                  >
+                                    Full
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 font-mono text-center block">—</span>
+                              )}
                             </td>
                             <td className="px-3 py-3 text-right font-semibold text-slate-700">
                               {remaining === 0 ? (

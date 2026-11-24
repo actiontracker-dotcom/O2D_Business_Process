@@ -210,7 +210,7 @@ export default function MaterialRequestsPageClient() {
                 const totalItems = mr.totalItems || (mr.items ? mr.items.length : 1);
                 const arrangedItems = mr.arrangedItems || 0;
                 const pendingItems = mr.pendingItems !== undefined ? mr.pendingItems : Math.max(0, totalItems - arrangedItems);
-                const progressPercentage = mr.progressPercentage || 0;
+                const progressPercentage = mr.progressPercentage !== undefined ? mr.progressPercentage : (totalItems > 0 ? Math.round((arrangedItems / totalItems) * 100) : 0);
                 const progressText = mr.arrangementProgress || `${arrangedItems}/${totalItems}`;
 
                 return (

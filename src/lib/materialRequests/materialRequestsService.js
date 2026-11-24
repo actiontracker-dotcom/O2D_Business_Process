@@ -66,17 +66,24 @@ export function calculateItemArrangements(items = [], itemArrangementData = {}) 
 
     const requiredQty = parseNumberOrZero(item.requiredQty || item.orderedQty);
     const shortQty = parseNumberOrZero(item.shortQty);
-    const targetQty = shortQty > 0 ? shortQty : requiredQty;
+
+    // Shortage quantity is the arrangement target. Items with 0 shortage are already in stock (0 needed).
+    const isShort = shortQty > 0;
+    const targetQty = isShort ? shortQty : 0;
 
     const rawArranged = parseNumberOrZero(data.arrangedQty);
-    const arrangedQty = Math.max(0, Math.min(rawArranged, targetQty > 0 ? targetQty : rawArranged));
-    const remainingQty = Math.max(0, targetQty - arrangedQty);
+    const arrangedQty = isShort ? Math.max(0, Math.min(rawArranged, targetQty)) : 0;
+    const remainingQty = isShort ? Math.max(0, targetQty - arrangedQty) : 0;
 
-    let itemArrangementStatus = 'Pending';
-    if (targetQty > 0 && arrangedQty >= targetQty) {
-      itemArrangementStatus = 'Arranged';
-    } else if (arrangedQty > 0) {
-      itemArrangementStatus = 'Partially Arranged';
+    let itemArrangementStatus = 'Arranged';
+    if (isShort) {
+      if (arrangedQty >= targetQty) {
+        itemArrangementStatus = 'Arranged';
+      } else if (arrangedQty > 0) {
+        itemArrangementStatus = 'Partially Arranged';
+      } else {
+        itemArrangementStatus = 'Pending';
+      }
     }
 
     return {
@@ -88,6 +95,7 @@ export function calculateItemArrangements(items = [], itemArrangementData = {}) 
       availableQty: parseNumberOrZero(item.availableQty),
       reservedQty: parseNumberOrZero(item.reservedQty),
       shortQty,
+      targetQty,
       arrangedQty,
       remainingQty,
       itemArrangementStatus,
@@ -101,6 +109,8 @@ export function calculateItemArrangements(items = [], itemArrangementData = {}) 
  */
 export function calculateOverallMRProgress(enrichedItems = [], physicalStatus = 'Pending', orderLifecycle = '') {
   const totalItems = enrichedItems.length;
+  const shortItemsCount = enrichedItems.filter((i) => (i.shortQty || 0) > 0).length;
+
   const arrangedItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Arranged').length;
   const partiallyArrangedItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Partially Arranged').length;
   const pendingItems = enrichedItems.filter((i) => i.itemArrangementStatus === 'Pending').length;
@@ -118,7 +128,7 @@ export function calculateOverallMRProgress(enrichedItems = [], physicalStatus = 
     computedStatus = 'Completed';
   } else if (totalItems > 0 && arrangedItems === totalItems) {
     computedStatus = 'Arranged';
-  } else if (partiallyArrangedItems > 0 || arrangedItems > 0) {
+  } else if (partiallyArrangedItems > 0 || (shortItemsCount > 0 && arrangedItems > (totalItems - shortItemsCount))) {
     computedStatus = 'Partially Arranged';
   } else {
     computedStatus = 'Pending';
@@ -254,7 +264,7 @@ async function getSynthesizedMREntries(existingOrderIds) {
           }
         }
 
-        const mappedItems = targetItems.map((item) => ({
+        const mappedItems = orderItems.map((item) => ({
           orderItemId: parseText(item['Order Item ID'] || item['order item id']),
           partNo: parseText(item['Part No'] || item['part no']),
           description: parseText(item['Description'] || item['description']),
@@ -514,9 +524,7 @@ export async function getMaterialRequest(mrId) {
       const orderData = await getOrderWithItems(orderId, { fresh: false });
       if (orderData && orderData.order) {
         const { order, items, summary } = orderData;
-        const shortItems = (items || []).filter((i) => (i.shortQty || 0) > 0);
-        const targetItems = shortItems.length > 0 ? shortItems : (items || []);
-        const enrichedItems = calculateItemArrangements(targetItems, {});
+        const enrichedItems = calculateItemArrangements(items || [], {});
         const progress = calculateOverallMRProgress(enrichedItems, 'Pending', 'Material Required');
 
         return {

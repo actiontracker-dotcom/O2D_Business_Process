@@ -1689,14 +1689,18 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
           const data = itemArrangementData[key] || itemArrangementData[item.partNo] || {};
           const req = parseNumberOrZero(item.requiredQty || item.orderedQty);
           const sh = parseNumberOrZero(item.shortQty);
-          const tgt = sh > 0 ? sh : req;
+          const isShort = sh > 0;
+          const tgt = isShort ? sh : 0;
           const rawArranged = parseNumberOrZero(data.arrangedQty);
-          const arrQty = Math.max(0, Math.min(rawArranged, tgt > 0 ? tgt : rawArranged));
-          const remQty = Math.max(0, tgt - arrQty);
+          const arrQty = isShort ? Math.max(0, Math.min(rawArranged, tgt)) : 0;
+          const remQty = isShort ? Math.max(0, tgt - arrQty) : 0;
 
-          let st = 'Pending';
-          if (tgt > 0 && arrQty >= tgt) st = 'Arranged';
-          else if (arrQty > 0) st = 'Partially Arranged';
+          let st = 'Arranged';
+          if (isShort) {
+            if (arrQty >= tgt) st = 'Arranged';
+            else if (arrQty > 0) st = 'Partially Arranged';
+            else st = 'Pending';
+          }
 
           return {
             ...item,
