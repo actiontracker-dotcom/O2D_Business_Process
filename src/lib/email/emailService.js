@@ -11,6 +11,7 @@ import { generateEmailTemplate } from './emailTemplates.js';
 import { sendSmtpEmail } from './smtpClient.js';
 import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue.js';
 import { getOrderById, getOrderItems } from '../orders/ordersService.js';
+import { listUsers } from '../users/usersService.js';
 
 // In-memory LRU cache to prevent duplicate triggers in the same runtime process
 const SENT_EVENTS_CACHE = new Set();
@@ -26,6 +27,54 @@ function rememberEvent(idempotencyKey) {
 
 function normalizeStageName(stage) {
   return String(stage || '').trim().replace(/\s+/g, '_').toUpperCase() || 'UNKNOWN';
+}
+
+const KNOWN_USERS_MAP = new Map([
+  ['usr-20261017-0007', 'Alok'],
+  ['usr-20261005-0001', 'Amol'],
+  ['usr-20261017-0002', 'Demo Order'],
+  ['usr-20261017-0003', 'Nutan'],
+  ['usr-20261017-0004', 'Chetan'],
+  ['usr-20261017-0005', 'Sumeet'],
+  ['usr-20261017-0006', 'Alam'],
+]);
+
+/**
+ * Resolves a raw user string (User ID like USR-20261017-0007, username, or email)
+ * to the user's Full Name (e.g. "Alok").
+ */
+export async function resolveUserName(rawUser) {
+  if (!rawUser) return 'System';
+  const trimmed = String(rawUser).trim();
+  if (!trimmed) return 'System';
+
+  const lower = trimmed.toLowerCase();
+
+  if (KNOWN_USERS_MAP.has(lower)) {
+    return KNOWN_USERS_MAP.get(lower);
+  }
+
+  // If already a human name (does not start with USR- and has no @), return as-is
+  if (!lower.startsWith('usr-') && !lower.includes('@')) {
+    return trimmed;
+  }
+
+  try {
+    const users = await listUsers().catch(() => []);
+    const match = users.find((u) => {
+      const uid = String(u.userId || '').trim().toLowerCase();
+      const uname = String(u.username || '').trim().toLowerCase();
+      const email = String(u.email || '').trim().toLowerCase();
+      return (uid && uid === lower) || (uname && uname === lower) || (email && email === lower);
+    });
+
+    if (match) {
+      const resolved = match.fullName || match.username || match.userId;
+      if (resolved) return resolved;
+    }
+  } catch (_) {}
+
+  return trimmed;
 }
 
 /**
@@ -108,9 +157,20 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
         console.warn(`[emailService] Could not fetch order items for ${normalizedOrderId}:`, err.message);
       }
 
+      // Resolve User ID to Full Name for Updated By field in email template
+      const rawUser = extraDetails.user || recordData.updatedBy || recordData.createdBy || recordData.user || fetchedOrder?.updatedBy || fetchedOrder?.createdBy || 'System';
+      const resolvedUserName = await resolveUserName(rawUser);
+
+      const updatedExtraDetails = {
+        ...extraDetails,
+        user: resolvedUserName,
+      };
+
       const mergedRecordData = {
         ...(fetchedOrder || {}),
         ...recordData,
+        updatedBy: resolvedUserName,
+        createdBy: recordData.createdBy ? await resolveUserName(recordData.createdBy) : resolvedUserName,
         customerName: recordData.customerName || recordData.CustomerName || fetchedOrder?.customerName || fetchedOrder?.['Customer Name'] || '',
         totalOrderAmount: recordData.totalOrderAmount || recordData.totalInvoiceAmount || recordData.orderValue || fetchedOrder?.totalOrderAmount || fetchedOrder?.orderValue || 0,
       };
@@ -137,7 +197,7 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
         previousStage: prevStage,
         newStage: currentStage,
         recordData: mergedRecordData,
-        extraDetails,
+        extraDetails: updatedExtraDetails,
         orderItems: fetchedItems,
         appUrl: config.appUrl,
         isTestMode: config.testMode,

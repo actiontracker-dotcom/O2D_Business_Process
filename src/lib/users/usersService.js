@@ -114,12 +114,29 @@ export async function hashPassword(plainPassword) {
   return plainPassword;
 }
 
-export async function listUsers() {
-  const rows = await getRows(SHEET);
-  return rows
-    .filter((r) => String(r['User ID'] || '').trim() !== '')
-    .map(normalizeUser)
-    .map(toSafeUser);
+const USER_CACHE_TTL_MS = 5 * 60 * 1000;
+let usersCache = { data: null, loadedAt: 0 };
+
+export function invalidateUsersCache() {
+  usersCache = { data: null, loadedAt: 0 };
+}
+
+export async function listUsers({ forceRefresh = false } = {}) {
+  if (!forceRefresh && usersCache.data && Date.now() - usersCache.loadedAt < USER_CACHE_TTL_MS) {
+    return usersCache.data;
+  }
+  try {
+    const rows = await getRows(SHEET);
+    const users = rows
+      .filter((r) => String(r['User ID'] || '').trim() !== '')
+      .map(normalizeUser)
+      .map(toSafeUser);
+    usersCache = { data: users, loadedAt: Date.now() };
+    return users;
+  } catch (err) {
+    if (usersCache.data) return usersCache.data;
+    throw err;
+  }
 }
 
 export async function findUserByUsername(username) {
