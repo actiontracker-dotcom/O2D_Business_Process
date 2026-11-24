@@ -1,11 +1,11 @@
-import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
-import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { generateId } from '@/lib/ids';
-import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
-import { logActivity } from '@/lib/activityLog';
-import { getOrderWithItems } from '@/lib/orders/ordersService';
-import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
-import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
+import { readSheet, getRows, appendRows, updateRow, ensureColumns } from '../googleSheets/googleSheetsService.js';
+import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
+import { generateId } from '../ids.js';
+import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
+import { logActivity } from '../activityLog.js';
+import { getOrderWithItems } from '../orders/ordersService.js';
+import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
+import { triggerEmailNotification, EMAIL_EVENTS } from '../email/emailService.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

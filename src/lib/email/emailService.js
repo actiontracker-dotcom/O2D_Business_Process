@@ -55,6 +55,7 @@ export async function sendDirectEmail({ recipients, subject, html, text }) {
 /**
  * Main entry point for business modules to trigger stage-based email notifications.
  * Non-blocking: executes asynchronously so main business API routes return immediately.
+ * Idempotent: Every stage transition event generates a single canonical idempotency key.
  */
 export function triggerEmailNotification({ event, orderId, previousStage, newStage, recordData = {}, extraDetails = {} }) {
   const normalizedOrderId = String(orderId || recordData.orderId || recordData.id || '').trim();
@@ -64,11 +65,10 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
   const prevStage = String(previousStage || extraDetails.previousStatus || recordData.previousStatus || 'INIT').trim();
   const eventName = event || EMAIL_EVENTS.ORDER_WON;
 
-  const recordId = extraDetails.recordId || recordData.id || '';
-  const ref = recordId && recordId !== normalizedOrderId ? `_${recordId}` : '';
-  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}${ref}`;
+  // Single authoritative idempotency key per order transition event (Order ID + Previous Stage + New Stage)
+  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}`;
 
-  // In-memory idempotency check: skip duplicate triggers in current runtime process
+  // In-memory idempotency check: skip duplicate triggers in current runtime process immediately
   if (SENT_EVENTS_CACHE.has(idempotencyKey)) {
     console.log(`[emailService] In-memory duplicate trigger skipped for idempotency key "${idempotencyKey}".`);
     return;
@@ -78,7 +78,7 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
   // Execute asynchronously (non-blocking)
   setImmediate(async () => {
     try {
-      // Disk-backed idempotency check: skip duplicate triggers across process restarts
+      // Disk-backed idempotency check: skip duplicate triggers across process restarts / queue
       const alreadyProcessed = await isJobAlreadyProcessed(idempotencyKey);
       if (alreadyProcessed) {
         console.log(`[emailService] Disk-backed duplicate notification skipped for idempotency key "${idempotencyKey}".`);
@@ -196,4 +196,3 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
 }
 
 export { EMAIL_EVENTS };
-

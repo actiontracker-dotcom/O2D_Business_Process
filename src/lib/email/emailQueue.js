@@ -52,9 +52,10 @@ export async function writeEmailQueue(queue) {
 /** Checks if a job for the given idempotency key has already been completed or is pending. */
 export async function isJobAlreadyProcessed(id) {
   if (!id) return false;
+  const cleanId = String(id).trim().toUpperCase();
   try {
     const queue = await readEmailQueue();
-    const existing = queue.find((item) => item.id === id && (item.status === 'completed' || item.status === 'pending'));
+    const existing = queue.find((item) => String(item.id || '').trim().toUpperCase() === cleanId && (item.status === 'completed' || item.status === 'pending'));
     return Boolean(existing);
   } catch {
     return false;
@@ -65,7 +66,8 @@ export async function isJobAlreadyProcessed(id) {
 export async function recordCompletedJob({ id, event, orderId, recipients, subject, html, text, provider = 'SMTP' }) {
   try {
     const queue = await readEmailQueue();
-    const index = queue.findIndex((item) => item.id === id);
+    const cleanId = String(id || '').trim().toUpperCase();
+    const index = queue.findIndex((item) => String(item.id || '').trim().toUpperCase() === cleanId);
     const now = new Date().toISOString();
 
     if (index >= 0) {
@@ -104,9 +106,10 @@ export async function recordCompletedJob({ id, event, orderId, recipients, subje
 export async function enqueueEmailJob({ id, event, orderId, recipients, subject, html, text, error }) {
   try {
     const queue = await readEmailQueue();
+    const cleanId = String(id || '').trim().toUpperCase();
 
-    // Idempotency check: prevent duplicate pending jobs for same id
-    const existing = queue.find((item) => item.id === id && (item.status === 'pending' || item.status === 'completed'));
+    // Idempotency check: prevent duplicate pending/completed jobs for same id
+    const existing = queue.find((item) => String(item.id || '').trim().toUpperCase() === cleanId && (item.status === 'pending' || item.status === 'completed'));
     if (existing) return existing;
 
     const job = {
@@ -154,7 +157,7 @@ export async function processPendingEmailQueue({ cronSecret } = {}) {
   }
 
   // Import dynamically to avoid circular dependencies
-  const { sendDirectEmail } = await import('./emailService');
+  const { sendDirectEmail } = await import('./emailService.js');
 
   let processed = 0;
   let sent = 0;
@@ -199,4 +202,3 @@ export async function processPendingEmailQueue({ cronSecret } = {}) {
     mockMode: getMailConfig().testMode,
   };
 }
-

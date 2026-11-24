@@ -1,5 +1,5 @@
-import { ID_COLUMNS, ID_PREFIXES, SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { getRows } from '@/lib/googleSheets/googleSheetsService';
+import { ID_COLUMNS, ID_PREFIXES, SHEET_NAMES } from './googleSheets/sheetConfig.js';
+import { getRows } from './googleSheets/googleSheetsService.js';
 
 /**
  * Generates a stable, human-readable unique ID in the project's convention:

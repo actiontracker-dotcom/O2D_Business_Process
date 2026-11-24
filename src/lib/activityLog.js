@@ -1,6 +1,6 @@
-import { appendRow, getRows } from '@/lib/googleSheets/googleSheetsService';
-import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { generateId } from '@/lib/ids';
+import { appendRow, getRows } from './googleSheets/googleSheetsService.js';
+import { SHEET_NAMES } from './googleSheets/sheetConfig.js';
+import { generateId } from './ids.js';
 
 function normalizeRowToEntry(row) {
   return {

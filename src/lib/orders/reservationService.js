@@ -1,11 +1,11 @@
-import { readSheet, getRows, updateRow, updateRows, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
-import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { parseNumber, parseNumberOrZero, parseText } from '@/lib/googleSheets/sheetHelpers';
-import { logActivity } from '@/lib/activityLog';
-import { loadInventory } from '@/lib/inventory/inventoryService';
-import { LIFECYCLE, normalizeLifecycle, isStockCheckProtected, stageForStatus, assertTransition } from '@/lib/orders/orderLifecycle';
-import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
-import { stockReservationMutex } from '@/lib/utils/mutex';
+import { readSheet, getRows, updateRow, updateRows, ensureColumns } from '../googleSheets/googleSheetsService.js';
+import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
+import { parseNumber, parseNumberOrZero, parseText } from '../googleSheets/sheetHelpers.js';
+import { logActivity } from '../activityLog.js';
+import { loadInventory } from '../inventory/inventoryService.js';
+import { LIFECYCLE, normalizeLifecycle, isStockCheckProtected, stageForStatus, assertTransition } from './orderLifecycle.js';
+import { createMaterialRequest, resolveMaterialRequestForOrder } from '../materialRequests/materialRequestsService.js';
+import { stockReservationMutex } from '../utils/mutex.js';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

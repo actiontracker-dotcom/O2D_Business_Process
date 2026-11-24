@@ -5,7 +5,7 @@
  * Default preset: All (no date restrictions).
  */
 
-import { normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
+import { normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
 
 export const DATE_PRESET_OPTIONS = [
   'All',

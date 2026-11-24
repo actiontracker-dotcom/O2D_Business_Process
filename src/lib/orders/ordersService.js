@@ -1,21 +1,21 @@
-import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
-import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { generateId } from '@/lib/ids';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns } from '../googleSheets/googleSheetsService.js';
+import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
+import { generateId } from '../ids.js';
 import {
   parseNumber, parseNumberOrZero, parseText, normalizeExcelDate, resolveEffectivePrice,
-} from '@/lib/googleSheets/sheetHelpers';
-import { logActivity } from '@/lib/activityLog';
-import { loadInventory, findByPartNo } from '@/lib/inventory/inventoryService';
-import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
+} from '../googleSheets/sheetHelpers.js';
+import { logActivity } from '../activityLog.js';
+import { loadInventory, findByPartNo } from '../inventory/inventoryService.js';
+import { triggerEmailNotification, EMAIL_EVENTS } from '../email/emailService.js';
 import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
   assertTransition, lifecycleAfterDelivery, stageForStatus,
-} from '@/lib/orders/orderLifecycle';
-import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
-import { createMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
-import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
-import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
-import { listUsers } from '@/lib/users/usersService';
+} from './orderLifecycle.js';
+import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
+import { createMaterialRequest, resolveMaterialRequestForOrder } from '../materialRequests/materialRequestsService.js';
+import { recalculateAllStockReservations } from './reservationService.js';
+import { getFinancialSummaryEngine } from '../payments/financialSummaryService.js';
+import { listUsers } from '../users/usersService.js';
 
 // Additive fulfillment-tracking columns on Order_Items (partial batches).
 // Never reorders or rewrites existing columns — see ensureColumns.
@@ -1357,14 +1357,17 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
   });
 
   if (currentStatus !== target) {
-    triggerEmailNotification({
-      event: target === 'Processing' && currentStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
-      orderId,
-      previousStage: currentStatus,
-      newStage: target,
-      recordData: { orderStatus: target },
-      extraDetails: { user, previousStatus: currentStatus },
-    });
+    const isModuleManaged = ['INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(target).trim().toUpperCase());
+    if (!isModuleManaged) {
+      triggerEmailNotification({
+        event: target === 'Processing' && currentStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
+        orderId,
+        previousStage: currentStatus,
+        newStage: target,
+        recordData: { orderStatus: target },
+        extraDetails: { user, previousStatus: currentStatus },
+      });
+    }
   }
 
   return { success: true, orderId, status: target, previousStatus: currentStatus, changed: true };
@@ -1458,14 +1461,17 @@ export async function updateOrder(orderId, updates, user = 'System') {
     });
 
     if (newStatus && oldStatus !== newStatus) {
-      triggerEmailNotification({
-        event: newStatus === 'Processing' && oldStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
-        orderId,
-        previousStage: oldStatus,
-        newStage: newStatus,
-        recordData: { orderStatus: newStatus },
-        extraDetails: { user, previousStatus: oldStatus },
-      });
+      const isModuleManaged = ['INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(newStatus).trim().toUpperCase());
+      if (!isModuleManaged) {
+        triggerEmailNotification({
+          event: newStatus === 'Processing' && oldStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
+          orderId,
+          previousStage: oldStatus,
+          newStage: newStatus,
+          recordData: { orderStatus: newStatus },
+          extraDetails: { user, previousStatus: oldStatus },
+        });
+      }
     }
   }
 

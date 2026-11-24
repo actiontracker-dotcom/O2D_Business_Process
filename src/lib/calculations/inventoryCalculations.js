@@ -1,5 +1,5 @@
-import { LOCATIONS, STOCK_STATUS } from '@/constants/inventory';
-import { parseNumber, parseNumberOrZero } from '@/lib/googleSheets/sheetHelpers';
+import { LOCATIONS, STOCK_STATUS } from '../../constants/inventory.js';
+import { parseNumber, parseNumberOrZero } from '../googleSheets/sheetHelpers.js';
 
 /**
  * Computes every derived value for a single inventory record from raw,

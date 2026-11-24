@@ -1,8 +1,8 @@
-import { readSheet, updateRow, invalidateSheetCache } from '@/lib/googleSheets/googleSheetsService';
-import { INVENTORY_SHEET_NAME } from '@/lib/googleSheets/sheetConfig';
-import { mapRowToRecord, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
-import { calculateInventoryFields } from '@/lib/calculations/inventoryCalculations';
-import { REQUIRED_COLUMNS } from '@/constants/inventory';
+import { readSheet, updateRow, invalidateSheetCache } from '../googleSheets/googleSheetsService.js';
+import { INVENTORY_SHEET_NAME } from '../googleSheets/sheetConfig.js';
+import { mapRowToRecord, parseText, normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
+import { calculateInventoryFields } from '../calculations/inventoryCalculations.js';
+import { REQUIRED_COLUMNS } from '../../constants/inventory.js';
 
 const CACHE_TTL_MS = 30 * 1000; // avoid re-reading the sheet on every request (performance)
 let cache = { data: null, headerIndex: null, headerRow: null, loadedAt: 0 };

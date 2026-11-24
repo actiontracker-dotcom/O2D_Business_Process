@@ -3,8 +3,8 @@
  * Resolves active user emails based on Target Module Access permissions in Users sheet.
  */
 
-import { listUsers } from '@/lib/users/usersService';
-import { hasModuleAccess } from '@/lib/permissions';
+import { listUsers } from '../users/usersService.js';
+import { hasModuleAccess } from '../permissions.js';
 import { EMAIL_EVENTS } from './emailEvents.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
