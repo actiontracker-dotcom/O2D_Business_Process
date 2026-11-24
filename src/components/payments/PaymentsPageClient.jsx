@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   RefreshCw, DollarSign, TrendingUp, Clock, AlertCircle, CheckCircle2,
-  FileText, Layers, Eye, CreditCard, PackageCheck, Truck, X, XCircle
+  FileText, Layers, Eye, CreditCard, PackageCheck, Truck, X, XCircle, MoreVertical
 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -82,6 +82,56 @@ export default function PaymentsPageClient() {
   const [recordLoading, setRecordLoading] = useState(false);
   const [recordError, setRecordError] = useState('');
   const [recordSuccess, setRecordSuccess] = useState('');
+
+  // Cancel Payment Modal State
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [selectedPaymentToCancel, setSelectedPaymentToCancel] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [cancelSuccess, setCancelSuccess] = useState('');
+  const [activeMenuPaymentId, setActiveMenuPaymentId] = useState(null);
+
+  const openCancelModal = (paymentRecord) => {
+    setSelectedPaymentToCancel(paymentRecord);
+    setCancelReason('');
+    setCancelError('');
+    setCancelSuccess('');
+    setCancelModalOpen(true);
+    setActiveMenuPaymentId(null);
+  };
+
+  const handleConfirmCancelPayment = async (e) => {
+    e.preventDefault();
+    if (!selectedPaymentToCancel || !cancelReason.trim()) {
+      setCancelError('Please enter a cancellation reason before confirming.');
+      return;
+    }
+
+    setCancelLoading(true);
+    setCancelError('');
+    try {
+      const res = await fetch(`/api/payments/${selectedPaymentToCancel.paymentId}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: cancelReason.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to cancel payment');
+      }
+
+      setCancelSuccess(`Payment ${selectedPaymentToCancel.paymentId} cancelled successfully.`);
+      setCancelModalOpen(false);
+      setSelectedPaymentToCancel(null);
+      setCancelReason('');
+      loadPayments(page);
+    } catch (err) {
+      setCancelError(err.message);
+    } finally {
+      setCancelLoading(false);
+    }
+  };
 
   // Restore filter state from sessionStorage on mount
   useEffect(() => {
@@ -598,36 +648,57 @@ export default function PaymentsPageClient() {
                   <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                     <th className="px-4 py-3">Customer</th>
                     <th className="px-4 py-3">Payment Date</th>
+                    <th className="px-4 py-3 text-right">Invoice Amount</th>
                     <th className="px-4 py-3 text-right">Payment Amount</th>
                     <th className="px-4 py-3">Mode</th>
-                    <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
+                    <th className="px-4 py-3 text-right">Rest Amount</th>
                     <th className="px-4 py-3">Order Status</th>
+                    <th className="px-4 py-3 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {visiblePayments.map((p) => {
                     const fin = p.financialSummary || { status: 'UNPAID', outstandingAmount: p.invoiceAmount || 0, label: 'Unpaid' };
+                    const invAmt = p.invoiceAmount || fin.totalAmount || fin.totalInvoiceAmount || fin.totalOrderAmount || 0;
+                    const isCancelled = String(p.paymentStatus || '').toLowerCase() === 'cancelled' || String(p.paymentStatus || '').toLowerCase() === 'rejected';
+                    const restAmount = fin.status === 'PAID'
+                      ? 0
+                      : (fin.outstandingAmount !== undefined
+                        ? fin.outstandingAmount
+                        : Math.max((invAmt || 0) - (p.paymentAmount || 0), 0));
+
                     return (
                       <tr key={p.paymentId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToPaymentDetail(p.paymentId)}>
                         <td className="px-4 py-3 text-slate-700 font-medium">{p.customerName || p.customerId || '—'}</td>
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                           {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(p.paymentAmount)}</td>
-                        <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
-                          {fin.status === 'PAID' ? (
-                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                              Fully Paid
-                            </span>
-                          ) : fin.status === 'PARTIAL' ? (
-                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
-                              <span>{formatCurrency(fin.outstandingAmount)} Pending</span>
-                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded font-medium">Partial</span>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          {formatCurrency(invAmt)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-emerald-700">
+                          {isCancelled ? (
+                            <span className="line-through text-slate-400" title="Cancelled Payment">
+                              {formatCurrency(p.paymentAmount)}
                             </span>
                           ) : (
-                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
-                              {formatCurrency(fin.outstandingAmount || p.invoiceAmount || 0)} Pending
+                            formatCurrency(p.paymentAmount)
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          {isCancelled ? (
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200">
+                              <span>{formatCurrency(restAmount)} Pending</span>
+                              <span className="text-[10px] bg-rose-100 text-rose-800 px-1 py-0.2 rounded font-bold">Cancelled</span>
+                            </span>
+                          ) : restAmount <= 0.01 || fin.status === 'PAID' ? (
+                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                              Payment Clear
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
+                              <span>{formatCurrency(restAmount)} Pending</span>
                             </span>
                           )}
                         </td>
@@ -639,6 +710,42 @@ export default function PaymentsPageClient() {
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
+                        </td>
+                        <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <div className="relative inline-block text-left">
+                            <button
+                              type="button"
+                              onClick={() => setActiveMenuPaymentId(activeMenuPaymentId === p.paymentId ? null : p.paymentId)}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 cursor-pointer"
+                              title="Actions"
+                            >
+                              <MoreVertical size={16} />
+                            </button>
+
+                            {activeMenuPaymentId === p.paymentId && (
+                              <div className="absolute right-0 z-30 mt-1 w-36 origin-top-right rounded-lg bg-white p-1 shadow-lg ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700 space-y-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveMenuPaymentId(null);
+                                    navigateToPaymentDetail(p.paymentId);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                                >
+                                  <Eye size={14} /> View Payment
+                                </button>
+                                {!isCancelled && moduleCanAct('verifyPayment', user) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCancelModal(p)}
+                                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50 cursor-pointer"
+                                  >
+                                    <X size={14} /> Cancel Payment
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -835,9 +942,95 @@ export default function PaymentsPageClient() {
                 <button
                   type="submit"
                   disabled={recordLoading}
-                  className="rounded-lg bg-cyan-600 px-4 py-1.5 font-semibold text-white hover:bg-cyan-700 disabled:opacity-50"
+                  className="rounded-lg bg-cyan-600 px-4 py-1.5 font-semibold text-white hover:bg-cyan-700 disabled:opacity-50 cursor-pointer"
                 >
                   {recordLoading ? 'Recording...' : 'Record Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Cancel Payment */}
+      {cancelModalOpen && selectedPaymentToCancel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" onClick={() => setCancelModalOpen(false)}>
+          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+                Cancel Payment
+              </h3>
+              <button type="button" onClick={() => setCancelModalOpen(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"><X size={18} /></button>
+            </div>
+
+            {cancelError && (
+              <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300">
+                {cancelError}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3.5 space-y-2 dark:border-rose-900/50 dark:bg-rose-950/30 text-xs">
+              <p className="font-bold text-slate-900 dark:text-slate-100 text-sm">{selectedPaymentToCancel.customerName}</p>
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-rose-200/60 dark:border-slate-700 text-slate-600 dark:text-slate-400 text-[11px]">
+                <div>
+                  <span className="block text-slate-500">Invoice No:</span>
+                  <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">{selectedPaymentToCancel.invoiceNumber || selectedPaymentToCancel.invoiceId || '—'}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Payment Amount:</span>
+                  <span className="font-mono font-bold text-rose-700 dark:text-rose-300">{formatCurrency(selectedPaymentToCancel.paymentAmount)}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Payment Date:</span>
+                  <span className="font-medium text-slate-800 dark:text-slate-200">{selectedPaymentToCancel.paymentDate ? formatDisplayDate(selectedPaymentToCancel.paymentDate) : '—'}</span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Payment Mode:</span>
+                  <span className="font-medium text-slate-800 dark:text-slate-200">{selectedPaymentToCancel.paymentMode || '—'}</span>
+                </div>
+                {selectedPaymentToCancel.transactionReference && (
+                  <div className="col-span-2">
+                    <span className="block text-slate-500">Transaction Reference:</span>
+                    <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{selectedPaymentToCancel.transactionReference}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
+              Are you sure you want to cancel this payment? The payment amount will be excluded from the invoice's received amount and the outstanding balance will be recalculated.
+            </p>
+
+            <form onSubmit={handleConfirmCancelPayment} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Cancellation Reason <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={2}
+                  placeholder="Enter reason for cancelling this payment (e.g. Incorrect entry, cheque bounced, payment reversed...)"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 p-2 text-xs font-medium text-slate-900 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 focus:border-rose-500 focus:ring-2 focus:ring-rose-200 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setCancelModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Go Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancelLoading || !cancelReason.trim()}
+                  className="rounded-lg bg-rose-600 px-4 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {cancelLoading ? 'Cancelling...' : 'Confirm Cancellation'}
                 </button>
               </div>
             </form>

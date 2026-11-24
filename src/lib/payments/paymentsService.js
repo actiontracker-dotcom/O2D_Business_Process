@@ -890,3 +890,93 @@ export async function verifyPayment(paymentId, user = 'System', { remark } = {})
     dispatch: dispatchInfo,
   };
 }
+
+/**
+ * Cancels a Payment record.
+ * Changes Payment Status = Cancelled (with Cancelled By, Cancelled Date, Cancellation Reason),
+ * preserves the original record in the sheet, recalculates invoice/customer outstanding,
+ * and logs activity. Does NOT alter operational order lifecycle stage.
+ */
+export async function cancelPayment(paymentId, user = 'System', { reason } = {}) {
+  const cleanReason = String(reason || '').trim();
+  if (!cleanReason) {
+    return { success: false, error: 'Cancellation reason is required.' };
+  }
+
+  const today = todaySheetDate();
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+
+  let rowIndex = -1;
+  let rowObj = null;
+  for (let i = 0; i < dataRows.length; i++) {
+    const obj = {};
+    headerIndex.forEach(({ colIndex, original }) => {
+      obj[original] = dataRows[i][colIndex];
+    });
+    if (parseText(obj['Payment ID']) === paymentId) {
+      rowIndex = i;
+      rowObj = obj;
+      break;
+    }
+  }
+
+  if (rowIndex === -1 || !rowObj) {
+    return { success: false, error: 'Payment not found' };
+  }
+
+  const currentStatus = parseText(rowObj['Payment Status']) || 'Pending';
+  if (['cancelled', 'rejected'].includes(currentStatus.toLowerCase())) {
+    return { success: false, error: `Payment is already ${currentStatus}.` };
+  }
+
+  const orderId = parseText(rowObj['Order ID']);
+  const invoiceId = parseText(rowObj['Invoice ID']);
+  const pAmt = parseNumberOrZero(rowObj['Payment Amount']);
+
+  // Ensure cancellation tracking columns exist in Payments sheet
+  await ensureColumns(SHEET_NAMES.PAYMENTS, ['Cancellation Reason', 'Cancelled By', 'Cancelled Date']);
+
+  const existingRemark = parseText(rowObj['Remark']);
+  const updatedRemark = existingRemark
+    ? `${existingRemark} | Cancelled: ${cleanReason}`
+    : `Cancelled: ${cleanReason}`;
+
+  const updates = {
+    'Payment Status': 'Cancelled',
+    'Cancellation Reason': cleanReason,
+    'Cancelled By': user,
+    'Cancelled Date': today,
+    'Remark': updatedRemark,
+  };
+
+  await updateRow(SHEET_NAMES.PAYMENTS, rowIndex, updates, {
+    expectedIdColumn: 'Payment ID',
+    expectedId: paymentId,
+  });
+
+  invalidateAllSheetsCache();
+
+  logActivity({
+    type: 'Payment Cancelled',
+    user,
+    message: `Payment ${paymentId} of ₹${pAmt.toLocaleString('en-IN')} cancelled. Reason: ${cleanReason}`,
+    meta: {
+      entityType: 'Payments',
+      department: 'Accounts',
+      entityId: paymentId,
+      orderId,
+      invoiceId,
+      cancellationReason: cleanReason,
+    },
+  });
+
+  return {
+    success: true,
+    paymentId,
+    orderId,
+    invoiceId,
+    paymentAmount: pAmt,
+    paymentStatus: 'Cancelled',
+    cancellationReason: cleanReason,
+  };
+}

@@ -154,18 +154,18 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     const pAmt = parseNumberOrZero(p['Payment Amount']);
     const pStatus = parseText(p['Payment Status']).trim().toLowerCase();
 
-    const isVerified = pStatus === 'verified' || pStatus === 'cleared' || pStatus === 'paid';
     const isCancelled = pStatus === 'cancelled' || pStatus === 'rejected';
 
     if (isCancelled) continue;
 
+    // Active (non-cancelled) payment counts as allocated received payment
     const paymentRecord = {
       paymentId: pid,
       invoiceId: invId,
       orderId: oid,
       paymentAmount: pAmt,
       paymentStatus: parseText(p['Payment Status']) || 'Pending',
-      isVerified,
+      isVerified: pStatus === 'verified' || pStatus === 'cleared' || pStatus === 'paid',
       paymentDate: normalizeExcelDate(p['Payment Date']) || parseText(p['Payment Date']) || '',
     };
 
@@ -175,7 +175,8 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       }
       const item = invoicePaymentsMap.get(invId);
       item.totalRecorded += pAmt;
-      if (isVerified) item.verifiedPaid += pAmt;
+      // All active non-cancelled payments reduce the invoice outstanding
+      item.verifiedPaid += pAmt;
       item.payments.push(paymentRecord);
     }
 
@@ -185,7 +186,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       }
       const item = orderPaymentsMap.get(oid);
       item.totalRecorded += pAmt;
-      if (isVerified) item.verifiedPaid += pAmt;
+      item.verifiedPaid += pAmt;
     }
   }
 
