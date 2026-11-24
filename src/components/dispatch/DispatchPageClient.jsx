@@ -195,7 +195,7 @@ export default function DispatchPageClient() {
                 <th className="px-4 py-3">Dispatch Number</th>
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Transporter</th>
-                <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
+                <th className="px-4 py-3 text-left">Payment Status / Outstanding</th>
                 <th className="px-4 py-3">Order Status</th>
               </tr>
             </thead>
@@ -207,7 +207,7 @@ export default function DispatchPageClient() {
                     <td className="px-4 py-3 font-medium text-slate-800">{d.dispatchNumber || '—'}</td>
                     <td className="px-4 py-3 text-slate-700 font-medium">{d.customerName || d.customerId || '—'}</td>
                     <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
+                    <td className="whitespace-nowrap px-4 py-3 text-left">
                       {fin.status === 'PAID' ? (
                         <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
                           Fully Paid

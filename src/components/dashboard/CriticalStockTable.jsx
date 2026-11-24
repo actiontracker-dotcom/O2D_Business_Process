@@ -40,11 +40,11 @@ export default function CriticalStockTable() {
               <th className="px-3 py-2.5 font-medium">Description</th>
               <th className="px-3 py-2.5 font-medium">Group</th>
               {LOCATIONS.map((l) => (
-                <th key={l.key} className="px-3 py-2.5 text-right font-medium">{l.name}</th>
+                <th key={l.key} className="px-3 py-2.5 text-left font-medium">{l.name}</th>
               ))}
-              <th className="px-3 py-2.5 text-right font-medium">Total Qty</th>
+              <th className="px-3 py-2.5 text-left font-medium">Total Qty</th>
               <th className="px-3 py-2.5 font-medium">Status</th>
-              <th className="px-3 py-2.5 text-right font-medium">Stock Value</th>
+              <th className="px-3 py-2.5 text-left font-medium">Stock Value</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -57,11 +57,11 @@ export default function CriticalStockTable() {
                 <td className="px-3 py-2.5 text-slate-600 dark:text-slate-400">{r.group || '—'}</td>
                 {LOCATIONS.map((l) => {
                   const loc = r.locations.find((x) => x.key === l.key);
-                  return <td key={l.key} className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">{formatNumber(loc?.quantity ?? 0)}</td>;
+                  return <td key={l.key} className="px-3 py-2.5 text-left tabular-nums text-slate-700 dark:text-slate-300">{formatNumber(loc?.quantity ?? 0)}</td>;
                 })}
-                <td className="px-3 py-2.5 text-right font-medium tabular-nums text-slate-800 dark:text-slate-200">{formatNumber(r.totalQty)}</td>
+                <td className="px-3 py-2.5 text-left font-medium tabular-nums text-slate-800 dark:text-slate-200">{formatNumber(r.totalQty)}</td>
                 <td className="px-3 py-2.5"><StatusBadge status={r.stockStatus} /></td>
-                <td className="px-3 py-2.5 text-right tabular-nums text-slate-800 dark:text-slate-200">{formatCurrency(r.totalPrice)}</td>
+                <td className="px-3 py-2.5 text-left tabular-nums text-slate-800 dark:text-slate-200">{formatCurrency(r.totalPrice)}</td>
               </tr>
             ))}
           </tbody>

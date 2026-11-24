@@ -57,3 +57,14 @@ input, button, select, textarea {
 .skeleton {
   @apply animate-pulse rounded bg-slate-200 dark:bg-slate-800;
 }
+
+table th,
+table td {
+  text-align: left !important;
+}
+
+table th .flex,
+table td .flex {
+  justify-content: flex-start !important;
+}
+

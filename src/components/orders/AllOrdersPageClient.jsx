@@ -322,8 +322,8 @@ export default function AllOrdersPageClient() {
                     <th className="px-4 py-3">Order Date</th>
                     <th className="px-4 py-3">Division</th>
                     <th className="px-4 py-3">Final Status</th>
-                    <th className="px-4 py-3 text-right">Order Amount</th>
-                    <th className="px-4 py-3 text-right">Payment Status / Outstanding</th>
+                    <th className="px-4 py-3 text-left">Order Amount</th>
+                    <th className="px-4 py-3 text-left">Payment Status / Outstanding</th>
                     <th className="px-4 py-3">Product / Summary</th>
                     <th className="px-4 py-3">Completed / Cancelled Date</th>
                     <th className="px-4 py-3">Reason / Details</th>
@@ -351,10 +351,10 @@ export default function AllOrdersPageClient() {
                             {row.orderStatus}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">
+                        <td className="px-4 py-3 text-left font-semibold text-slate-900 whitespace-nowrap">
                           {formatCurrency(row.totalOrderAmount || row.orderValue)}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="px-4 py-3 text-left whitespace-nowrap">
                           {isCancelled ? (
                             <span className="text-slate-400">—</span>
                           ) : fin.status === 'PAID' ? (

@@ -515,14 +515,14 @@ export default function PaymentsPageClient() {
                     <tr>
                       <th className="px-4 py-3">Customer Name</th>
                       <th className="px-4 py-3">Invoice Date</th>
-                      <th className="px-4 py-3 text-right">Invoice Amount</th>
-                      <th className="px-4 py-3 text-right">Amount Received</th>
-                      <th className="px-4 py-3 text-right">Pending Amount</th>
+                      <th className="px-4 py-3 text-left">Invoice Amount</th>
+                      <th className="px-4 py-3 text-left">Amount Received</th>
+                      <th className="px-4 py-3 text-left">Pending Amount</th>
                       <th className="px-4 py-3">Payment Status</th>
                       <th className="px-4 py-3">Order Status</th>
                       <th className="px-4 py-3">Delivery Status</th>
                       <th className="px-4 py-3">Last Payment Date</th>
-                      <th className="px-4 py-3 text-center">Action</th>
+                      <th className="px-4 py-3 text-left">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -534,13 +534,13 @@ export default function PaymentsPageClient() {
                         <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
                           {formatDisplayDate(row.invoiceDate) || '—'}
                         </td>
-                        <td className="px-4 py-3 text-right font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                        <td className="px-4 py-3 text-left font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
                           {formatCurrency(row.invoiceAmount)}
                         </td>
-                        <td className="px-4 py-3 text-right font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                        <td className="px-4 py-3 text-left font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                           {formatCurrency(row.amountReceived)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap bg-amber-50/30 dark:bg-amber-950/20">
+                        <td className="px-4 py-3 text-left font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap bg-amber-50/30 dark:bg-amber-950/20">
                           {formatCurrency(row.pendingAmount)}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -561,8 +561,8 @@ export default function PaymentsPageClient() {
                         <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
                           {formatDisplayDate(row.lastPaymentDate) || '—'}
                         </td>
-                        <td className="px-4 py-3 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
+                        <td className="px-4 py-3 text-left whitespace-nowrap">
+                          <div className="flex items-center justify-start gap-1.5">
                             <button
                               type="button"
                               onClick={() => navigateToInvoiceDetail(row.invoiceId)}
@@ -648,12 +648,12 @@ export default function PaymentsPageClient() {
                   <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                     <th className="px-4 py-3">Customer</th>
                     <th className="px-4 py-3">Payment Date</th>
-                    <th className="px-4 py-3 text-right">Invoice Amount</th>
-                    <th className="px-4 py-3 text-right">Payment Amount</th>
+                    <th className="px-4 py-3 text-left">Invoice Amount</th>
+                    <th className="px-4 py-3 text-left">Payment Amount</th>
                     <th className="px-4 py-3">Mode</th>
-                    <th className="px-4 py-3 text-right">Rest Amount</th>
+                    <th className="px-4 py-3 text-left">Rest Amount</th>
                     <th className="px-4 py-3">Order Status</th>
-                    <th className="px-4 py-3 text-center">Actions</th>
+                    <th className="px-4 py-3 text-left">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -673,10 +673,10 @@ export default function PaymentsPageClient() {
                         <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                           {p.paymentDate ? formatDisplayDate(p.paymentDate) : '—'}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                        <td className="whitespace-nowrap px-4 py-3 text-left font-mono font-semibold text-slate-900">
                           {formatCurrency(invAmt)}
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-emerald-700">
+                        <td className="whitespace-nowrap px-4 py-3 text-left font-mono font-semibold text-emerald-700">
                           {isCancelled ? (
                             <span className="line-through text-slate-400" title="Cancelled Payment">
                               {formatCurrency(p.paymentAmount)}
@@ -686,7 +686,7 @@ export default function PaymentsPageClient() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-slate-600">{p.paymentMode || '—'}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <td className="whitespace-nowrap px-4 py-3 text-left">
                           {isCancelled ? (
                             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200">
                               <span>{formatCurrency(restAmount)} Pending</span>
@@ -711,7 +711,7 @@ export default function PaymentsPageClient() {
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <td className="px-4 py-3 text-left" onClick={(e) => e.stopPropagation()}>
                           <div className="relative inline-block text-left">
                             <button
                               type="button"

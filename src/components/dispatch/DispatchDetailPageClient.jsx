@@ -308,12 +308,12 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
                       <tr>
                         <th className="px-3 py-2.5">Part No</th>
                         <th className="px-3 py-2.5">Description</th>
-                        <th className="px-3 py-2.5 text-right">Req Qty</th>
-                        <th className="px-3 py-2.5 text-right">Avail Qty</th>
-                        <th className="px-3 py-2.5 text-right">Dispatched</th>
-                        <th className="px-3 py-2.5 text-right">Delivered</th>
-                        <th className="px-3 py-2.5 text-right">Unit Price</th>
-                        <th className="px-3 py-2.5 text-right">Total Amount</th>
+                        <th className="px-3 py-2.5 text-left">Req Qty</th>
+                        <th className="px-3 py-2.5 text-left">Avail Qty</th>
+                        <th className="px-3 py-2.5 text-left">Dispatched</th>
+                        <th className="px-3 py-2.5 text-left">Delivered</th>
+                        <th className="px-3 py-2.5 text-left">Unit Price</th>
+                        <th className="px-3 py-2.5 text-left">Total Amount</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -321,12 +321,12 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
                         <tr key={item.orderItemId || item.partNo}>
                           <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
                           <td className="px-3 py-2.5 max-w-[160px] truncate">{item.description || '—'}</td>
-                          <td className="px-3 py-2.5 text-right font-semibold">{item.requiredQty || item.orderedQty}</td>
-                          <td className="px-3 py-2.5 text-right font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
-                          <td className="px-3 py-2.5 text-right font-bold text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
-                          <td className="px-3 py-2.5 text-right font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
-                          <td className="px-3 py-2.5 text-right">{formatCurrency(item.unitPrice)}</td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
+                          <td className="px-3 py-2.5 text-left font-semibold">{item.requiredQty || item.orderedQty}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-bold text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left">{formatCurrency(item.unitPrice)}</td>
+                          <td className="px-3 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
                         </tr>
                       ))}
                     </tbody>

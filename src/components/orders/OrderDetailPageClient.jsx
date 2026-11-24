@@ -603,14 +603,14 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <tr>
                       <th className="px-3 py-2.5">Part No</th>
                       <th className="px-3 py-2.5">Description</th>
-                      <th className="px-3 py-2.5 text-right">Req Qty</th>
-                      <th className="px-3 py-2.5 text-right">Avail Qty</th>
-                      <th className="px-3 py-2.5 text-right">Short Qty</th>
-                      <th className="px-3 py-2.5 text-right">Invoiced</th>
-                      <th className="px-3 py-2.5 text-right">Dispatched</th>
-                      <th className="px-3 py-2.5 text-right">Delivered</th>
+                      <th className="px-3 py-2.5 text-left">Req Qty</th>
+                      <th className="px-3 py-2.5 text-left">Avail Qty</th>
+                      <th className="px-3 py-2.5 text-left">Short Qty</th>
+                      <th className="px-3 py-2.5 text-left">Invoiced</th>
+                      <th className="px-3 py-2.5 text-left">Dispatched</th>
+                      <th className="px-3 py-2.5 text-left">Delivered</th>
                       <th className="px-3 py-2.5">Fulfillment</th>
-                      <th className="px-3 py-2.5 text-right">Total Amount</th>
+                      <th className="px-3 py-2.5 text-left">Total Amount</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -618,18 +618,18 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <tr key={item.orderItemId || item.partNo}>
                         <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
                         <td className="px-3 py-2.5 max-w-[150px] truncate">{item.description || '—'}</td>
-                        <td className="px-3 py-2.5 text-right font-semibold">{item.requiredQty || item.orderedQty}</td>
-                        <td className="px-3 py-2.5 text-right font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
-                        <td className="px-3 py-2.5 text-right font-medium text-rose-700 dark:text-rose-400">{item.shortQty || 0}</td>
-                        <td className="px-3 py-2.5 text-right font-medium text-blue-700 dark:text-blue-400">{item.invoicedQty || 0}</td>
-                        <td className="px-3 py-2.5 text-right font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
-                        <td className="px-3 py-2.5 text-right font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
+                        <td className="px-3 py-2.5 text-left font-semibold">{item.requiredQty || item.orderedQty}</td>
+                        <td className="px-3 py-2.5 text-left font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
+                        <td className="px-3 py-2.5 text-left font-medium text-rose-700 dark:text-rose-400">{item.shortQty || 0}</td>
+                        <td className="px-3 py-2.5 text-left font-medium text-blue-700 dark:text-blue-400">{item.invoicedQty || 0}</td>
+                        <td className="px-3 py-2.5 text-left font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
+                        <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
                             {item.fulfillmentType || 'Pending'}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
+                        <td className="px-3 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1602,9 +1602,9 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                       <th className="px-3.5 py-2.5">Previous Order ID / Invoice</th>
                       <th className="px-3.5 py-2.5">Order Date</th>
-                      <th className="px-3.5 py-2.5 text-right">Order / Invoice Value</th>
-                      <th className="px-3.5 py-2.5 text-right">Payment Received</th>
-                      <th className="px-3.5 py-2.5 text-right">Remaining Outstanding</th>
+                      <th className="px-3.5 py-2.5 text-left">Order / Invoice Value</th>
+                      <th className="px-3.5 py-2.5 text-left">Payment Received</th>
+                      <th className="px-3.5 py-2.5 text-left">Remaining Outstanding</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-900">
@@ -1620,20 +1620,20 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                           <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-400">
                             {po.orderDate ? formatDisplayDate(po.orderDate) : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-medium text-slate-700 dark:text-slate-300">
+                          <td className="px-3.5 py-2.5 text-left font-medium text-slate-700 dark:text-slate-300">
                             {formatCurrency(po.orderValue || po.totalAmount)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right text-emerald-600 font-medium dark:text-emerald-400">
+                          <td className="px-3.5 py-2.5 text-left text-emerald-600 font-medium dark:text-emerald-400">
                             {formatCurrency(po.verifiedPaid)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right text-rose-600 font-bold dark:text-rose-400">
+                          <td className="px-3.5 py-2.5 text-left text-rose-600 font-bold dark:text-rose-400">
                             {formatCurrency(po.outstandingAmount)}
                           </td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                        <td colSpan={5} className="px-4 py-4 text-left text-slate-500">
                           No individual order records found.
                         </td>
                       </tr>

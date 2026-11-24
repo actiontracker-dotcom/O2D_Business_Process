@@ -68,9 +68,9 @@ export default function AgingReportTable() {
         <thead className="bg-slate-50 text-slate-500">
           <tr>
             <th className="px-3 py-2.5 font-medium">Aging Bucket (Last Purchase Date)</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Parts</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Qty</th>
-            <th className="px-3 py-2.5 text-right font-medium">Stock Value</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Parts</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Qty</th>
+            <th className="px-3 py-2.5 text-left font-medium">Stock Value</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -82,9 +82,9 @@ export default function AgingReportTable() {
             buckets.map((b) => (
               <tr key={b.label} className="hover:bg-slate-50/70">
                 <td className="px-3 py-2.5 font-medium text-slate-800">{b.label}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(b.totalParts)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(b.totalQty)}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(b.stockValue)}</td>
+                <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(b.totalParts)}</td>
+                <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(b.totalQty)}</td>
+                <td className="px-3 py-2.5 text-left tabular-nums">{formatCurrency(b.stockValue)}</td>
               </tr>
             ))
           )}

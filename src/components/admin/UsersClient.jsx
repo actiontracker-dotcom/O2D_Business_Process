@@ -282,7 +282,7 @@ export default function UsersClient() {
                 <th className="px-4 py-3">Department</th>
                 <th className="px-4 py-3">Module Access</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3 text-left">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -312,7 +312,7 @@ export default function UsersClient() {
                       {user.status}
                     </button>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-left">
                     <button
                       onClick={() => openEdit(user)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -325,7 +325,7 @@ export default function UsersClient() {
               ))}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">
+                  <td colSpan={8} className="px-4 py-10 text-left text-sm text-slate-400">
                     No users found. Create one to get started.
                   </td>
                 </tr>

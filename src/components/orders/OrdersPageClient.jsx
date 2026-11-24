@@ -878,10 +878,10 @@ export default function OrdersPageClient() {
                       Order Date
                     </span>
                   </th>
-                  <th className="px-4 py-3.5 text-right">Order Value</th>
-                  <th className="px-4 py-3.5 text-right">Pre Payment</th>
+                  <th className="px-4 py-3.5 text-left">Order Value</th>
+                  <th className="px-4 py-3.5 text-left">Pre Payment</th>
                   <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5 text-center">Actions</th>
+                  <th className="px-4 py-3.5 text-left">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800/60 dark:bg-slate-900">
@@ -934,12 +934,12 @@ export default function OrdersPageClient() {
                       </td>
 
                       {/* Order Value */}
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-left font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
                         {formatCurrency(order.orderValue)}
                       </td>
 
                       {/* Pre Payment */}
-                      <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                      <td className="whitespace-nowrap px-4 py-3.5 text-left">
                         {!isPostPayment ? (
                           outstandingInfo.status === 'PENDING' ? (
                             <button
@@ -981,7 +981,7 @@ export default function OrdersPageClient() {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-4 py-3.5 text-center">
+                      <td className="px-4 py-3.5 text-left">
                         <button
                           type="button"
                           aria-label="Row actions"
@@ -1159,10 +1159,10 @@ export default function OrdersPageClient() {
                     <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                       <th className="px-3.5 py-2.5">Previous Order ID</th>
                       <th className="px-3.5 py-2.5">Order Date</th>
-                      <th className="px-3.5 py-2.5 text-right">Order Value</th>
-                      <th className="px-3.5 py-2.5 text-right">Paid</th>
-                      <th className="px-3.5 py-2.5 text-right">Outstanding</th>
-                      <th className="px-3.5 py-2.5 text-center">Status</th>
+                      <th className="px-3.5 py-2.5 text-left">Order Value</th>
+                      <th className="px-3.5 py-2.5 text-left">Paid</th>
+                      <th className="px-3.5 py-2.5 text-left">Outstanding</th>
+                      <th className="px-3.5 py-2.5 text-left">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
@@ -1179,10 +1179,10 @@ export default function OrdersPageClient() {
                           {prevOrder.orderId}
                         </td>
                         <td className="px-3.5 py-2.5 text-slate-600">{prevOrder.orderDate ? formatDisplayDate(prevOrder.orderDate) : '—'}</td>
-                        <td className="px-3.5 py-2.5 text-right font-medium text-slate-700">{formatCurrency(prevOrder.orderValue)}</td>
-                        <td className="px-3.5 py-2.5 text-right text-emerald-600 font-medium">{formatCurrency(prevOrder.paidAmount)}</td>
-                        <td className="px-3.5 py-2.5 text-right text-rose-600 font-bold">{formatCurrency(prevOrder.outstandingAmount)}</td>
-                        <td className="px-3.5 py-2.5 text-center">
+                        <td className="px-3.5 py-2.5 text-left font-medium text-slate-700">{formatCurrency(prevOrder.orderValue)}</td>
+                        <td className="px-3.5 py-2.5 text-left text-emerald-600 font-medium">{formatCurrency(prevOrder.paidAmount)}</td>
+                        <td className="px-3.5 py-2.5 text-left text-rose-600 font-bold">{formatCurrency(prevOrder.outstandingAmount)}</td>
+                        <td className="px-3.5 py-2.5 text-left">
                           <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', statusBadgeClass(prevOrder.orderStatus))}>
                             {prevOrder.orderStatus}
                           </span>
@@ -1273,9 +1273,9 @@ export default function OrdersPageClient() {
                     <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                       <th className="px-3.5 py-2.5">Previous Order ID / Invoice</th>
                       <th className="px-3.5 py-2.5">Order Date</th>
-                      <th className="px-3.5 py-2.5 text-right">Order / Invoice Value</th>
-                      <th className="px-3.5 py-2.5 text-right">Payment Received</th>
-                      <th className="px-3.5 py-2.5 text-right">Remaining Outstanding</th>
+                      <th className="px-3.5 py-2.5 text-left">Order / Invoice Value</th>
+                      <th className="px-3.5 py-2.5 text-left">Payment Received</th>
+                      <th className="px-3.5 py-2.5 text-left">Remaining Outstanding</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-900">
@@ -1291,20 +1291,20 @@ export default function OrdersPageClient() {
                           <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-400">
                             {po.orderDate ? formatDisplayDate(po.orderDate) : '—'}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right font-medium text-slate-700 dark:text-slate-300">
+                          <td className="px-3.5 py-2.5 text-left font-medium text-slate-700 dark:text-slate-300">
                             {formatCurrency(po.orderValue || po.totalAmount)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right text-emerald-600 font-medium dark:text-emerald-400">
+                          <td className="px-3.5 py-2.5 text-left text-emerald-600 font-medium dark:text-emerald-400">
                             {formatCurrency(po.verifiedPaid)}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right text-rose-600 font-bold dark:text-rose-400">
+                          <td className="px-3.5 py-2.5 text-left text-rose-600 font-bold dark:text-rose-400">
                             {formatCurrency(po.outstandingAmount)}
                           </td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={5} className="px-4 py-4 text-center text-slate-500">
+                        <td colSpan={5} className="px-4 py-4 text-left text-slate-500">
                           No individual order records found.
                         </td>
                       </tr>

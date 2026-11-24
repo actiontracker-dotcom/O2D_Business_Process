@@ -16,12 +16,12 @@ const ALL_COLUMNS = [
   { key: 'group', label: 'Group', sortable: true },
   { key: 'subGroup', label: 'Sub Group', sortable: true },
   ...LOCATIONS.map((loc) => ({ key: `loc_${loc.key}`, label: loc.name, sortable: false })),
-  { key: 'totalQty', label: 'Total Qty', sortable: true, align: 'right' },
-  { key: 'standardRate', label: 'Standard Rate', sortable: true, align: 'right' },
-  { key: 'totalPrice', label: 'Total Stock Value', sortable: true, align: 'right' },
+  { key: 'totalQty', label: 'Total Qty', sortable: true, align: 'left' },
+  { key: 'standardRate', label: 'Standard Rate', sortable: true, align: 'left' },
+  { key: 'totalPrice', label: 'Total Stock Value', sortable: true, align: 'left' },
   { key: 'stockStatus', label: 'Stock Status', sortable: true },
-  { key: 'minimumQty', label: 'Minimum Qty', sortable: true, align: 'right' },
-  { key: 'pendingOrderInHO', label: 'Pending HO', sortable: false, align: 'right' },
+  { key: 'minimumQty', label: 'Minimum Qty', sortable: true, align: 'left' },
+  { key: 'pendingOrderInHO', label: 'Pending HO', sortable: false, align: 'left' },
   { key: 'needsOrder', label: 'Need to Order', sortable: false },
   { key: 'hsnCode', label: 'HSN Code', sortable: true },
   { key: 'lastPurchaseDateDisplay', label: 'Last Purchase Date', sortable: true },
@@ -101,7 +101,7 @@ export default function InventoryTable({
               {columns.map((c) => (
                 <th
                   key={c.key}
-                  className={`whitespace-nowrap px-3 py-2.5 font-medium ${c.align === 'right' ? 'text-right' : 'text-left'}`}
+                  className="whitespace-nowrap px-3 py-2.5 font-medium text-left"
                 >
                   {c.sortable ? (
                     <button type="button" onClick={() => onSort(c.key)} className="flex items-center gap-1 hover:text-slate-700 dark:hover:text-slate-200">
@@ -112,7 +112,7 @@ export default function InventoryTable({
                   )}
                 </th>
               ))}
-              {isAdmin && <th className="px-3 py-2.5 text-right font-medium">Action</th>}
+              {isAdmin && <th className="px-3 py-2.5 text-left font-medium">Action</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -123,13 +123,13 @@ export default function InventoryTable({
                 onClick={() => router.push(`/inventory/${encodeURIComponent(r.partNo)}`)}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={`whitespace-nowrap px-3 py-2.5 text-slate-700 dark:text-slate-300 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+                  <td key={c.key} className="whitespace-nowrap px-3 py-2.5 text-slate-700 dark:text-slate-300 text-left tabular-nums">
                     {renderCell(c.key, r)}
                   </td>
                 ))}
                 {isAdmin && (
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex justify-end gap-1.5">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-left" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex justify-start gap-1.5">
                       <button
                         type="button"
                         onClick={() => onEdit?.(r)}

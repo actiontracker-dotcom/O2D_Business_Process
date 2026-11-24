@@ -33,11 +33,11 @@ export default function GroupReportTable() {
         <thead className="bg-slate-50 text-slate-500">
           <tr>
             <th className="px-3 py-2.5 font-medium">Group</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Parts</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Qty</th>
-            <th className="px-3 py-2.5 text-right font-medium">Stock Value</th>
-            <th className="px-3 py-2.5 text-right font-medium">Low Stock</th>
-            <th className="px-3 py-2.5 text-right font-medium">Out of Stock</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Parts</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Qty</th>
+            <th className="px-3 py-2.5 text-left font-medium">Stock Value</th>
+            <th className="px-3 py-2.5 text-left font-medium">Low Stock</th>
+            <th className="px-3 py-2.5 text-left font-medium">Out of Stock</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -48,11 +48,11 @@ export default function GroupReportTable() {
             : data.map((g) => (
                 <tr key={g.group} className="hover:bg-slate-50/70">
                   <td className="px-3 py-2.5 font-medium text-slate-800">{g.group}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.totalParts)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.totalQty)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(g.stockValue)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.lowStock)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.outOfStock)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.totalParts)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.totalQty)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatCurrency(g.stockValue)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.lowStock)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.outOfStock)}</td>
                 </tr>
               ))}
         </tbody>

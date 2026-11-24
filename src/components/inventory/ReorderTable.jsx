@@ -45,12 +45,12 @@ export default function ReorderTable({ endpoint }) {
                 <th className="px-3 py-2.5 font-medium">Part No.</th>
                 <th className="px-3 py-2.5 font-medium">Description</th>
                 <th className="px-3 py-2.5 font-medium">Location</th>
-                <th className="px-3 py-2.5 text-right font-medium">Current Qty</th>
-                <th className="px-3 py-2.5 text-right font-medium">Minimum Qty</th>
-                <th className="px-3 py-2.5 text-right font-medium">Required Qty</th>
-                <th className="px-3 py-2.5 text-right font-medium">Pending HO</th>
-                <th className="px-3 py-2.5 text-right font-medium">Standard Rate</th>
-                <th className="px-3 py-2.5 text-right font-medium">Estimated Cost</th>
+                <th className="px-3 py-2.5 text-left font-medium">Current Qty</th>
+                <th className="px-3 py-2.5 text-left font-medium">Minimum Qty</th>
+                <th className="px-3 py-2.5 text-left font-medium">Required Qty</th>
+                <th className="px-3 py-2.5 text-left font-medium">Pending HO</th>
+                <th className="px-3 py-2.5 text-left font-medium">Standard Rate</th>
+                <th className="px-3 py-2.5 text-left font-medium">Estimated Cost</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -63,14 +63,14 @@ export default function ReorderTable({ endpoint }) {
                     </td>
                     <td className="max-w-[220px] truncate px-3 py-2.5">{r.description}</td>
                     <td className="px-3 py-2.5 text-slate-500">All Locations</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(r.totalQty)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{r.hasMinimumQty ? formatNumber(r.minimumQty) : '—'}</td>
-                    <td className="px-3 py-2.5 text-right font-medium tabular-nums">
+                    <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(r.totalQty)}</td>
+                    <td className="px-3 py-2.5 text-left tabular-nums">{r.hasMinimumQty ? formatNumber(r.minimumQty) : '—'}</td>
+                    <td className="px-3 py-2.5 text-left font-medium tabular-nums">
                       {r.needToOrderQty !== null ? formatNumber(r.needToOrderQty) : '—'}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{r.hasPendingHO ? formatNumber(r.pendingOrderInHO) : '—'}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(r.standardRate)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{estimatedCost !== null ? formatCurrency(estimatedCost) : '—'}</td>
+                    <td className="px-3 py-2.5 text-left tabular-nums">{r.hasPendingHO ? formatNumber(r.pendingOrderInHO) : '—'}</td>
+                    <td className="px-3 py-2.5 text-left tabular-nums">{formatCurrency(r.standardRate)}</td>
+                    <td className="px-3 py-2.5 text-left tabular-nums">{estimatedCost !== null ? formatCurrency(estimatedCost) : '—'}</td>
                   </tr>
                 );
               })}

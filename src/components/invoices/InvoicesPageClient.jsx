@@ -219,9 +219,9 @@ export default function InvoicesPageClient() {
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Invoice Date</th>
-                <th className="px-4 py-3 text-right">Basic Amount</th>
-                <th className="px-4 py-3 text-right">GST Amount</th>
-                <th className="px-4 py-3 text-right">Total Amount</th>
+                <th className="px-4 py-3 text-left">Basic Amount</th>
+                <th className="px-4 py-3 text-left">GST Amount</th>
+                <th className="px-4 py-3 text-left">Total Amount</th>
                 <th className="px-4 py-3">Order Status</th>
               </tr>
             </thead>
@@ -232,9 +232,9 @@ export default function InvoicesPageClient() {
                   <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                     {inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatCurrency(inv.basicAmount)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700">{formatCurrency(inv.gstAmount)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-800">{formatCurrency(inv.totalInvoiceAmount)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-left text-slate-700">{formatCurrency(inv.basicAmount)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-left text-slate-700">{formatCurrency(inv.gstAmount)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-left font-medium text-slate-800">{formatCurrency(inv.totalInvoiceAmount)}</td>
                   <td className="px-4 py-3">
                     {inv.orderLifecycle ? (
                       <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(inv.orderLifecycle))}>

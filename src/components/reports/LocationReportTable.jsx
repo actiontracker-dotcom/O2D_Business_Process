@@ -34,11 +34,11 @@ export default function LocationReportTable() {
         <thead className="bg-slate-50 text-slate-500">
           <tr>
             <th className="px-3 py-2.5 font-medium">Location</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Parts</th>
-            <th className="px-3 py-2.5 text-right font-medium">Total Quantity</th>
-            <th className="px-3 py-2.5 text-right font-medium">Stock Value</th>
-            <th className="px-3 py-2.5 text-right font-medium">Low Stock</th>
-            <th className="px-3 py-2.5 text-right font-medium">Out of Stock</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Parts</th>
+            <th className="px-3 py-2.5 text-left font-medium">Total Quantity</th>
+            <th className="px-3 py-2.5 text-left font-medium">Stock Value</th>
+            <th className="px-3 py-2.5 text-left font-medium">Low Stock</th>
+            <th className="px-3 py-2.5 text-left font-medium">Out of Stock</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -51,11 +51,11 @@ export default function LocationReportTable() {
                   <td className="px-3 py-2.5 font-medium text-slate-800">
                     <Link href={`/locations/${l.code}`} className="hover:underline">{l.label}</Link>
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(l.totalParts)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(l.totalQuantity)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(l.stockValue)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(l.lowStock)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(l.outOfStock)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(l.totalParts)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(l.totalQuantity)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatCurrency(l.stockValue)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(l.lowStock)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(l.outOfStock)}</td>
                 </tr>
               ))}
         </tbody>

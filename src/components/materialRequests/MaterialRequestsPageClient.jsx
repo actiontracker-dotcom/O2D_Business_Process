@@ -196,9 +196,9 @@ export default function MaterialRequestsPageClient() {
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-3.5 py-3">Company / Customer</th>
-                <th className="px-3.5 py-3 text-center">Items (Arranged/Total)</th>
-                <th className="px-3.5 py-3 text-center">Arrangement Progress</th>
-                <th className="px-3.5 py-3 text-right">Shortage Qty</th>
+                <th className="px-3.5 py-3 text-left">Items (Arranged/Total)</th>
+                <th className="px-3.5 py-3 text-left">Arrangement Progress</th>
+                <th className="px-3.5 py-3 text-left">Shortage Qty</th>
                 <th className="px-3.5 py-3">Status</th>
                 <th className="px-3.5 py-3">Priority</th>
                 <th className="px-3.5 py-3">Request Date</th>
@@ -222,7 +222,7 @@ export default function MaterialRequestsPageClient() {
                     <td className="px-3.5 py-3 font-medium text-slate-800 max-w-[200px] truncate" title={mr.customerName}>
                       {mr.customerName || '—'}
                     </td>
-                    <td className="px-3.5 py-3 text-center font-mono font-medium text-slate-700 whitespace-nowrap">
+                    <td className="px-3.5 py-3 text-left font-mono font-medium text-slate-700 whitespace-nowrap">
                       <span className="text-emerald-700 font-bold">{arrangedItems}</span>
                       <span className="text-slate-400"> / </span>
                       <span>{totalItems}</span>
@@ -246,7 +246,7 @@ export default function MaterialRequestsPageClient() {
                         </span>
                       </div>
                     </td>
-                    <td className="px-3.5 py-3 text-right font-bold text-rose-600">
+                    <td className="px-3.5 py-3 text-left font-bold text-rose-600">
                       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
                         {formatNumber(mr.shortQty)}
                       </span>

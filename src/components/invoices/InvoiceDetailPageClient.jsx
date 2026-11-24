@@ -356,11 +356,11 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                   <tr>
                     <th className="px-4 py-2.5">Part No</th>
                     <th className="px-4 py-2.5">Description</th>
-                    <th className="px-4 py-2.5 text-right">Qty</th>
-                    <th className="px-4 py-2.5 text-right">Unit Price</th>
-                    <th className="px-4 py-2.5 text-right">GST Rate</th>
-                    <th className="px-4 py-2.5 text-right">Total</th>
-                    {!isCancelled && <th className="px-4 py-2.5 text-center">Action</th>}
+                    <th className="px-4 py-2.5 text-left">Qty</th>
+                    <th className="px-4 py-2.5 text-left">Unit Price</th>
+                    <th className="px-4 py-2.5 text-left">GST Rate</th>
+                    <th className="px-4 py-2.5 text-left">Total</th>
+                    {!isCancelled && <th className="px-4 py-2.5 text-left">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -368,12 +368,12 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                     <tr key={i.invoiceItemId || i.partNo}>
                       <td className="px-4 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{i.partNo}</td>
                       <td className="px-4 py-2.5">{i.description || '—'}</td>
-                      <td className="px-4 py-2.5 text-right font-semibold">{i.quantity}</td>
-                      <td className="px-4 py-2.5 text-right">{formatCurrency(i.unitPrice)}</td>
-                      <td className="px-4 py-2.5 text-right">{i.gstRate || 0}%</td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(i.totalAmount)}</td>
+                      <td className="px-4 py-2.5 text-left font-semibold">{i.quantity}</td>
+                      <td className="px-4 py-2.5 text-left">{formatCurrency(i.unitPrice)}</td>
+                      <td className="px-4 py-2.5 text-left">{i.gstRate || 0}%</td>
+                      <td className="px-4 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(i.totalAmount)}</td>
                       {!isCancelled && (
-                        <td className="px-4 py-2.5 text-center">
+                        <td className="px-4 py-2.5 text-left">
                           <button
                             type="button"
                             onClick={() => handleDeleteItem(i)}

@@ -119,9 +119,9 @@ export function generateEmailTemplate({
           <td style="padding: 10px 12px; color: #64748b; font-weight: 500;">${index + 1}</td>
           <td style="padding: 10px 12px; color: #0f172a; font-weight: 600; font-family: monospace;">${partNo}</td>
           <td style="padding: 10px 12px; color: #334155;">${desc}</td>
-          <td style="padding: 10px 12px; color: #334155; text-align: right; white-space: nowrap;">${qtyStr}</td>
-          <td style="padding: 10px 12px; color: #334155; text-align: right; white-space: nowrap;">${rateStr}</td>
-          <td style="padding: 10px 12px; color: #059669; font-weight: 600; text-align: right; white-space: nowrap;">${amountStr}</td>
+          <td style="padding: 10px 12px; color: #334155; text-align: left; white-space: nowrap;">${qtyStr}</td>
+          <td style="padding: 10px 12px; color: #334155; text-align: left; white-space: nowrap;">${rateStr}</td>
+          <td style="padding: 10px 12px; color: #059669; font-weight: 600; text-align: left; white-space: nowrap;">${amountStr}</td>
         </tr>
       `;
     }).join('');
@@ -134,9 +134,9 @@ export function generateEmailTemplate({
               <th style="padding: 10px 12px; width: 5%;">#</th>
               <th style="padding: 10px 12px; width: 22%;">Part Number</th>
               <th style="padding: 10px 12px; width: 33%;">Description</th>
-              <th style="padding: 10px 12px; width: 12%; text-align: right;">Quantity</th>
-              <th style="padding: 10px 12px; width: 13%; text-align: right;">Rate</th>
-              <th style="padding: 10px 12px; width: 15%; text-align: right;">Amount</th>
+              <th style="padding: 10px 12px; width: 12%; text-align: left;">Quantity</th>
+              <th style="padding: 10px 12px; width: 13%; text-align: left;">Rate</th>
+              <th style="padding: 10px 12px; width: 15%; text-align: left;">Amount</th>
             </tr>
           </thead>
           <tbody>

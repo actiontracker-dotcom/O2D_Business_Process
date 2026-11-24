@@ -53,9 +53,9 @@ export default function HsnReportTable() {
           <thead className="bg-slate-50 text-slate-500">
             <tr>
               <th className="px-3 py-2.5 font-medium">HSN Code</th>
-              <th className="px-3 py-2.5 text-right font-medium">Total Parts</th>
-              <th className="px-3 py-2.5 text-right font-medium">Total Qty</th>
-              <th className="px-3 py-2.5 text-right font-medium">Stock Value</th>
+              <th className="px-3 py-2.5 text-left font-medium">Total Parts</th>
+              <th className="px-3 py-2.5 text-left font-medium">Total Qty</th>
+              <th className="px-3 py-2.5 text-left font-medium">Stock Value</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -64,14 +64,14 @@ export default function HsnReportTable() {
                 <tr key={i}><td colSpan={4} className="px-3 py-3"><div className="skeleton h-4 w-full" /></td></tr>
               ))
             ) : grouped.length === 0 ? (
-              <tr><td colSpan={4} className="px-3 py-8 text-center text-slate-500">No matching HSN codes.</td></tr>
+              <tr><td colSpan={4} className="px-3 py-8 text-left text-slate-500">No matching HSN codes.</td></tr>
             ) : (
               grouped.map((g) => (
                 <tr key={g.hsn} className="hover:bg-slate-50/70">
                   <td className="px-3 py-2.5 font-medium text-slate-800">{g.hsn}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.totalParts)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.totalQty)}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(g.stockValue)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.totalParts)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.totalQty)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatCurrency(g.stockValue)}</td>
                 </tr>
               ))
             )}

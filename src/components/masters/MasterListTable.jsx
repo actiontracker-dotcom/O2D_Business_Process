@@ -51,7 +51,7 @@ export default function MasterListTable({ field, label, emptyLabel }) {
           <thead className="bg-slate-50 text-slate-500">
             <tr>
               <th className="px-3 py-2.5 font-medium">{label}</th>
-              <th className="px-3 py-2.5 text-right font-medium">Parts</th>
+              <th className="px-3 py-2.5 text-left font-medium">Parts</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -60,12 +60,12 @@ export default function MasterListTable({ field, label, emptyLabel }) {
                 <tr key={i}><td colSpan={2} className="px-3 py-3"><div className="skeleton h-4 w-full" /></td></tr>
               ))
             ) : grouped.length === 0 ? (
-              <tr><td colSpan={2} className="px-3 py-8 text-center text-slate-500">No matching records.</td></tr>
+              <tr><td colSpan={2} className="px-3 py-8 text-left text-slate-500">No matching records.</td></tr>
             ) : (
               grouped.map((g) => (
                 <tr key={g.value} className="hover:bg-slate-50/70">
                   <td className="px-3 py-2.5 font-medium text-slate-800">{g.value}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(g.count)}</td>
+                  <td className="px-3 py-2.5 text-left tabular-nums">{formatNumber(g.count)}</td>
                 </tr>
               ))
             )}

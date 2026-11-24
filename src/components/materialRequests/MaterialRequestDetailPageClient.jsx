@@ -313,9 +313,9 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                 <tr>
                   <th className="px-3 py-2">Part No</th>
                   <th className="px-3 py-2">Description</th>
-                  <th className="px-3 py-2 text-right">Required</th>
-                  <th className="px-3 py-2 text-right">Available</th>
-                  <th className="px-3 py-2 text-right">Remaining Shortage</th>
+                  <th className="px-3 py-2 text-left">Required</th>
+                  <th className="px-3 py-2 text-left">Available</th>
+                  <th className="px-3 py-2 text-left">Remaining Shortage</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-rose-100 text-slate-800">
@@ -323,9 +323,9 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                   <tr key={si.partNo || idx}>
                     <td className="px-3 py-2 font-mono font-bold">{si.partNo}</td>
                     <td className="px-3 py-2 text-slate-600">{si.description || '—'}</td>
-                    <td className="px-3 py-2 text-right font-medium">{si.requiredQty}</td>
-                    <td className="px-3 py-2 text-right text-emerald-700 font-medium">{si.availableQty}</td>
-                    <td className="px-3 py-2 text-right font-bold text-rose-700">{si.shortQty}</td>
+                    <td className="px-3 py-2 text-left font-medium">{si.requiredQty}</td>
+                    <td className="px-3 py-2 text-left text-emerald-700 font-medium">{si.availableQty}</td>
+                    <td className="px-3 py-2 text-left font-bold text-rose-700">{si.shortQty}</td>
                   </tr>
                 ))}
               </tbody>
@@ -416,10 +416,10 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                   <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-3 py-2.5">Part No / Description</th>
-                      <th className="px-3 py-2.5 text-right">Req</th>
-                      <th className="px-3 py-2.5 text-right">Short</th>
-                      <th className="px-3 py-2.5 text-center w-32">Arranged Qty</th>
-                      <th className="px-3 py-2.5 text-right">Remaining</th>
+                      <th className="px-3 py-2.5 text-left">Req</th>
+                      <th className="px-3 py-2.5 text-left">Short</th>
+                      <th className="px-3 py-2.5 text-left w-32">Arranged Qty</th>
+                      <th className="px-3 py-2.5 text-left">Remaining</th>
                       <th className="px-3 py-2.5">Status</th>
                       <th className="px-3 py-2.5">Arrangement Remark</th>
                     </tr>
@@ -455,8 +455,8 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                               <p className="font-mono font-bold text-slate-900">{item.partNo}</p>
                               <p className="text-[11px] text-slate-500 truncate max-w-xs">{item.description || '—'}</p>
                             </td>
-                            <td className="px-3 py-3 text-right font-medium">{item.requiredQty}</td>
-                            <td className="px-3 py-3 text-right font-semibold text-rose-700">{item.shortQty}</td>
+                            <td className="px-3 py-3 text-left font-medium">{item.requiredQty}</td>
+                            <td className="px-3 py-3 text-left font-semibold text-rose-700">{item.shortQty}</td>
                             <td className="px-3 py-3">
                               {isShort ? (
                                 <div className="flex items-center gap-1">
@@ -466,7 +466,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                                     max={targetQty}
                                     value={currentArr.arrangedQty ?? 0}
                                     onChange={(e) => handleItemArrangementChange(itemKey, 'arrangedQty', e.target.value)}
-                                    className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900 text-right focus:border-indigo-500 focus:outline-none"
+                                    className="w-20 rounded-md border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900 text-left focus:border-indigo-500 focus:outline-none"
                                   />
                                   <button
                                     type="button"
@@ -478,10 +478,10 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                                   </button>
                                 </div>
                               ) : (
-                                <span className="text-slate-400 font-mono text-center block">—</span>
+                                <span className="text-slate-400 font-mono text-left block">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-3 text-right font-semibold text-slate-700">
+                            <td className="px-3 py-3 text-left font-semibold text-slate-700">
                               {remaining === 0 ? (
                                 <span className="text-emerald-600 font-bold">0</span>
                               ) : (
@@ -507,7 +507,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                       })
                     ) : (
                       <tr>
-                        <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
+                        <td colSpan={7} className="px-4 py-4 text-left text-slate-500">
                           No item records found for this Material Request.
                         </td>
                       </tr>
