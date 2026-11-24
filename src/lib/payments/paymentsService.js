@@ -77,28 +77,37 @@ function serializeInvoice(row) {
   };
 }
 
+export function isVerifiedPaymentStatus(status) {
+  if (!status) return false;
+  const s = String(status).trim().toLowerCase();
+  return s === 'verified' || s === 'cleared' || s === 'paid' || s === 'success' || s === 'completed';
+}
+
 /**
  * Calculates payment status for an invoice based on its payments.
  * Returns { totalPaid, balance, paymentStatus }
  */
-function calculatePaymentStatus(invoiceAmount, payments) {
-  const totalPaid = payments.reduce((sum, p) => {
-    if (parseText(p['Payment Status']).toLowerCase() === 'verified' ||
-        parseText(p['Payment Status']).toLowerCase() === 'cleared') {
-      return sum + parseNumberOrZero(p['Payment Amount']);
+export function calculatePaymentStatus(invoiceAmount, payments) {
+  const invAmt = parseNumberOrZero(invoiceAmount);
+  const totalPaid = (payments || []).reduce((sum, p) => {
+    const st = parseText(p['Payment Status'] || p.paymentStatus);
+    if (isVerifiedPaymentStatus(st)) {
+      return sum + parseNumberOrZero(p['Payment Amount'] || p.paymentAmount);
     }
     return sum;
   }, 0);
 
-  const balance = Math.max(invoiceAmount - totalPaid, 0);
+  const roundedPaid = Math.round(totalPaid * 100) / 100;
+  const balance = Math.max(0, Math.round((invAmt - roundedPaid) * 100) / 100);
+
   let paymentStatus = 'Unpaid';
-  if (totalPaid >= invoiceAmount && invoiceAmount > 0) {
+  if (invAmt > 0 && balance < 0.01) {
     paymentStatus = 'Paid';
-  } else if (totalPaid > 0) {
+  } else if (roundedPaid > 0) {
     paymentStatus = 'Partially Paid';
   }
 
-  return { totalPaid, balance, paymentStatus };
+  return { totalPaid: roundedPaid, balance, paymentStatus };
 }
 
 export async function getPayments({ invoiceId, orderId, status } = {}) {
@@ -304,7 +313,7 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
     let lastPaymentDate = '';
     for (const p of payments) {
       const pStatus = parseText(p['Payment Status']).toLowerCase();
-      if (pStatus === 'verified' || pStatus === 'cleared') {
+      if (isVerifiedPaymentStatus(pStatus)) {
         amountReceived += parseNumberOrZero(p['Payment Amount']);
       }
       const pDate = normalizeExcelDate(p['Payment Date']) || parseText(p['Payment Date']) || normalizeExcelDate(p['Verification Date']) || parseText(p['Verification Date']) || '';
@@ -313,7 +322,8 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
       }
     }
 
-    const pendingAmount = Math.max(0, invoiceAmount - amountReceived);
+    amountReceived = Math.round(amountReceived * 100) / 100;
+    const pendingAmount = Math.max(0, Math.round((invoiceAmount - amountReceived) * 100) / 100);
 
     // Only include invoices with outstanding pending amount (> 0.01)
     if (pendingAmount < 0.01) continue;
@@ -398,7 +408,7 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
 
   // KPI aggregates from ALL filtered pending invoices (unique invoice level)
   const totalPendingInvoices = filtered.length;
-  const totalOutstandingAmount = filtered.reduce((sum, r) => sum + r.pendingAmount, 0);
+  const totalOutstandingAmount = Math.round(filtered.reduce((sum, r) => sum + r.pendingAmount, 0) * 100) / 100;
   const partiallyPaidCount = filtered.filter((r) => r.paymentStatus === 'Partially Paid').length;
   const unpaidCount = filtered.filter((r) => r.paymentStatus === 'Unpaid').length;
 
@@ -433,6 +443,183 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
     filterOptions: {
       customers,
       paymentStatuses: ['Partially Paid', 'Unpaid'],
+      orderStatuses,
+      deliveryStatuses: ['Delivered', 'In Progress', 'Pending'],
+    },
+  };
+}
+
+export async function getPaidInvoicesPage({ search, customer, orderStatus, deliveryStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const [invoiceRows, paymentRows, orderRows, deliveryRows] = await Promise.all([
+    getRows(SHEET_NAMES.INVOICES).catch(() => []),
+    getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
+    getRows(SHEET_NAMES.ORDERS).catch(() => []),
+    getRows(SHEET_NAMES.DELIVERY).catch(() => []),
+  ]);
+
+  const orderMap = new Map();
+  for (const r of orderRows) {
+    const oid = parseText(r['Order ID']);
+    if (oid) {
+      orderMap.set(oid, {
+        orderId: oid,
+        customerName: parseText(r['Customer Name']),
+        orderStatus: normalizeLifecycle(parseText(r['Order Status'])),
+      });
+    }
+  }
+
+  const deliveryMap = new Map();
+  for (const r of deliveryRows) {
+    const oid = parseText(r['Order ID']);
+    const status = parseText(r['Delivery Status']) || 'Pending';
+    if (oid) {
+      deliveryMap.set(oid, status);
+    }
+  }
+
+  const invoicePaymentsMap = new Map();
+  for (const r of paymentRows) {
+    const invId = parseText(r['Invoice ID']);
+    if (invId) {
+      if (!invoicePaymentsMap.has(invId)) {
+        invoicePaymentsMap.set(invId, []);
+      }
+      invoicePaymentsMap.get(invId).push(r);
+    }
+  }
+
+  const activeInvoices = invoiceRows.filter((r) => {
+    const invId = parseText(r['Invoice ID']);
+    const status = parseText(r['Invoice Status']).toLowerCase();
+    return invId && status !== 'cancelled';
+  });
+
+  const paidRecords = [];
+
+  for (const invRow of activeInvoices) {
+    const invoiceId = parseText(invRow['Invoice ID']);
+    const invoiceNumber = parseText(invRow['Invoice Number']) || invoiceId;
+    const orderId = parseText(invRow['Order ID']);
+    const customerId = parseText(invRow['Customer ID']);
+    const invoiceDate = normalizeExcelDate(invRow['Invoice Date']) || parseText(invRow['Invoice Date']) || '';
+    const invoiceAmount = parseNumberOrZero(invRow['Total Invoice Amount']);
+
+    const payments = invoicePaymentsMap.get(invoiceId) || [];
+
+    let amountReceived = 0;
+    let lastPaymentDate = '';
+    for (const p of payments) {
+      const pStatus = parseText(p['Payment Status']).toLowerCase();
+      if (isVerifiedPaymentStatus(pStatus)) {
+        amountReceived += parseNumberOrZero(p['Payment Amount']);
+      }
+      const pDate = normalizeExcelDate(p['Payment Date']) || parseText(p['Payment Date']) || normalizeExcelDate(p['Verification Date']) || parseText(p['Verification Date']) || '';
+      if (pDate && (!lastPaymentDate || pDate > lastPaymentDate)) {
+        lastPaymentDate = pDate;
+      }
+    }
+
+    amountReceived = Math.round(amountReceived * 100) / 100;
+    const pendingAmount = Math.max(0, Math.round((invoiceAmount - amountReceived) * 100) / 100);
+
+    // Only include fully paid invoices (pendingAmount < 0.01 and invoiceAmount > 0)
+    if (invoiceAmount > 0 && pendingAmount >= 0.01) continue;
+
+    const orderInfo = orderMap.get(orderId) || {};
+    const cName = orderInfo.customerName || parseText(invRow['Customer Name']) || customerId || '';
+    const oStatus = orderInfo.orderStatus || 'Invoice';
+
+    let dStatus = 'Pending';
+    if (oStatus === 'Delivered' || oStatus === 'Closed') {
+      dStatus = 'Delivered';
+    } else if (deliveryMap.has(orderId)) {
+      const rawDelStatus = deliveryMap.get(orderId);
+      dStatus = rawDelStatus.toLowerCase() === 'completed' || rawDelStatus.toLowerCase() === 'verified' ? 'Delivered' : 'In Progress';
+    } else if (oStatus === 'Delivery' || oStatus === 'Dispatch') {
+      dStatus = 'In Progress';
+    }
+
+    paidRecords.push({
+      invoiceId,
+      invoiceNumber,
+      orderId,
+      customerId,
+      customerName: cName,
+      invoiceDate,
+      invoiceAmount,
+      amountReceived,
+      pendingAmount: 0,
+      paymentStatus: 'Paid',
+      orderStatus: oStatus,
+      deliveryStatus: dStatus,
+      lastPaymentDate,
+      paymentsCount: payments.length,
+    });
+  }
+
+  const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const filtered = paidRecords.filter((r) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          r.customerName,
+          r.orderId,
+          r.invoiceId,
+          r.invoiceNumber,
+        ].join(' ').toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !(r.customerName || '').toLowerCase().includes(term) && !(r.customerId || '').toLowerCase().includes(term)) {
+        return false;
+      }
+    }
+
+    if (orderStatus && (r.orderStatus || '').toLowerCase() !== orderStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (deliveryStatus && (r.deliveryStatus || '').toLowerCase() !== deliveryStatus.toLowerCase()) {
+      return false;
+    }
+
+    if (!isDateInRange(r.invoiceDate || r.lastPaymentDate, dateFrom, dateTo)) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const total = filtered.length;
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeLimit;
+  const data = filtered.slice(start, start + safeLimit);
+
+  const customers = [...new Set(paidRecords.map((r) => r.customerName).filter(Boolean))];
+  const orderStatuses = [...new Set(paidRecords.map((r) => r.orderStatus).filter(Boolean))];
+
+  return {
+    data,
+    total,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages,
+      hasNextPage: safePage < totalPages,
+      hasPreviousPage: safePage > 1,
+    },
+    filterOptions: {
+      customers,
+      paymentStatuses: ['Paid'],
       orderStatuses,
       deliveryStatuses: ['Delivered', 'In Progress', 'Pending'],
     },

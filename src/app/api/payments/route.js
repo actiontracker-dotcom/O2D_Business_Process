@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getPayments, getPaymentsPage, getPendingPaymentsPage, createPayment, updatePayment, getInvoicePaymentSummary } from '@/lib/payments/paymentsService';
+import { getPayments, getPaymentsPage, getPendingPaymentsPage, getPaidInvoicesPage, createPayment, updatePayment, getInvoicePaymentSummary } from '@/lib/payments/paymentsService';
 import { handleApiError, jsonError, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
 
 export async function GET(request) {
@@ -31,6 +31,13 @@ export async function GET(request) {
     if (status === 'pending') {
       const result = await getPendingPaymentsPage({
         search, customer, paymentStatus, orderStatus, deliveryStatus, dateRange, dateFrom, dateTo, page, limit
+      });
+      return NextResponse.json(result);
+    }
+
+    if (status === 'paid' || status === 'paid-invoices') {
+      const result = await getPaidInvoicesPage({
+        search, customer, orderStatus, deliveryStatus, dateRange, dateFrom, dateTo, page, limit
       });
       return NextResponse.json(result);
     }

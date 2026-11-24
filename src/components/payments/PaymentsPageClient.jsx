@@ -229,7 +229,13 @@ export default function PaymentsPageClient() {
         if (orderStatusFilter) params.set('orderStatus', orderStatusFilter);
         if (deliveryStatusFilter) params.set('deliveryStatus', deliveryStatusFilter);
       } else {
-        params.set('status', activeTab === 'Active Payments' ? 'active' : 'all');
+        if (activeTab === 'Paid Invoices' || activeTab === 'Active Payments') {
+          params.set('status', 'paid-invoices');
+          if (orderStatusFilter) params.set('orderStatus', orderStatusFilter);
+          if (deliveryStatusFilter) params.set('deliveryStatus', deliveryStatusFilter);
+        } else {
+          params.set('status', 'all');
+        }
       }
 
       if (debouncedSearch) params.set('search', debouncedSearch);
@@ -514,6 +520,7 @@ export default function PaymentsPageClient() {
                   <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
                       <th className="px-4 py-3">Customer Name</th>
+                      <th className="px-4 py-3">Invoice Number</th>
                       <th className="px-4 py-3">Invoice Date</th>
                       <th className="px-4 py-3 text-left">Invoice Amount</th>
                       <th className="px-4 py-3 text-left">Amount Received</th>
@@ -522,69 +529,89 @@ export default function PaymentsPageClient() {
                       <th className="px-4 py-3">Order Status</th>
                       <th className="px-4 py-3">Delivery Status</th>
                       <th className="px-4 py-3">Last Payment Date</th>
-                      <th className="px-4 py-3 text-left">Action</th>
+                      <th className="px-4 py-3 text-left">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
-                    {visiblePayments.map((row) => (
-                      <tr key={row.invoiceId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
-                        <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px] truncate" title={row.customerName}>
-                          {row.customerName || '—'}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
-                          {formatDisplayDate(row.invoiceDate) || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-left font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                          {formatCurrency(row.invoiceAmount)}
-                        </td>
-                        <td className="px-4 py-3 text-left font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                          {formatCurrency(row.amountReceived)}
-                        </td>
-                        <td className="px-4 py-3 text-left font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap bg-amber-50/30 dark:bg-amber-950/20">
-                          {formatCurrency(row.pendingAmount)}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', paymentStatusBadgeClass(row.paymentStatus))}>
-                            {row.paymentStatus}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(row.orderStatus))}>
-                            {row.orderStatus}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', deliveryBadgeClass(row.deliveryStatus))}>
-                            {row.deliveryStatus}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
-                          {formatDisplayDate(row.lastPaymentDate) || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-left whitespace-nowrap">
-                          <div className="flex items-center justify-start gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => navigateToInvoiceDetail(row.invoiceId)}
-                              className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
-                              title="View Invoice Details"
-                            >
-                              <Eye size={15} />
-                            </button>
-                            {moduleCanAct('verifyPayment', user) && (
+                    {visiblePayments.map((row) => {
+                      const pct = row.invoiceAmount > 0 ? Math.min(100, Math.round((row.amountReceived / row.invoiceAmount) * 100)) : 0;
+                      return (
+                        <tr key={row.invoiceId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
+                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px] truncate" title={row.customerName}>
+                            {row.customerName || '—'}
+                          </td>
+                          <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                            {row.invoiceNumber || row.invoiceId}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                            {formatDisplayDate(row.invoiceDate) || '—'}
+                          </td>
+                          <td className="px-4 py-3 text-left font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                            {formatCurrency(row.invoiceAmount)}
+                          </td>
+                          <td className="px-4 py-3 text-left font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {formatCurrency(row.amountReceived)}
+                          </td>
+                          <td className="px-4 py-3 text-left font-bold text-rose-700 dark:text-rose-400 whitespace-nowrap bg-rose-50/20 dark:bg-rose-950/20">
+                            {formatCurrency(row.pendingAmount)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', paymentStatusBadgeClass(row.paymentStatus))}>
+                              {row.paymentStatus}
+                            </span>
+                            {row.paymentStatus === 'Partially Paid' && (
+                              <div className="mt-1.5 w-28">
+                                <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono mb-0.5">
+                                  <span>Rec'd</span>
+                                  <span>{pct}%</span>
+                                </div>
+                                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                  <div
+                                    className="h-full bg-emerald-500 transition-all duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(row.orderStatus))}>
+                              {row.orderStatus}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', deliveryBadgeClass(row.deliveryStatus))}>
+                              {row.deliveryStatus}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                            {formatDisplayDate(row.lastPaymentDate) || '—'}
+                          </td>
+                          <td className="px-4 py-3 text-left whitespace-nowrap">
+                            <div className="flex items-center justify-start gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => openRecordPaymentModal(row)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm hover:bg-cyan-700 transition-colors"
-                                title="Record Additional Payment"
+                                onClick={() => navigateToInvoiceDetail(row.invoiceId)}
+                                className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                                title="View Invoice Details"
                               >
-                                <CreditCard size={13} /> Record Payment
+                                <Eye size={15} />
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              {moduleCanAct('verifyPayment', user) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRecordPaymentModal(row)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm hover:bg-cyan-700 transition-colors cursor-pointer"
+                                  title="Record Additional Payment"
+                                >
+                                  <CreditCard size={13} /> Record Payment
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -604,13 +631,41 @@ export default function PaymentsPageClient() {
           )}
         </div>
       ) : (
-        /* EXISTING PAYMENTS VIEW */
+        /* PAYMENT TAB VIEW (Paid Invoices & Payment Transactions) */
         <div className="space-y-4">
+          {/* Sub-tab Switcher for Payment Tab */}
+          <div className="flex items-center space-x-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+            <button
+              type="button"
+              onClick={() => { setActiveTab('Paid Invoices'); setPage(1); }}
+              className={cn(
+                'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
+                activeTab === 'Paid Invoices' || activeTab === 'Active Payments'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              )}
+            >
+              Paid Invoices (Cleared)
+            </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab('All Payments (History)'); setPage(1); }}
+              className={cn(
+                'rounded-md px-3 py-1.5 text-xs font-semibold transition-colors',
+                activeTab === 'All Payments (History)'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              )}
+            >
+              Payment Transactions History
+            </button>
+          </div>
+
           <CommonFilterBar
-            stageTitle="Active Payments Stage"
+            stageTitle={activeTab === 'All Payments (History)' ? 'Payment Transactions History' : 'Paid Invoices'}
             search={search}
             onSearchChange={(val) => { setSearch(val); setPage(1); }}
-            searchPlaceholder="Search Payment ID, Invoice ID, Order ID, Company, Ref..."
+            searchPlaceholder="Search Customer, Invoice ID, Payment ID..."
             dateRange={dateRange}
             onDateRangeChange={handleDateRangeChange}
             dateFrom={dateFrom}
@@ -619,8 +674,13 @@ export default function PaymentsPageClient() {
             onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
             dropdowns={[
               { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
-              { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: filterOptions.statuses },
-              { key: 'paymentMode', label: 'Payment Mode', value: paymentModeFilter, onChange: (val) => { setPaymentModeFilter(val); setPage(1); }, options: filterOptions.modes },
+              ...(activeTab === 'All Payments (History)' ? [
+                { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: filterOptions.statuses },
+                { key: 'paymentMode', label: 'Payment Mode', value: paymentModeFilter, onChange: (val) => { setPaymentModeFilter(val); setPage(1); }, options: filterOptions.modes },
+              ] : [
+                { key: 'orderStatus', label: 'Order Status', value: orderStatusFilter, onChange: (val) => { setOrderStatusFilter(val); setPage(1); }, options: filterOptions.orderStatuses },
+                { key: 'deliveryStatus', label: 'Delivery Status', value: deliveryStatusFilter, onChange: (val) => { setDeliveryStatusFilter(val); setPage(1); }, options: ['Delivered', 'In Progress', 'Pending'] },
+              ]),
             ]}
             onClearFilters={handleClearFilters}
             onApplyFilters={() => loadPayments(1)}
@@ -637,11 +697,12 @@ export default function PaymentsPageClient() {
           ) : visiblePayments.length === 0 ? (
             <div className="table-shell">
               <EmptyState
-                title="No payments found"
-                description="Payments are recorded against Invoices from the Invoice detail page."
+                title={activeTab === 'All Payments (History)' ? 'No Payment Transactions' : 'No Paid Invoices'}
+                description={activeTab === 'All Payments (History)' ? 'No payment records match your current filter criteria.' : 'Invoices automatically move here once they are fully paid.'}
               />
             </div>
-          ) : (
+          ) : activeTab === 'All Payments (History)' ? (
+            /* PAYMENT TRANSACTIONS TABLE */
             <div className="table-shell">
               <table className="min-w-full divide-y divide-slate-200 text-sm">
                 <thead>
@@ -754,6 +815,93 @@ export default function PaymentsPageClient() {
               </table>
               {pagination && pagination.totalPages > 1 && (
                 <div className="border-t border-slate-200 px-4 py-3">
+                  <Pagination
+                    currentPage={pagination.page}
+                    totalPages={pagination.totalPages}
+                    totalRecords={pagination.total}
+                    limit={pagination.limit}
+                    onPageChange={(p) => setPage(p)}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            /* PAID INVOICES TABLE (Fully Cleared Invoices) */
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                    <tr>
+                      <th className="px-4 py-3">Customer Name</th>
+                      <th className="px-4 py-3">Invoice Number</th>
+                      <th className="px-4 py-3">Invoice Date</th>
+                      <th className="px-4 py-3 text-left">Invoice Amount</th>
+                      <th className="px-4 py-3 text-left">Amount Received</th>
+                      <th className="px-4 py-3 text-left">Pending Amount</th>
+                      <th className="px-4 py-3">Payment Status</th>
+                      <th className="px-4 py-3">Order Status</th>
+                      <th className="px-4 py-3">Delivery Status</th>
+                      <th className="px-4 py-3">Last Payment Date</th>
+                      <th className="px-4 py-3 text-left">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
+                    {visiblePayments.map((row) => (
+                      <tr key={row.invoiceId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
+                        <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100 max-w-[160px] truncate" title={row.customerName}>
+                          {row.customerName || '—'}
+                        </td>
+                        <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {row.invoiceNumber || row.invoiceId}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                          {formatDisplayDate(row.invoiceDate) || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-left font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                          {formatCurrency(row.invoiceAmount)}
+                        </td>
+                        <td className="px-4 py-3 text-left font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                          {formatCurrency(row.amountReceived)}
+                        </td>
+                        <td className="px-4 py-3 text-left font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                          ₹0.00
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400">
+                            Paid (Payment Clear)
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(row.orderStatus))}>
+                            {row.orderStatus}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', deliveryBadgeClass(row.deliveryStatus))}>
+                            {row.deliveryStatus}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                          {formatDisplayDate(row.lastPaymentDate) || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-left whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => navigateToInvoiceDetail(row.invoiceId)}
+                            className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                            title="View Invoice Details"
+                          >
+                            <Eye size={15} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {pagination && pagination.totalPages > 1 && (
+                <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">
                   <Pagination
                     currentPage={pagination.page}
                     totalPages={pagination.totalPages}
