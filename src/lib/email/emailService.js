@@ -114,8 +114,10 @@ export function triggerEmailNotification({ event, orderId, previousStage, newSta
   const prevStage = String(previousStage || extraDetails.previousStatus || recordData.previousStatus || 'INIT').trim();
   const eventName = event || EMAIL_EVENTS.ORDER_WON;
 
-  // Single authoritative idempotency key per order transition event (Order ID + Previous Stage + New Stage)
-  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}`;
+  // Single authoritative idempotency key per order transition event / record
+  const recordId = extraDetails.recordId || recordData.id || '';
+  const ref = recordId && recordId !== normalizedOrderId ? `_${recordId}` : '';
+  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}${ref}`;
 
   // In-memory idempotency check: skip duplicate triggers in current runtime process immediately
   if (SENT_EVENTS_CACHE.has(idempotencyKey)) {
