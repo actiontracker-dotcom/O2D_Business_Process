@@ -261,8 +261,10 @@ export default function PaymentsPageClient() {
   const openRecordPaymentModal = (record) => {
     setSelectedPendingRecord(record);
     const todayISO = new Date().toISOString().slice(0, 10);
+    // Prefill suggested payment amount with exact pending amount (rounded cleanly to max 2 decimals)
+    const suggestedAmt = record.pendingAmount ? Math.round(Number(record.pendingAmount) * 100) / 100 : '';
     setRecordForm({
-      newPaymentAmount: record.pendingAmount,
+      newPaymentAmount: suggestedAmt,
       paymentDate: todayISO,
       paymentMode: 'Bank Transfer',
       transactionReference: '',
@@ -277,13 +279,17 @@ export default function PaymentsPageClient() {
   const handleRecordPaymentSubmit = async (e) => {
     e.preventDefault();
     if (!selectedPendingRecord) return;
-    const amount = Number(recordForm.newPaymentAmount);
-    if (!amount || amount <= 0) {
-      setRecordError('Payment amount must be greater than zero.');
+    const rawAmt = Number(recordForm.newPaymentAmount);
+    if (!recordForm.newPaymentAmount || Number.isNaN(rawAmt) || rawAmt <= 0) {
+      setRecordError('Please enter a valid payment amount greater than zero.');
       return;
     }
-    if (amount > selectedPendingRecord.pendingAmount + 0.01) {
-      setRecordError(`Payment amount (${formatCurrency(amount)}) cannot exceed current pending amount (${formatCurrency(selectedPendingRecord.pendingAmount)}).`);
+
+    const amount = Math.round(rawAmt * 100) / 100;
+    const maxPending = Math.round(Number(selectedPendingRecord.pendingAmount || 0) * 100) / 100;
+
+    if (amount > maxPending + 0.01) {
+      setRecordError(`Payment amount (${formatCurrency(amount)}) cannot exceed current pending balance (${formatCurrency(maxPending)}).`);
       return;
     }
 
@@ -671,37 +677,80 @@ export default function PaymentsPageClient() {
             )}
 
             <form onSubmit={handleRecordPaymentSubmit} className="space-y-4 text-xs">
-              <div className="bg-amber-50/70 p-3 rounded-lg border border-amber-200 dark:bg-slate-800 dark:border-slate-700 space-y-1">
-                <p className="font-semibold text-slate-900 dark:text-slate-100">{selectedPendingRecord.customerName}</p>
-                <p className="text-slate-600 dark:text-slate-400">Invoice: <b className="text-indigo-700 dark:text-indigo-400 font-mono">{selectedPendingRecord.invoiceNumber || selectedPendingRecord.invoiceId}</b></p>
-                <div className="grid grid-cols-3 gap-2 pt-1 border-t border-amber-200/60 dark:border-slate-700 text-[11px]">
+              {/* Payment Summary Box */}
+              <div className="rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50/90 via-amber-50/50 to-orange-50/30 p-3.5 space-y-2.5 dark:border-amber-900/50 dark:from-slate-800 dark:via-slate-800 dark:to-slate-800/90 shadow-2xs">
+                <div className="flex items-center justify-between border-b border-amber-200/60 dark:border-slate-700 pb-2">
                   <div>
-                    <span className="text-slate-500 block">Total Invoice</span>
-                    <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrency(selectedPendingRecord.invoiceAmount)}</span>
+                    <p className="font-bold text-slate-900 dark:text-slate-100 text-xs">
+                      {selectedPendingRecord.customerName}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Invoice: <b className="text-indigo-700 dark:text-indigo-400 font-mono">{selectedPendingRecord.invoiceNumber || selectedPendingRecord.invoiceId}</b>
+                    </p>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block">Total Received</span>
-                    <span className="font-bold text-emerald-700 dark:text-emerald-400">{formatCurrency(selectedPendingRecord.amountReceived)}</span>
+                  <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950/80 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 ring-1 ring-amber-300 dark:ring-amber-800">
+                    Unpaid
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs pt-0.5">
+                  <div className="rounded-lg bg-white/80 dark:bg-slate-900/80 p-2 border border-slate-200/60 dark:border-slate-700/60">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 dark:text-slate-400 block mb-0.5">Total Invoice</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100 text-xs">{formatCurrency(selectedPendingRecord.invoiceAmount)}</span>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block">Pending Balance</span>
-                    <span className="font-bold text-amber-700 dark:text-amber-400">{formatCurrency(selectedPendingRecord.pendingAmount)}</span>
+
+                  <div className="rounded-lg bg-emerald-50/80 dark:bg-emerald-950/40 p-2 border border-emerald-200/60 dark:border-emerald-800/60">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-700 dark:text-emerald-400 block mb-0.5">Total Received</span>
+                    <span className="font-mono font-bold text-emerald-800 dark:text-emerald-300 text-xs">{formatCurrency(selectedPendingRecord.amountReceived)}</span>
+                  </div>
+
+                  <div className="rounded-lg bg-rose-50 dark:bg-rose-950/60 p-2 border border-rose-200 dark:border-rose-800/80 ring-2 ring-rose-400/50 dark:ring-rose-600/50 shadow-2xs">
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-rose-700 dark:text-rose-300 block mb-0.5">
+                      Pending Balance
+                    </span>
+                    <span className="font-mono font-extrabold text-rose-700 dark:text-rose-200 text-xs block">
+                      {formatCurrency(selectedPendingRecord.pendingAmount)}
+                    </span>
                   </div>
                 </div>
               </div>
 
+              {/* Payment Amount Input */}
               <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">New Payment Amount (₹) *</label>
-                <input
-                  type="number"
-                  step="any"
-                  min="1"
-                  max={selectedPendingRecord.pendingAmount}
-                  required
-                  value={recordForm.newPaymentAmount}
-                  onChange={(e) => setRecordForm((prev) => ({ ...prev, newPaymentAmount: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 font-semibold"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300">
+                    New Payment Amount (₹) *
+                  </label>
+                  {recordForm.newPaymentAmount && !Number.isNaN(Number(recordForm.newPaymentAmount)) && Number(recordForm.newPaymentAmount) > 0 && (
+                    <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                      = {formatCurrency(Number(recordForm.newPaymentAmount))}
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-2 font-bold text-slate-400 select-none">₹</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    max={Math.round((selectedPendingRecord.pendingAmount + 0.01) * 100) / 100}
+                    required
+                    placeholder={`Max ${Math.round(selectedPendingRecord.pendingAmount * 100) / 100}`}
+                    value={recordForm.newPaymentAmount}
+                    onChange={(e) => setRecordForm((prev) => ({ ...prev, newPaymentAmount: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 pl-7 pr-3 py-1.5 text-xs font-mono font-bold text-slate-900 bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 focus:outline-none"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-between">
+                  <span>Prefilled with pending balance. Edit for partial payment.</span>
+                  <button
+                    type="button"
+                    onClick={() => setRecordForm((prev) => ({ ...prev, newPaymentAmount: Math.round(Number(selectedPendingRecord.pendingAmount) * 100) / 100 }))}
+                    className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold cursor-pointer"
+                  >
+                    Reset Full ({formatCurrency(selectedPendingRecord.pendingAmount)})
+                  </button>
+                </p>
               </div>
 
               <div>
