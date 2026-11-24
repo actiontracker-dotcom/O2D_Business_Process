@@ -24,7 +24,7 @@
  * Any non-terminal active state → Cancelled (cancellation only).
  */
 
-import { hasModuleAccess } from '@/lib/permissions';
+import { hasModuleAccess } from '../permissions.js';
 
 export const LIFECYCLE = {
   PROCESSING: 'Processing',

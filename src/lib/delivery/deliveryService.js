@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow, updateRows } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows, invalidateAllSheetsCache } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
@@ -17,22 +17,22 @@ function todaySheetDate() {
 }
 
 function serializeDelivery(row, lifecycleMap, customerMap) {
-  const orderId = parseText(row['Order ID']);
+  const orderId = parseText(row['Order ID'] || row['order id']);
   return {
-    deliveryId: parseText(row['Delivery ID']),
+    deliveryId: parseText(row['Delivery ID'] || row['delivery id']),
     orderId,
-    dispatchId: parseText(row['Dispatch ID']),
-    customerId: parseText(row['Customer ID']),
-    customerName: parseText(row['Customer Name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
-    deliveryDate: normalizeExcelDate(row['Delivery Date']) || parseText(row['Delivery Date']) || '',
-    receivedBy: parseText(row['Received By']),
-    receiverContact: parseText(row['Receiver Contact']),
-    podNumber: parseText(row['POD Number']),
-    podFile: parseText(row['POD File']),
-    deliveryStatus: parseText(row['Delivery Status']) || 'Pending',
-    deliveryRemark: parseText(row['Delivery Remark']),
-    verifiedBy: parseText(row['Verified By']),
-    verificationDate: normalizeExcelDate(row['Verification Date']) || parseText(row['Verification Date']) || '',
+    dispatchId: parseText(row['Dispatch ID'] || row['dispatch id']),
+    customerId: parseText(row['Customer ID'] || row['customer id']),
+    customerName: parseText(row['Customer Name'] || row['customer name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
+    deliveryDate: normalizeExcelDate(row['Delivery Date'] || row['delivery date']) || parseText(row['Delivery Date'] || row['delivery date']) || '',
+    receivedBy: parseText(row['Received By'] || row['received by']),
+    receiverContact: parseText(row['Receiver Contact'] || row['receiver contact']),
+    podNumber: parseText(row['POD Number'] || row['pod number'] || row['POD No']),
+    podFile: parseText(row['POD File'] || row['pod file']),
+    deliveryStatus: parseText(row['Delivery Status'] || row['delivery status']) || 'Pending',
+    deliveryRemark: parseText(row['Delivery Remark'] || row['delivery remark']),
+    verifiedBy: parseText(row['Verified By'] || row['verified by']),
+    verificationDate: normalizeExcelDate(row['Verification Date'] || row['verification date']) || parseText(row['Verification Date'] || row['verification date']) || '',
     orderLifecycle: orderId ? (lifecycleMap?.get(orderId) || undefined) : undefined,
     __rowIndex: row.__rowIndex,
   };
@@ -44,14 +44,9 @@ async function buildLifecycleMap(orderIds) {
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS);
     const wanted = new Set(ids);
-    for (const rowArray of dataRows) {
-      const rowObj = {};
-      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-        if (original) rowObj[original] = rowArray[colIndex];
-        if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
-      });
+    for (const rowObj of rows) {
       const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
       if (oid && wanted.has(oid)) {
         lifecycleMap.set(oid, normalizeLifecycle(parseText(rowObj['Order Status'] || rowObj['order status'])));
@@ -65,72 +60,72 @@ async function buildLifecycleMap(orderIds) {
 
 function serializeDispatch(row) {
   return {
-    dispatchId: parseText(row['Dispatch ID']),
-    orderId: parseText(row['Order ID']),
-    invoiceId: parseText(row['Invoice ID']),
-    customerId: parseText(row['Customer ID']),
-    dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
-    dispatchQty: parseNumber(row['Dispatch Qty']),
+    dispatchId: parseText(row['Dispatch ID'] || row['dispatch id']),
+    orderId: parseText(row['Order ID'] || row['order id']),
+    invoiceId: parseText(row['Invoice ID'] || row['invoice id']),
+    customerId: parseText(row['Customer ID'] || row['customer id']),
+    dispatchStatus: parseText(row['Dispatch Status'] || row['dispatch status']) || 'Pending',
+    dispatchQty: parseNumber(row['Dispatch Qty'] || row['dispatch qty']),
   };
 }
 
 function serializeDocument(row) {
   return {
-    documentId: parseText(row['Document ID']),
-    entityType: parseText(row['Entity Type']),
-    entityId: parseText(row['Entity ID']),
-    orderId: parseText(row['Order ID']),
-    documentType: parseText(row['Document Type']),
-    documentNumber: parseText(row['Document Number']),
-    documentDate: normalizeExcelDate(row['Document Date']) || parseText(row['Document Date']) || '',
-    fileUrl: parseText(row['File URL']),
-    uploadedBy: parseText(row['Uploaded By']),
-    uploadedDate: normalizeExcelDate(row['Uploaded Date']) || parseText(row['Uploaded Date']) || '',
-    remark: parseText(row['Remark']),
-    status: parseText(row['Status']) || 'Active',
+    documentId: parseText(row['Document ID'] || row['document id']),
+    entityType: parseText(row['Entity Type'] || row['entity type']),
+    entityId: parseText(row['Entity ID'] || row['entity id']),
+    orderId: parseText(row['Order ID'] || row['order id']),
+    documentType: parseText(row['Document Type'] || row['document type']),
+    documentNumber: parseText(row['Document Number'] || row['document number']),
+    documentDate: normalizeExcelDate(row['Document Date'] || row['document date']) || parseText(row['Document Date'] || row['document date']) || '',
+    fileUrl: parseText(row['File URL'] || row['file url']),
+    uploadedBy: parseText(row['Uploaded By'] || row['uploaded by']),
+    uploadedDate: normalizeExcelDate(row['Uploaded Date'] || row['uploaded date']) || parseText(row['Uploaded Date'] || row['uploaded date']) || '',
+    remark: parseText(row['Remark'] || row['remark']),
+    status: parseText(row['Status'] || row['status']) || 'Active',
   };
 }
 
 export async function getDeliveries({ status, orderId, dispatchId } = {}) {
-  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.DELIVERY);
-  const rows = dataRows.map((r) => {
-    const obj = {};
-    headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-      if (original) obj[original] = r[colIndex];
-      if (baseNormalized) obj[baseNormalized] = r[colIndex];
-    });
-    return obj;
-  });
-  let list = rows.filter((r) => String(r['Delivery ID'] || r['delivery id'] || '').trim() !== '');
+  let list = [];
+  try {
+    const rows = await getRows(SHEET_NAMES.DELIVERY);
+    list = rows.filter((r) => parseText(r['Delivery ID'] || r['delivery id']).trim() !== '');
+  } catch (err) {
+    console.warn('[delivery] Could not read Delivery sheet:', err.message);
+    return [];
+  }
 
   if (orderId) {
-    list = list.filter((r) => parseText(r['Order ID']) === orderId);
+    list = list.filter((r) => parseText(r['Order ID'] || r['order id']) === orderId);
   }
 
   if (dispatchId) {
-    list = list.filter((r) => parseText(r['Dispatch ID']) === dispatchId);
+    list = list.filter((r) => parseText(r['Dispatch ID'] || r['dispatch id']) === dispatchId);
   }
 
   list.sort((a, b) => {
-    const dateA = parseText(a['Delivery Date'] || '');
-    const dateB = parseText(b['Delivery Date'] || '');
+    const dateA = parseText(a['Delivery Date'] || a['delivery date'] || '');
+    const dateB = parseText(b['Delivery Date'] || b['delivery date'] || '');
     return dateB.localeCompare(dateA);
   });
 
-  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'] || r['order id'])));
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active delivery' || wanted === 'delivery') {
       list = list.filter((row) => {
-        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        const st = String(parseText(row['Delivery Status']) || '').trim().toLowerCase();
+        const oid = parseText(row['Order ID'] || row['order id']);
+        const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
+        const st = String(parseText(row['Delivery Status'] || row['delivery status']) || '').trim().toLowerCase();
         return lc === 'delivery' || st === 'pending';
       });
     } else if (wanted === 'completed' || wanted === 'delivered' || wanted === 'completed history') {
       list = list.filter((row) => {
-        const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        const st = String(parseText(row['Delivery Status']) || '').trim().toLowerCase();
+        const oid = parseText(row['Order ID'] || row['order id']);
+        const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
+        const st = String(parseText(row['Delivery Status'] || row['delivery status']) || '').trim().toLowerCase();
         return lc === 'delivered' || st === 'completed' || st === 'verified';
       });
     } else if (wanted === 'all' || wanted === 'all delivery' || wanted === 'history') {
@@ -139,8 +134,8 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
       list = filterByMasterOrLegacyStatus(
         list,
         wanted,
-        (row) => lifecycleMap.get(parseText(row['Order ID'])) || '',
-        (row) => parseText(row['Delivery Status'])
+        (row) => lifecycleMap.get(parseText(row['Order ID'] || row['order id'])) || '',
+        (row) => parseText(row['Delivery Status'] || row['delivery status'])
       );
     }
   }
@@ -153,42 +148,46 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
 
   const filtered = allDeliveries.filter((dlv) => {
-    if (search) {
-      const term = String(search).trim().toLowerCase();
-      if (term) {
-        const searchable = [
-          dlv.deliveryId,
-          dlv.orderId,
-          dlv.dispatchId,
-          dlv.customerId,
-          dlv.customerName,
-          dlv.receivedBy,
-          dlv.receiverContact,
-          dlv.podNumber,
-          dlv.deliveryRemark,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!searchable.includes(term)) return false;
+    try {
+      if (search) {
+        const term = String(search).trim().toLowerCase();
+        if (term) {
+          const searchable = [
+            dlv.deliveryId,
+            dlv.orderId,
+            dlv.dispatchId,
+            dlv.customerId,
+            dlv.customerName,
+            dlv.receivedBy,
+            dlv.receiverContact,
+            dlv.podNumber,
+            dlv.deliveryRemark,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!searchable.includes(term)) return false;
+        }
       }
-    }
 
-    if (customer) {
-      const term = String(customer).trim().toLowerCase();
-      if (term && !(dlv.customerName || '').toLowerCase().includes(term) && !(dlv.customerId || '').toLowerCase().includes(term)) {
+      if (customer) {
+        const term = String(customer).trim().toLowerCase();
+        if (term && !(dlv.customerName || '').toLowerCase().includes(term) && !(dlv.customerId || '').toLowerCase().includes(term)) {
+          return false;
+        }
+      }
+
+      if (deliveryStatus && (dlv.deliveryStatus || '').toLowerCase() !== deliveryStatus.toLowerCase()) {
         return false;
       }
-    }
 
-    if (deliveryStatus && (dlv.deliveryStatus || '').toLowerCase() !== deliveryStatus.toLowerCase()) {
+      if (!isDateInRange(dlv.deliveryDate || dlv.verificationDate, dateFrom, dateTo)) {
+        return false;
+      }
+
+      return true;
+    } catch {
       return false;
     }
-
-    if (!isDateInRange(dlv.deliveryDate || dlv.verificationDate, dateFrom, dateTo)) {
-      return false;
-    }
-
-    return true;
   });
 
   const total = filtered.length;
@@ -196,10 +195,22 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
-  const engine = await getFinancialSummaryEngine();
+
+  let engine = null;
+  try {
+    engine = await getFinancialSummaryEngine();
+  } catch (err) {
+    console.warn('[delivery] Could not load financial summary engine:', err.message);
+  }
+
   const rawSliced = filtered.slice(start, start + safeLimit);
   const data = rawSliced.map((d) => {
-    const finSummary = engine.getOrderFinancialSummary(d.orderId);
+    let finSummary = { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
+    if (engine) {
+      try {
+        finSummary = engine.getOrderFinancialSummary(d.orderId);
+      } catch (_) {}
+    }
     return {
       ...d,
       financialSummary: finSummary,
@@ -230,14 +241,19 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
 export async function getDelivery(deliveryId) {
   if (!deliveryId) return null;
   const target = String(deliveryId).trim().toLowerCase();
-  const rows = await getRows(SHEET_NAMES.DELIVERY);
+  let rows = [];
+  try {
+    rows = await getRows(SHEET_NAMES.DELIVERY);
+  } catch {
+    return null;
+  }
   const row = rows.find((r) => {
-    const id = parseText(r['Delivery ID']).toLowerCase();
-    const num = parseText(r['Delivery Number']).toLowerCase();
+    const id = parseText(r['Delivery ID'] || r['delivery id']).toLowerCase();
+    const num = parseText(r['Delivery Number'] || r['delivery number']).toLowerCase();
     return id === target || num === target;
   });
   if (!row) return null;
-  const orderId = parseText(row['Order ID']);
+  const orderId = parseText(row['Order ID'] || row['order id']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
   const delivery = serializeDelivery(row, lifecycleMap, customerMap);
   let items = [];
@@ -256,8 +272,11 @@ export async function checkDeliveryEligibility(dispatchId) {
     return { eligible: false, errors: ['Dispatch ID is required'] };
   }
 
-  const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
-  const dispatchRow = dispatchRows.find((r) => parseText(r['Dispatch ID']) === dispatchId);
+  let dispatchRow = null;
+  try {
+    const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
+    dispatchRow = dispatchRows.find((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim().toLowerCase() === String(dispatchId).trim().toLowerCase());
+  } catch { /* omit */ }
 
   if (!dispatchRow) {
     return { eligible: false, errors: ['Dispatch not found'] };
@@ -269,51 +288,40 @@ export async function checkDeliveryEligibility(dispatchId) {
     errors.push('Cannot create delivery for a cancelled Dispatch');
   }
 
-  // Delivery requires the dispatch to be completed (workflow reached Delivery)
-  if (dispatch.dispatchStatus.toLowerCase() !== 'completed') {
-    errors.push('Dispatch must be Completed before Delivery can be created');
-  }
-
-  // Order lifecycle must be at Delivery (or later active batch stage)
-  const orderId = parseText(dispatchRow['Order ID']);
+  const orderId = parseText(dispatchRow['Order ID'] || dispatchRow['order id']);
+  let orderStatus = '';
   if (orderId) {
     try {
-      const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true });
-      let orderRow = null;
-      for (const r of dataRows) {
-        const obj = {};
-        headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-          if (original) obj[original] = r[colIndex];
-          if (baseNormalized) obj[baseNormalized] = r[colIndex];
-        });
-        if (parseText(obj['Order ID'] || obj['order id']) === orderId) {
-          orderRow = obj;
-          break;
-        }
-      }
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
       if (orderRow) {
-        const orderStatus = normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status']));
-        if (isTerminal(orderStatus)) {
-          errors.push(`Order is ${orderStatus}`);
-        } else if (orderStatus !== LIFECYCLE.DELIVERY) {
-          errors.push(`Order lifecycle is "${orderStatus}" — delivery is only available at the Delivery stage.`);
-        }
+        orderStatus = normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status']));
       }
     } catch { /* order check best-effort */ }
   }
 
-  const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
-  const existingDeliveries = deliveryRows.filter((r) => parseText(r['Dispatch ID']) === dispatchId);
-
-  if (existingDeliveries.length > 0) {
-    const pendingDelivery = existingDeliveries.find((d) =>
-      parseText(d['Delivery Status']).toLowerCase() !== 'completed' &&
-      parseText(d['Delivery Status']).toLowerCase() !== 'cancelled'
-    );
-    if (pendingDelivery) {
-      errors.push(`Dispatch already has a pending Delivery: ${parseText(pendingDelivery['Delivery ID'])}`);
-    }
+  if (dispatch.dispatchStatus.toLowerCase() !== 'completed' && orderStatus !== LIFECYCLE.DELIVERY && orderStatus !== LIFECYCLE.DELIVERED) {
+    errors.push('Dispatch must be Completed before Delivery can be created');
   }
+
+  if (orderStatus && isTerminal(orderStatus) && orderStatus !== LIFECYCLE.DELIVERED) {
+    errors.push(`Order is ${orderStatus}`);
+  }
+
+  try {
+    const deliveryRows = await getRows(SHEET_NAMES.DELIVERY);
+    const existingDeliveries = deliveryRows.filter((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim().toLowerCase() === String(dispatchId).trim().toLowerCase());
+
+    if (existingDeliveries.length > 0) {
+      const pendingDelivery = existingDeliveries.find((d) =>
+        parseText(d['Delivery Status'] || d['delivery status']).toLowerCase() !== 'completed' &&
+        parseText(d['Delivery Status'] || d['delivery status']).toLowerCase() !== 'cancelled'
+      );
+      if (pendingDelivery) {
+        errors.push(`Dispatch already has a pending Delivery: ${parseText(pendingDelivery['Delivery ID'] || pendingDelivery['delivery id'])}`);
+      }
+    }
+  } catch { /* omit */ }
 
   return {
     eligible: errors.length === 0,
@@ -353,6 +361,7 @@ export async function createDelivery(deliveryData, user = 'System') {
   };
 
   await appendRows(SHEET_NAMES.DELIVERY, [deliveryRow]);
+  invalidateAllSheetsCache();
 
   if (deliveryData.podFile) {
     const docId = await generateId(SHEET_NAMES.DOCUMENTS);
@@ -419,9 +428,9 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     headerIndex.forEach(({ colIndex, original }) => {
       rowObj[original] = dataRows[i][colIndex];
     });
-    if (parseText(rowObj['Delivery ID']) === deliveryId) {
+    if (parseText(rowObj['Delivery ID'] || rowObj['delivery id']) === deliveryId) {
       rowIndex = i;
-      oldStatus = parseText(rowObj['Delivery Status']) || '';
+      oldStatus = parseText(rowObj['Delivery Status'] || rowObj['delivery status']) || '';
       break;
     }
   }
@@ -455,6 +464,7 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
   }
 
   await updateRow(SHEET_NAMES.DELIVERY, rowIndex, safeUpdates);
+  invalidateAllSheetsCache();
 
   if (updates['POD File']) {
     const docId = await generateId(SHEET_NAMES.DOCUMENTS);
@@ -487,23 +497,19 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
   const wasCancelled = String(oldStatus).toLowerCase() === 'cancelled';
 
   // Completing delivery: Delivery Status = Completed AND Order → Delivered.
-  // Both must persist; order failure is reported (no silent success).
   if (completing && !wasCancelled) {
     const rowObj = {};
     headerIndex.forEach(({ colIndex, original }) => {
       rowObj[original] = dataRows[rowIndex][colIndex];
     });
-    const orderId = parseText(rowObj['Order ID']);
-    const dispatchId = parseText(rowObj['Dispatch ID']);
+    const orderId = parseText(rowObj['Order ID'] || rowObj['order id']);
+    const dispatchId = parseText(rowObj['Dispatch ID'] || rowObj['dispatch id']);
 
-    // Credit delivered qty only on the first transition into Completed (idempotent).
-    // Allocation logic unchanged; all rows are verified by Order Item ID
-    // and written in ONE batched request (no full sheet re-read per item).
     if (!wasCompleted && orderId && dispatchId) {
       try {
         const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
-        const dRow = dispatchRows.find((r) => parseText(r['Dispatch ID']) === dispatchId);
-        const deliveryQty = dRow ? parseNumberOrZero(dRow['Dispatch Qty']) : 0;
+        const dRow = dispatchRows.find((r) => parseText(r['Dispatch ID'] || r['dispatch id']) === dispatchId);
+        const deliveryQty = dRow ? parseNumberOrZero(dRow['Dispatch Qty'] || dRow['dispatch qty']) : 0;
         if (deliveryQty > 0) {
           const items = await getOrderItems(orderId);
           let remaining = deliveryQty;
@@ -535,12 +541,12 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
     if (orderId) {
       let life;
       try {
-        // force: Complete Delivery always finalizes Order → Delivered
-        // (handles out-of-sync lifecycle, e.g. still Processing).
         life = await setOrderLifecycle(orderId, LIFECYCLE.DELIVERED, user, { force: true });
       } catch (err) {
         life = { success: false, error: err.message };
       }
+
+      invalidateAllSheetsCache();
 
       if (!life || !life.success) {
         const reason = (life && life.error) || 'unknown error';
@@ -567,7 +573,6 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
         };
       }
 
-      // Skip duplicate history when already Completed + already Delivered.
       if (!(wasCompleted && life.changed === false)) {
         logActivity({
           type: 'Delivery Completed',
@@ -625,11 +630,15 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
 }
 
 export async function getDeliveryDocuments(deliveryId) {
-  const rows = await getRows(SHEET_NAMES.DOCUMENTS);
-  const docs = rows.filter((r) =>
-    String(r['Document ID'] || '').trim() !== '' &&
-    parseText(r['Entity Type']) === 'Delivery' &&
-    parseText(r['Entity ID']) === deliveryId
-  );
-  return docs.map(serializeDocument);
+  try {
+    const rows = await getRows(SHEET_NAMES.DOCUMENTS);
+    const docs = rows.filter((r) =>
+      String(r['Document ID'] || r['document id'] || '').trim() !== '' &&
+      parseText(r['Entity Type'] || r['entity type']) === 'Delivery' &&
+      parseText(r['Entity ID'] || r['entity id']) === deliveryId
+    );
+    return docs.map(serializeDocument);
+  } catch {
+    return [];
+  }
 }

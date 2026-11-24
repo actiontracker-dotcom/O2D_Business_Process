@@ -1,5 +1,5 @@
-import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient';
-import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers';
+import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient.js';
+import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers.js';
 
 // Read cache TTL for Google Sheets grids. Read-heavy OTD data (Orders,
 // Material Requests, Invoices, ...) is safe to serve for a few minutes;

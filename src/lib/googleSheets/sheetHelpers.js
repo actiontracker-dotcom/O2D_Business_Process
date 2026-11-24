@@ -1,4 +1,4 @@
-import { HEADER_MAP } from '@/constants/inventory';
+import { HEADER_MAP } from '../../constants/inventory.js';
 
 /**
  * Normalizes a raw header cell into a lookup key: trims whitespace, collapses

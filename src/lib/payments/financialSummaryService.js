@@ -1,21 +1,84 @@
-import { getRows } from '@/lib/googleSheets/googleSheetsService';
-import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
-import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
-import { normalizeLifecycle } from '@/lib/orders/orderLifecycle';
+import { getRows } from '../googleSheets/googleSheetsService.js';
+import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
+import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
+import { normalizeLifecycle } from '../orders/orderLifecycle.js';
+
+/**
+ * Normalizes GSTIN string (15 alphanumeric characters e.g. 22AAIFG4371J1ZF)
+ */
+function normalizeGstin(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim().toUpperCase();
+  const match = str.match(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1})\b/);
+  if (match) return match[1];
+  const clean = str.replace(/[^A-Z0-9]/g, '');
+  return clean.length === 15 ? clean : '';
+}
+
+function normalizeId(id) {
+  if (!id) return '';
+  return String(id).trim().toLowerCase();
+}
+
+function normalizeName(name) {
+  if (!name) return '';
+  return String(name).trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
 /**
  * Centralized Financial Calculation Engine (Single Source of Truth)
- * Batch processes Orders, Invoices, and Payments to provide accurate, consistent
- * financial outstanding, payment breakdown, and customer totals across all system routes.
+ * Batch processes Customers, Orders, Invoices, and Payments to provide accurate, consistent
+ * customer identification (GSTIN > Customer ID > Name) and financial outstanding calculations.
  */
-export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, paymentRows } = {}) {
-  const [orders, invoices, payments] = await Promise.all([
+export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, paymentRows, customerRows } = {}) {
+  const [customers, orders, invoices, payments] = await Promise.all([
+    customerRows || getRows(SHEET_NAMES.CUSTOMERS).catch(() => []),
     ordersRows || getRows(SHEET_NAMES.ORDERS).catch(() => []),
     invoiceRows || getRows(SHEET_NAMES.INVOICES).catch(() => []),
     paymentRows || getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
   ]);
 
-  // 1. Map Order ID -> Order details
+  // 1. Build Customer Master Mappings for Identification Priority (GSTIN -> Customer ID -> Name)
+  const gstinByCustId = new Map();
+  const gstinByCustName = new Map();
+  const custIdByCustName = new Map();
+
+  for (const c of customers) {
+    const cid = normalizeId(parseText(c['Customer ID']));
+    const cname = normalizeName(parseText(c['Customer Name']));
+    const gstin = normalizeGstin(parseText(c['GST NO']) || parseText(c['Full Address with GST']));
+
+    if (cid && gstin) gstinByCustId.set(cid, gstin);
+    if (cname && gstin) gstinByCustName.set(cname, gstin);
+    if (cname && cid) custIdByCustName.set(cname, cid);
+  }
+
+  function resolveCustomerKey({ customerId, customerName, gstin } = {}) {
+    // Priority 1: Direct GSTIN
+    const directGstin = normalizeGstin(gstin);
+    if (directGstin) return `gstin:${directGstin}`;
+
+    // Priority 2: GSTIN mapped from Customer ID
+    const cid = normalizeId(customerId);
+    if (cid && gstinByCustId.has(cid)) return `gstin:${gstinByCustId.get(cid)}`;
+
+    // Priority 3: GSTIN mapped from Customer Name
+    const cname = normalizeName(customerName);
+    if (cname && gstinByCustName.has(cname)) return `gstin:${gstinByCustName.get(cname)}`;
+
+    // Priority 4: Direct Customer ID
+    if (cid) return `id:${cid}`;
+
+    // Priority 5: Customer ID mapped from Customer Name
+    if (cname && custIdByCustName.has(cname)) return `id:${custIdByCustName.get(cname)}`;
+
+    // Priority 6: Normalized Customer Name fallback
+    if (cname) return `name:${cname}`;
+
+    return 'unknown';
+  }
+
+  // 2. Map Order ID -> Order details
   const orderMap = new Map();
   for (const r of orders) {
     const oid = parseText(r['Order ID']);
@@ -28,17 +91,21 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     const val = parseNumber(r['Total Order Amount']) || parseNumber(r['Order Value']) || 0;
     const date = normalizeExcelDate(r['Order Date']) || parseText(r['Order Date']) || '';
 
+    const customerKey = resolveCustomerKey({ customerId: cid, customerName: cname });
+
     orderMap.set(oid, {
       orderId: oid,
+      orderNumber: parseText(r['Order Number']) || oid,
       customerId: cid,
       customerName: cname,
+      customerKey,
       orderStatus: st,
       orderValue: val,
       orderDate: date,
     });
   }
 
-  // 2. Map Invoice ID -> Invoice details & Order ID -> Active Invoices list
+  // 3. Map Invoice ID -> Invoice details & Order ID -> Active Invoices list
   const invoiceMap = new Map();
   const orderToInvoicesMap = new Map();
 
@@ -50,6 +117,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     if (!invId || invStatus === 'cancelled') continue;
 
     const cid = parseText(inv['Customer ID']);
+    const gstin = parseText(inv['GST No']);
     const invNo = parseText(inv['Invoice Number']) || invId;
     const invAmt = parseNumberOrZero(inv['Total Invoice Amount']);
     const invDate = normalizeExcelDate(inv['Invoice Date']) || parseText(inv['Invoice Date']) || '';
@@ -59,6 +127,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       invoiceNumber: invNo,
       orderId: oid,
       customerId: cid,
+      gstin,
       totalInvoiceAmount: invAmt,
       invoiceDate: invDate,
       invoiceStatus: parseText(inv['Invoice Status']) || 'Draft',
@@ -74,7 +143,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     }
   }
 
-  // 3. Process Payments
+  // 4. Process Payments
   const invoicePaymentsMap = new Map();
   const orderPaymentsMap = new Map();
 
@@ -120,7 +189,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     }
   }
 
-  // 4. Calculate Financial Summaries
+  // Helper: Format status and outstanding
   function getFinancialStatus(totalAmount, verifiedPaid) {
     const outstanding = Math.max(0, Math.round((totalAmount - verifiedPaid) * 100) / 100);
     if (totalAmount > 0 && outstanding < 0.01) {
@@ -153,27 +222,19 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     };
   }
 
-  // 5. Customer Matching and Customer Total Outstanding Calculation
-  function getCustomerKeys(cid, cname) {
-    const keys = [];
-    const cleanId = String(cid || '').trim().toLowerCase();
-    if (cleanId) keys.push(`id:${cleanId}`);
-    const cleanName = String(cname || '').trim().toLowerCase();
-    if (cleanName) keys.push(`name:${cleanName}`);
-    return keys;
-  }
-
-  const customerOrdersMap = new Map();
+  // 5. Build Customer-wise Consolidated Financial Ledgers
+  const customerOrdersMap = new Map(); // key = customerKey -> list of order financial summaries
 
   for (const [oid, order] of orderMap.entries()) {
-    const ckeys = getCustomerKeys(order.customerId, order.customerName);
-    if (ckeys.length === 0) continue;
-
     const activeInvoices = orderToInvoicesMap.get(oid) || [];
     let totalBilled = 0;
     let totalVerifiedPaid = 0;
+    let primaryInvoiceId = '';
+    let primaryInvoiceNumber = '';
 
     if (activeInvoices.length > 0) {
+      primaryInvoiceId = activeInvoices[0].invoiceId;
+      primaryInvoiceNumber = activeInvoices[0].invoiceNumber;
       for (const inv of activeInvoices) {
         const invPay = invoicePaymentsMap.get(inv.invoiceId);
         totalBilled += inv.totalInvoiceAmount;
@@ -186,33 +247,40 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
         const ordPay = orderPaymentsMap.get(oid);
         totalVerifiedPaid = ordPay ? ordPay.verifiedPaid : 0;
       } else {
+        // Pre-invoice stage (Processing, Material Required, Material Available, Won):
+        // Unbilled orders generate 0 receivable dues until an invoice is issued.
         totalBilled = 0;
         totalVerifiedPaid = 0;
       }
     }
 
-    const orderFinancials = getFinancialStatus(totalBilled > 0 ? totalBilled : order.orderValue, totalVerifiedPaid);
+    const orderFinancials = getFinancialStatus(totalBilled, totalVerifiedPaid);
     const orderSummary = {
       orderId: oid,
+      orderNumber: order.orderNumber,
       customerId: order.customerId,
       customerName: order.customerName,
+      customerKey: order.customerKey,
       orderStatus: order.orderStatus,
       orderDate: order.orderDate,
+      invoiceId: primaryInvoiceId,
+      invoiceNumber: primaryInvoiceNumber,
       ...orderFinancials,
     };
 
-    for (const key of ckeys) {
-      if (!customerOrdersMap.has(key)) {
-        customerOrdersMap.set(key, []);
-      }
-      const list = customerOrdersMap.get(key);
-      if (!list.some((o) => o.orderId === oid)) {
-        list.push(orderSummary);
-      }
+    const key = order.customerKey;
+    if (!customerOrdersMap.has(key)) {
+      customerOrdersMap.set(key, []);
+    }
+    const list = customerOrdersMap.get(key);
+    if (!list.some((o) => o.orderId === oid)) {
+      list.push(orderSummary);
     }
   }
 
   return {
+    resolveCustomerKey,
+
     getOrderFinancialSummary(orderId) {
       if (!orderId) return getFinancialStatus(0, 0);
       for (const list of customerOrdersMap.values()) {
@@ -220,7 +288,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
         if (found) return found;
       }
       const ord = orderMap.get(orderId);
-      return getFinancialStatus(ord?.orderValue || 0, 0);
+      return getFinancialStatus(0, 0);
     },
 
     getInvoiceFinancialSummary(invoiceId) {
@@ -243,27 +311,22 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       };
     },
 
-    getCustomerOutstandingSummary(currentOrderId, customerId, customerName) {
-      const ckeys = getCustomerKeys(customerId, customerName);
-      let customerOrders = [];
-
-      for (const key of ckeys) {
-        if (customerOrdersMap.has(key)) {
-          customerOrders = customerOrdersMap.get(key);
-          break;
-        }
-      }
+    getCustomerOutstandingSummary(currentOrderId, customerId, customerName, gstin) {
+      const targetKey = resolveCustomerKey({ customerId, customerName, gstin });
+      const customerOrders = customerOrdersMap.get(targetKey) || [];
 
       if (customerOrders.length === 0) {
         return {
           status: 'NEW_CUSTOMER',
-          label: 'New Customer',
+          label: 'Payment Clear',
           previousOutstanding: 0,
+          totalOutstanding: 0,
           currentOrderOutstanding: 0,
           totalCustomerOutstanding: 0,
           unpaidCount: 0,
           previousOrdersCount: 0,
           orders: [],
+          customerKey: targetKey,
         };
       }
 
@@ -279,21 +342,23 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       const totalCustomerOutstanding = Math.round((previousOutstanding + currentOrderOutstanding) * 100) / 100;
 
       let status = 'PAYMENT_CLEAR';
-      if (previousOrders.length === 0) {
-        status = 'NEW_CUSTOMER';
-      } else if (previousOutstanding > 0.01) {
+      if (previousOutstanding > 0.01) {
         status = 'PENDING';
       }
 
       return {
         status,
-        label: previousOutstanding > 0.01 ? `₹${previousOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Pending` : 'Payment Clear',
+        label: previousOutstanding > 0.01
+          ? `₹${previousOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} Pending`
+          : 'Payment Clear',
         previousOutstanding,
+        totalOutstanding: previousOutstanding, // backward compatibility
         currentOrderOutstanding,
         totalCustomerOutstanding,
         unpaidCount: unpaidPrevious.length,
         previousOrdersCount: previousOrders.length,
         orders: unpaidPrevious,
+        customerKey: targetKey,
       };
     },
   };

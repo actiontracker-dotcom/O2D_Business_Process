@@ -521,7 +521,6 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     const cid = parseText(row['Customer ID']);
     const cname = parseText(row['Customer Name']);
 
-    const previousOutstanding = getCustomerOutstanding(oid, cid, cname);
     const financialSummary = engine.getOrderFinancialSummary(oid);
     const customerOutstandingSummary = engine.getCustomerOutstandingSummary(oid, cid, cname);
 
@@ -547,7 +546,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       deliveryCompletedDate,
       cancellationDate,
       cancellationReason,
-      previousOutstanding,
+      previousOutstanding: customerOutstandingSummary,
       financialSummary,
       customerOutstandingSummary,
     };

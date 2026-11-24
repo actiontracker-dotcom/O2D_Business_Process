@@ -8,6 +8,7 @@ import { setOrderLifecycle, getOrders } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
+import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -326,6 +327,23 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
     };
   }
 
+  // Mandatory Customer Previous Outstanding Check (Backend Gating)
+  const confirmPreviousOutstanding = options.confirmPreviousOutstanding === true;
+  const engine = await getFinancialSummaryEngine({ ordersRows: orderRows, invoiceRows: existingInvoices });
+  const custOutstanding = engine.getCustomerOutstandingSummary(orderId, order.customerId, order.customerName, order.gstNo);
+
+  if (custOutstanding.previousOutstanding > 0.01 && !confirmPreviousOutstanding) {
+    return {
+      success: false,
+      requiresConfirmation: true,
+      error: `Customer ${order.customerName || ''} has pending payment of ₹${custOutstanding.previousOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} from previous orders. Confirmation required before generating invoice.`,
+      previousOutstanding: custOutstanding.previousOutstanding,
+      unpaidOrders: custOutstanding.orders,
+      customerName: order.customerName,
+      orderId,
+    };
+  }
+
   const orderItems = orderItemsPre;
 
   // Compute invoiceable lines (partial fulfillment aware)
@@ -479,10 +497,10 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
   const partial = invoiceLines.some((l) => l.invoiceQty < ((l.requiredQty || l.orderedQty || 0) - (l.invoicedQty || 0)));
 
   logActivity({
-    type: 'Invoice Created',
+    type: custOutstanding.previousOutstanding > 0.01 ? 'Invoice Created (Outstanding Confirmed)' : 'Invoice Created',
     user,
-    message: `Invoice ${invoiceNumber} created for Order ${orderId}, Customer ${order.customerName}, Amount ${totalAmount}${partial ? ' (partial)' : ''}`,
-    meta: { entityType: 'Invoices', department: 'Billing', entityId: invoiceId, orderId },
+    message: `Invoice ${invoiceNumber} created for Order ${orderId}, Customer ${order.customerName}, Amount ${totalAmount}${partial ? ' (partial)' : ''}${custOutstanding.previousOutstanding > 0.01 ? ` [Confirmed Previous Outstanding: ₹${custOutstanding.previousOutstanding}]` : ''}`,
+    meta: { entityType: 'Invoices', department: 'Billing', entityId: invoiceId, orderId, previousOutstanding: custOutstanding.previousOutstanding },
   });
 
   triggerEmailNotification({

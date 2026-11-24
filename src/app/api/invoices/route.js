@@ -36,15 +36,28 @@ export async function POST(request) {
 
   try {
     const body = await request.json();
-    const { orderId } = body;
+    const { orderId, confirmPreviousOutstanding } = body;
 
     if (!orderId) {
       return jsonError('orderId is required.', 400);
     }
 
-    const result = await createInvoice(orderId, session.sub || 'Admin');
+    const result = await createInvoice(orderId, session.sub || 'Admin', {
+      confirmPreviousOutstanding: Boolean(confirmPreviousOutstanding),
+    });
 
     if (!result.success) {
+      if (result.requiresConfirmation) {
+        return NextResponse.json({
+          success: false,
+          requiresConfirmation: true,
+          error: result.error,
+          previousOutstanding: result.previousOutstanding,
+          unpaidOrders: result.unpaidOrders,
+          customerName: result.customerName,
+          orderId: result.orderId,
+        }, { status: 400 });
+      }
       return jsonError(result.error, 400, {
         existingInvoiceId: result.existingInvoiceId,
         existingInvoiceNumber: result.existingInvoiceNumber,
