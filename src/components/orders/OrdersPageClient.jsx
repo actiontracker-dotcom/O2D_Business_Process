@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar, ArrowRightLeft } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar, ArrowRightLeft, Building2 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -848,100 +848,165 @@ export default function OrdersPageClient() {
           />
         </div>
       ) : (
-        <div className="table-shell">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead>
-              <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Quotation No</th>
-                <th className="px-4 py-3">Order Number</th>
-                <th className="px-4 py-3">Order Date</th>
-                <th className="px-4 py-3 text-right">Order Value</th>
-                <th className="px-4 py-3 text-right">Pre Payment</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {orders.map((order) => {
-                const outstandingInfo = order.previousOutstanding || { status: 'NEW_CUSTOMER' };
-                const isPostPayment = ['dispatch', 'delivery', 'delivered', 'cancelled', 'closed'].includes((order.orderStatus || '').toLowerCase());
-                return (
-                  <tr
-                    key={order.orderId}
-                    className="hover:bg-slate-50 cursor-pointer"
-                    onClick={() => navigateToOrderDetail(order.orderId)}
-                    onContextMenu={(e) => openContextMenu(e, order.orderId)}
-                  >
-                    <td className="px-4 py-3 text-slate-700 font-medium">{order.customerName || '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{order.quotationNo || '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{order.orderNumber || order.customerPoNo || order.orderId || '—'}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{order.orderDate ? formatDisplayDate(order.orderDate) : '—'}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700 font-semibold">{formatCurrency(order.orderValue)}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right">
-                      {!isPostPayment ? (
-                        outstandingInfo.status === 'PENDING' ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setOutstandingModalData({
-                                customerName: order.customerName || 'Customer',
-                                currentOrderId: order.orderId,
-                                outstandingInfo,
-                              });
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs cursor-pointer"
-                            title="Click to view pre-payment unpaid orders breakdown"
-                          >
-                            <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                            <span>{formatCurrency(outstandingInfo.previousOutstanding || outstandingInfo.totalOutstanding)} Pending</span>
-                          </button>
-                        ) : outstandingInfo.status === 'PAYMENT_CLEAR' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                            <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                            Payment Clear
+        <div className="table-shell overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200/80 text-sm dark:divide-slate-800">
+              <thead>
+                <tr className="bg-slate-50/90 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:bg-slate-800/80 dark:text-slate-400 border-b border-slate-200/80 dark:border-slate-800">
+                  <th className="px-4 py-3.5">
+                    <span className="flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                      Customer
+                    </span>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <span className="flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                      Quotation No
+                    </span>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <span className="flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                      Order Number
+                    </span>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <span className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                      Order Date
+                    </span>
+                  </th>
+                  <th className="px-4 py-3.5 text-right">Order Value</th>
+                  <th className="px-4 py-3.5 text-right">Pre Payment</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800/60 dark:bg-slate-900">
+                {orders.map((order) => {
+                  const outstandingInfo = order.previousOutstanding || { status: 'NEW_CUSTOMER' };
+                  const isPostPayment = ['dispatch', 'delivery', 'delivered', 'cancelled', 'closed'].includes((order.orderStatus || '').toLowerCase());
+                  const custName = order.customerName || '—';
+                  const firstLetter = custName !== '—' ? custName.charAt(0).toUpperCase() : '?';
+
+                  return (
+                    <tr
+                      key={order.orderId}
+                      className="group hover:bg-indigo-50/40 dark:hover:bg-slate-800/50 transition-colors duration-150 cursor-pointer"
+                      onClick={() => navigateToOrderDetail(order.orderId)}
+                      onContextMenu={(e) => openContextMenu(e, order.orderId)}
+                    >
+                      {/* Customer */}
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-700 font-bold text-xs ring-1 ring-indigo-200/60 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
+                            {firstLetter}
+                          </div>
+                          <span className="font-semibold text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[220px]" title={custName}>
+                            {custName}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Quotation No */}
+                      <td className="px-4 py-3.5">
+                        {order.quotationNo ? (
+                          <span className="inline-flex items-center rounded-md bg-slate-100/80 dark:bg-slate-800 px-2 py-0.5 text-xs font-mono font-medium text-slate-700 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700">
+                            {order.quotationNo}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
-                            New Customer
-                          </span>
-                        )
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
-                        {order.orderStatus}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        aria-label="Row actions"
-                        onClick={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          openContextMenu(
-                            {
-                              preventDefault: () => {},
-                              stopPropagation: () => {},
-                              clientX: rect.right,
-                              clientY: rect.bottom,
-                            },
-                            order.orderId
-                          );
-                        }}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-                      >
-                        <MoreVertical size={16} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Order Number */}
+                      <td className="px-4 py-3.5">
+                        <span className="inline-flex items-center rounded-md bg-indigo-50/60 dark:bg-indigo-950/40 px-2 py-0.5 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/40">
+                          {order.orderNumber || order.customerPoNo || order.orderId}
+                        </span>
+                      </td>
+
+                      {/* Order Date */}
+                      <td className="whitespace-nowrap px-4 py-3.5 text-xs font-medium text-slate-600 dark:text-slate-400">
+                        {order.orderDate ? formatDisplayDate(order.orderDate) : '—'}
+                      </td>
+
+                      {/* Order Value */}
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right font-mono font-bold text-slate-900 dark:text-slate-100 text-sm">
+                        {formatCurrency(order.orderValue)}
+                      </td>
+
+                      {/* Pre Payment */}
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                        {!isPostPayment ? (
+                          outstandingInfo.status === 'PENDING' ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOutstandingModalData({
+                                  customerName: order.customerName || 'Customer',
+                                  currentOrderId: order.orderId,
+                                  outstandingInfo,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs cursor-pointer dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800 dark:hover:bg-rose-900"
+                              title="Click to view pre-payment unpaid orders breakdown"
+                            >
+                              <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+                              <span>{formatCurrency(outstandingInfo.previousOutstanding || outstandingInfo.totalOutstanding)} Pending</span>
+                            </button>
+                          ) : outstandingInfo.status === 'PAYMENT_CLEAR' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800">
+                              <CheckCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              Payment Clear
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700">
+                              New Customer
+                            </span>
+                          )
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Status */}
+                      <td className="px-4 py-3.5">
+                        <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset shadow-2xs', statusBadgeClass(order.orderStatus))}>
+                          {order.orderStatus}
+                        </span>
+                      </td>
+
+                      {/* Actions */}
+                      <td className="px-4 py-3.5 text-center">
+                        <button
+                          type="button"
+                          aria-label="Row actions"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            openContextMenu(
+                              {
+                                preventDefault: () => {},
+                                stopPropagation: () => {},
+                                clientX: rect.right,
+                                clientY: rect.bottom,
+                              },
+                              order.orderId
+                            );
+                          }}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <MoreVertical size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
           {pagination && (
             <Pagination
               pagination={{ ...pagination, pageSize: pagination.limit }}
