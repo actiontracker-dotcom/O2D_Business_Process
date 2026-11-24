@@ -442,12 +442,25 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
 export async function getPayment(paymentId) {
   if (!paymentId) return null;
   const target = String(paymentId).trim().toLowerCase();
-  const rows = await getRows(SHEET_NAMES.PAYMENTS);
-  const row = rows.find((r) => {
+  let rows = await getRows(SHEET_NAMES.PAYMENTS);
+  let row = rows.find((r) => {
     const id = parseText(r['Payment ID']).toLowerCase();
     const ref = parseText(r['Transaction Reference']).toLowerCase();
     return id === target || ref === target;
   });
+
+  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly recorded payments are found!
+  if (!row) {
+    try {
+      rows = await getRows(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+      row = rows.find((r) => {
+        const id = parseText(r['Payment ID']).toLowerCase();
+        const ref = parseText(r['Transaction Reference']).toLowerCase();
+        return id === target || ref === target;
+      });
+    } catch { /* ignore */ }
+  }
+
   if (!row) return null;
   const orderId = parseText(row['Order ID']);
   const invoiceId = parseText(row['Invoice ID']);

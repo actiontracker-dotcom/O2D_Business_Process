@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow, updateRows, ensureSheetExists, ensureColumns } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureSheetExists, ensureColumns, invalidateAllSheetsCache } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
@@ -234,12 +234,23 @@ export async function getInvoicesPage({ status, search, customer, invoiceStatus,
 export async function getInvoice(invoiceId) {
   if (!invoiceId) return null;
   const target = String(invoiceId).trim().toLowerCase();
-  const rows = await getRows(SHEET_NAMES.INVOICES);
-  const row = rows.find((r) => {
+  let rows = await getRows(SHEET_NAMES.INVOICES);
+  let row = rows.find((r) => {
     const id = parseText(r['Invoice ID']).toLowerCase();
     const num = parseText(r['Invoice Number']).toLowerCase();
     return id === target || num === target;
   });
+
+  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly appended invoices are found!
+  if (!row) {
+    rows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
+    row = rows.find((r) => {
+      const id = parseText(r['Invoice ID']).toLowerCase();
+      const num = parseText(r['Invoice Number']).toLowerCase();
+      return id === target || num === target;
+    });
+  }
+
   if (!row) return null;
   const { lifecycleMap, customerMap } = await buildLifecycleMap([parseText(row['Order ID'])].filter(Boolean));
   return serializeInvoice(row, lifecycleMap, customerMap);
@@ -517,6 +528,8 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
     },
     extraDetails: { user, recordId: invoiceId },
   });
+
+  invalidateAllSheetsCache();
 
   return {
     success: true,

@@ -247,11 +247,24 @@ export async function getDelivery(deliveryId) {
   } catch {
     return null;
   }
-  const row = rows.find((r) => {
+  let row = rows.find((r) => {
     const id = parseText(r['Delivery ID'] || r['delivery id']).toLowerCase();
     const num = parseText(r['Delivery Number'] || r['delivery number']).toLowerCase();
     return id === target || num === target;
   });
+
+  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly created deliveries are found!
+  if (!row) {
+    try {
+      rows = await getRows(SHEET_NAMES.DELIVERY, { forceRefresh: true });
+      row = rows.find((r) => {
+        const id = parseText(r['Delivery ID'] || r['delivery id']).toLowerCase();
+        const num = parseText(r['Delivery Number'] || r['delivery number']).toLowerCase();
+        return id === target || num === target;
+      });
+    } catch { /* ignore */ }
+  }
+
   if (!row) return null;
   const orderId = parseText(row['Order ID'] || row['order id']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);

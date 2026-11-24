@@ -224,11 +224,24 @@ export async function getDispatch(dispatchId) {
   } catch {
     return null;
   }
-  const row = rows.find((r) => {
+  let row = rows.find((r) => {
     const id = parseText(r['Dispatch ID'] || r['dispatch id']).toLowerCase();
     const num = parseText(r['Dispatch Number'] || r['dispatch number'] || r['Dispatch No']).toLowerCase();
     return id === target || num === target;
   });
+
+  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly created dispatches are found!
+  if (!row) {
+    try {
+      rows = await getRows(SHEET_NAMES.DISPATCH, { forceRefresh: true });
+      row = rows.find((r) => {
+        const id = parseText(r['Dispatch ID'] || r['dispatch id']).toLowerCase();
+        const num = parseText(r['Dispatch Number'] || r['dispatch number'] || r['Dispatch No']).toLowerCase();
+        return id === target || num === target;
+      });
+    } catch { /* ignore */ }
+  }
+
   if (!row) return null;
   const orderId = parseText(row['Order ID'] || row['order id']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);

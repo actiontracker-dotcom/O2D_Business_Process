@@ -556,8 +556,17 @@ export async function getMaterialRequest(mrId) {
     } catch (_) { /* fallback */ }
   }
 
-  const rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
-  const row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
+  let rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS);
+  let row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
+
+  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly created MRs are found!
+  if (!row) {
+    try {
+      rows = await getRows(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true });
+      row = rows.find((r) => parseText(r['Material Request ID']) === mrId);
+    } catch { /* ignore */ }
+  }
+
   if (!row) return null;
 
   const orderId = parseText(row['Order ID']);
