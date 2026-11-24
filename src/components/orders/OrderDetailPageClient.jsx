@@ -127,6 +127,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   };
 
   const handleCreateInvoice = async (confirmPreviousOutstanding = false) => {
+    const isConfirmed = confirmPreviousOutstanding === true;
     setActionLoading(true);
     setActionError('');
     setActionMessage('');
@@ -134,7 +135,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       const res = await fetch('/api/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, confirmPreviousOutstanding }),
+        body: JSON.stringify({ orderId, confirmPreviousOutstanding: isConfirmed }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -669,9 +670,9 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
                       <button
                         type="button"
-                        onClick={handleCreateInvoice}
+                        onClick={() => handleCreateInvoice(false)}
                         disabled={actionLoading}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         <FileText size={14} /> Create Invoice
                       </button>

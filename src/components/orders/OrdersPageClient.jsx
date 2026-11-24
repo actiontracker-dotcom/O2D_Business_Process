@@ -485,7 +485,8 @@ export default function OrdersPageClient() {
   }, []);
 
   const handleCreateInvoice = useCallback(async (orderId, confirmPreviousOutstanding = false) => {
-    if (!confirmPreviousOutstanding && !window.confirm('Create an invoice for this order?')) {
+    const isConfirmed = confirmPreviousOutstanding === true;
+    if (!isConfirmed && !window.confirm('Create an invoice for this order?')) {
       return;
     }
     setCreatingInvoice(true);
@@ -494,7 +495,7 @@ export default function OrdersPageClient() {
       const res = await fetch('/api/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, confirmPreviousOutstanding }),
+        body: JSON.stringify({ orderId, confirmPreviousOutstanding: isConfirmed }),
       });
       const json = await res.json();
       if (!res.ok) {
