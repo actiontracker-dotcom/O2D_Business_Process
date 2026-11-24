@@ -80,12 +80,12 @@ function serializeInvoice(row, lifecycleMap, customerMap) {
  * Builds OrderId → lifecycle status and OrderId → customer name maps for
  * list/detail serialization (one read of the Orders sheet).
  */
-async function buildLifecycleMap(orderIds) {
+async function buildLifecycleMap(orderIds, options = {}) {
   const lifecycleMap = new Map();
   const customerMap = new Map();
   if (!orderIds || orderIds.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS, options);
     const wanted = new Set(orderIds);
     for (const r of rows) {
       const oid = parseText(r['Order ID']);
@@ -117,8 +117,8 @@ function serializeOrder(row) {
   };
 }
 
-export async function getInvoices({ status, orderId } = {}) {
-  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES);
+export async function getInvoices({ status, orderId, forceRefresh = true } = {}) {
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES, { forceRefresh });
   const rows = dataRows.map((r) => {
     const obj = {};
     headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
@@ -139,7 +139,10 @@ export async function getInvoices({ status, orderId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])).filter(Boolean));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(
+    list.map((r) => parseText(r['Order ID'])).filter(Boolean),
+    { forceRefresh }
+  );
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
@@ -499,7 +502,10 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
   const transition = assertTransition(order.orderStatus, LIFECYCLE.INVOICE);
   if (transition.ok) {
     try {
-      await setOrderLifecycle(orderId, LIFECYCLE.INVOICE, user);
+      const lifeRes = await setOrderLifecycle(orderId, LIFECYCLE.INVOICE, user, { force: true });
+      if (!lifeRes?.success) {
+        console.warn('[invoices] Lifecycle transition warning:', lifeRes?.error);
+      }
     } catch (err) {
       console.warn('[invoices] Lifecycle transition failed:', err.message);
     }

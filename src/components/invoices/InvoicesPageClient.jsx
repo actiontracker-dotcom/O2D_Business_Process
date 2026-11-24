@@ -14,8 +14,8 @@ import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
-// Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['Active Invoices', 'Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Cancelled', 'Closed', 'All Invoices (History)'];
+// Master tabs for Invoices module
+const STATUS_TABS = ['Active Invoices', 'All Invoices (History)'];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -163,17 +163,6 @@ export default function InvoicesPageClient() {
   const stageCounts = invoices ? {
     'Active Invoices': invoices.filter(inv => inv.orderLifecycle === 'Invoice').length,
     'All Invoices (History)': invoices.length,
-    'All Invoices': invoices.length,
-    'Processing': invoices.filter(inv => inv.orderLifecycle === 'Processing').length,
-    'Material Required': invoices.filter(inv => inv.orderLifecycle === 'Material Required').length,
-    'Material Available': invoices.filter(inv => inv.orderLifecycle === 'Material Available').length,
-    'Invoice': invoices.filter(inv => inv.orderLifecycle === 'Invoice').length,
-    'Payment': invoices.filter(inv => inv.orderLifecycle === 'Payment').length,
-    'Dispatch': invoices.filter(inv => inv.orderLifecycle === 'Dispatch').length,
-    'Delivery': invoices.filter(inv => inv.orderLifecycle === 'Delivery').length,
-    'Delivered': invoices.filter(inv => inv.orderLifecycle === 'Delivered').length,
-    'Cancelled': invoices.filter(inv => inv.orderLifecycle === 'Cancelled').length,
-    'Closed': invoices.filter(inv => inv.orderLifecycle === 'Closed').length,
   } : null;
 
   return (

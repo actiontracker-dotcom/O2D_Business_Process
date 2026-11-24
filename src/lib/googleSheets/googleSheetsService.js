@@ -117,8 +117,8 @@ export async function getSheetData(sheetName) {
  * `__rowIndex` (0-based within the data rows) so callers can target updates
  * back to the exact same row. Duplicate headers keep the first non-empty value.
  */
-export async function getRows(sheetName) {
-  const { headerRow, headerIndex, dataRows } = await readSheet(sheetName);
+export async function getRows(sheetName, options = {}) {
+  const { headerRow, headerIndex, dataRows } = await readSheet(sheetName, options);
   return dataRows.map((rowArray, idx) => {
     const obj = { __rowIndex: idx };
     headerIndex.forEach(({ colIndex, original }) => {
@@ -136,8 +136,8 @@ export async function getRows(sheetName) {
  * findRows — returns all data-row objects for which `predicate(row)` is true
  * (mirrors Array.filter semantics over the row objects).
  */
-export async function findRows(sheetName, predicate) {
-  const rows = await getRows(sheetName);
+export async function findRows(sheetName, predicate, options = {}) {
+  const rows = await getRows(sheetName, options);
   return rows.filter(predicate);
 }
 
@@ -145,8 +145,8 @@ export async function findRows(sheetName, predicate) {
  * findById — returns the first row whose `idColumn` header value === id.
  * Example: findById('Orders', 'Order ID', 'ORD-20260905-0001')
  */
-export async function findById(sheetName, idColumn, id) {
-  const rows = await getRows(sheetName);
+export async function findById(sheetName, idColumn, id, options = {}) {
+  const rows = await getRows(sheetName, options);
   const needle = String(id);
   return rows.find((r) => String(r[idColumn] ?? r[normalizeHeader(idColumn)] ?? '') === needle && needle !== '') || null;
 }

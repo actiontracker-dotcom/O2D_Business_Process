@@ -29,10 +29,10 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  // Order role may create an invoice from the Order workflow when stock is
+  // Order or Invoice role may create an invoice from the Order workflow when stock is
   // available; Invoice/Accounts/Admin retain full invoice module access.
-  const session = requireModuleAccess('invoice');
-  if (!session) return jsonError('Invoice module access required.', 403);
+  const session = requireModuleAccess('invoice') || requireModuleAccess('order');
+  if (!session) return jsonError('Invoice or Order module access required.', 403);
 
   try {
     const body = await request.json();

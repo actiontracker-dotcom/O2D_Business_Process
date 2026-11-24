@@ -315,10 +315,12 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
 
     const pendingAmount = Math.max(0, invoiceAmount - amountReceived);
 
-    // Only include invoices with outstanding pending amount (> 0.01)
+    // Only include partially paid invoices (amountReceived > 0 AND pendingAmount > 0.01).
+    // Exclude unpaid orders that have zero payment received.
     if (pendingAmount < 0.01) continue;
+    if (amountReceived <= 0) continue;
 
-    const pStatus = amountReceived > 0 ? 'Partially Paid' : 'Unpaid';
+    const pStatus = 'Partially Paid';
 
     const orderInfo = orderMap.get(orderId) || {};
     const cName = orderInfo.customerName || parseText(invRow['Customer Name']) || customerId || '';

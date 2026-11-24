@@ -483,7 +483,7 @@ export default function PaymentsPageClient() {
             onDateToChange={(val) => { setDateTo(val); setDateRange('Custom Date Range'); setPage(1); }}
             dropdowns={[
               { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
-              { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: ['Partially Paid', 'Unpaid'] },
+              { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: ['Partially Paid'] },
               { key: 'orderStatus', label: 'Order Status', value: orderStatusFilter, onChange: (val) => { setOrderStatusFilter(val); setPage(1); }, options: filterOptions.orderStatuses },
               { key: 'deliveryStatus', label: 'Delivery Status', value: deliveryStatusFilter, onChange: (val) => { setDeliveryStatusFilter(val); setPage(1); }, options: ['Delivered', 'In Progress', 'Pending'] },
             ]}
