@@ -485,7 +485,6 @@ export default function PaymentsPageClient() {
               { key: 'customer', label: 'Company / Customer', value: customer, onChange: (val) => { setCustomer(val); setPage(1); }, options: filterOptions.customers },
               { key: 'paymentStatus', label: 'Payment Status', value: paymentStatusFilter, onChange: (val) => { setPaymentStatusFilter(val); setPage(1); }, options: ['Partially Paid'] },
               { key: 'orderStatus', label: 'Order Status', value: orderStatusFilter, onChange: (val) => { setOrderStatusFilter(val); setPage(1); }, options: filterOptions.orderStatuses },
-              { key: 'deliveryStatus', label: 'Delivery Status', value: deliveryStatusFilter, onChange: (val) => { setDeliveryStatusFilter(val); setPage(1); }, options: ['Delivered', 'In Progress', 'Pending'] },
             ]}
             onClearFilters={handleClearFilters}
             onApplyFilters={() => loadPayments(1)}
@@ -498,7 +497,7 @@ export default function PaymentsPageClient() {
             <ErrorState message={error} onRetry={() => loadPayments(page)} />
           ) : loading ? (
             <div className="table-shell">
-              <TableSkeleton rows={8} cols={11} />
+              <TableSkeleton rows={8} cols={10} />
             </div>
           ) : visiblePayments.length === 0 ? (
             <div className="table-shell">
@@ -520,7 +519,6 @@ export default function PaymentsPageClient() {
                       <th className="px-4 py-3 text-left">Pending Amount</th>
                       <th className="px-4 py-3">Payment Status</th>
                       <th className="px-4 py-3">Order Status</th>
-                      <th className="px-4 py-3">Delivery Status</th>
                       <th className="px-4 py-3">Last Payment Date</th>
                       <th className="px-4 py-3 text-left">Action</th>
                     </tr>
@@ -551,11 +549,6 @@ export default function PaymentsPageClient() {
                         <td className="px-4 py-3 whitespace-nowrap">
                           <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(row.orderStatus))}>
                             {row.orderStatus}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', deliveryBadgeClass(row.deliveryStatus))}>
-                            {row.deliveryStatus}
                           </span>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">

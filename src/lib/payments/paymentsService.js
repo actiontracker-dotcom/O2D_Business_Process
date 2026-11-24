@@ -41,20 +41,15 @@ function serializePayment(row, lifecycleMap, customerMap) {
   };
 }
 
-async function buildLifecycleMap(orderIds) {
+async function buildLifecycleMap(orderIds, options = {}) {
   const lifecycleMap = new Map();
   const customerMap = new Map();
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS, options);
     const wanted = new Set(ids);
-    for (const rowArray of dataRows) {
-      const rowObj = {};
-      headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-        if (original) rowObj[original] = rowArray[colIndex];
-        if (baseNormalized) rowObj[baseNormalized] = rowArray[colIndex];
-      });
+    for (const rowObj of rows) {
       const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
       if (oid && wanted.has(oid)) {
         lifecycleMap.set(oid, normalizeLifecycle(parseText(rowObj['Order Status'] || rowObj['order status'])));
@@ -101,8 +96,8 @@ function calculatePaymentStatus(invoiceAmount, payments) {
   return { totalPaid, balance, paymentStatus };
 }
 
-export async function getPayments({ invoiceId, orderId, status } = {}) {
-  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS);
+export async function getPayments({ invoiceId, orderId, status, forceRefresh = true } = {}) {
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh });
   const rows = dataRows.map((r) => {
     const obj = {};
     headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
@@ -127,15 +122,17 @@ export async function getPayments({ invoiceId, orderId, status } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'])));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(
+    list.map((r) => parseText(r['Order ID'])),
+    { forceRefresh }
+  );
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active payments' || wanted === 'payment') {
       list = list.filter((row) => {
         const lc = String(lifecycleMap.get(parseText(row['Order ID'])) || '').trim().toLowerCase();
-        const st = String(parseText(row['Payment Status']) || '').trim().toLowerCase();
-        return lc === 'payment' || st === 'pending';
+        return lc === 'payment';
       });
     } else if (wanted === 'all' || wanted === 'all payments' || wanted === 'history') {
       // Return all payments without filtering by stage
@@ -315,16 +312,23 @@ export async function getPendingPaymentsPage({ search, customer, paymentStatus, 
 
     const pendingAmount = Math.max(0, invoiceAmount - amountReceived);
 
-    // Only include partially paid invoices (amountReceived > 0 AND pendingAmount > 0.01).
-    // Exclude unpaid orders that have zero payment received.
+    // Exact Pending Payment Eligibility Rules:
+    // 1. Valid payment received (amountReceived > 0)
+    // 2. Outstanding amount > 0 (pendingAmount > 0.01)
+    // 3. Order stage moved beyond Payment stage into Dispatch, Delivery, or Delivered
     if (pendingAmount < 0.01) continue;
     if (amountReceived <= 0) continue;
-
-    const pStatus = 'Partially Paid';
 
     const orderInfo = orderMap.get(orderId) || {};
     const cName = orderInfo.customerName || parseText(invRow['Customer Name']) || customerId || '';
     const oStatus = orderInfo.orderStatus || 'Invoice';
+    const oStatusLower = oStatus.toLowerCase();
+
+    // Must be in Dispatch, Delivery, or Delivered stages ONLY
+    const isBeyondPaymentStage = ['dispatch', 'delivery', 'delivered'].includes(oStatusLower);
+    if (!isBeyondPaymentStage) continue;
+
+    const pStatus = 'Partially Paid';
 
     let dStatus = 'Pending';
     if (oStatus === 'Delivered' || oStatus === 'Closed') {

@@ -41,13 +41,13 @@ function serializeDispatch(row, lifecycleMap, customerMap) {
   };
 }
 
-async function buildLifecycleMap(orderIds) {
+async function buildLifecycleMap(orderIds, options = {}) {
   const lifecycleMap = new Map();
   const customerMap = new Map();
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS, options);
     const wanted = new Set(ids);
     for (const rowObj of rows) {
       const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
@@ -61,10 +61,10 @@ async function buildLifecycleMap(orderIds) {
   return { lifecycleMap, customerMap };
 }
 
-export async function getDispatches({ status, orderId, invoiceId } = {}) {
+export async function getDispatches({ status, orderId, invoiceId, forceRefresh = true } = {}) {
   let list = [];
   try {
-    const rows = await getRows(SHEET_NAMES.DISPATCH);
+    const rows = await getRows(SHEET_NAMES.DISPATCH, { forceRefresh });
     list = rows.filter((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim() !== '');
   } catch (err) {
     console.warn('[dispatch] Could not read Dispatch sheet:', err.message);
@@ -85,7 +85,10 @@ export async function getDispatches({ status, orderId, invoiceId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'] || r['order id'])));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(
+    list.map((r) => parseText(r['Order ID'] || r['order id'])),
+    { forceRefresh }
+  );
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
@@ -93,8 +96,7 @@ export async function getDispatches({ status, orderId, invoiceId } = {}) {
       list = list.filter((row) => {
         const oid = parseText(row['Order ID'] || row['order id']);
         const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
-        const st = String(parseText(row['Dispatch Status'] || row['dispatch status']) || '').trim().toLowerCase();
-        return lc === 'dispatch' || st === 'pending';
+        return lc === 'dispatch';
       });
     } else if (wanted === 'all' || wanted === 'all dispatch' || wanted === 'history') {
       // Return all dispatches without filtering by stage

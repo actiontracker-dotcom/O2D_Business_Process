@@ -38,13 +38,13 @@ function serializeDelivery(row, lifecycleMap, customerMap) {
   };
 }
 
-async function buildLifecycleMap(orderIds) {
+async function buildLifecycleMap(orderIds, options = {}) {
   const lifecycleMap = new Map();
   const customerMap = new Map();
   const ids = [...new Set((orderIds || []).filter(Boolean))];
   if (ids.length === 0) return { lifecycleMap, customerMap };
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS, options);
     const wanted = new Set(ids);
     for (const rowObj of rows) {
       const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
@@ -86,10 +86,10 @@ function serializeDocument(row) {
   };
 }
 
-export async function getDeliveries({ status, orderId, dispatchId } = {}) {
+export async function getDeliveries({ status, orderId, dispatchId, forceRefresh = true } = {}) {
   let list = [];
   try {
-    const rows = await getRows(SHEET_NAMES.DELIVERY);
+    const rows = await getRows(SHEET_NAMES.DELIVERY, { forceRefresh });
     list = rows.filter((r) => parseText(r['Delivery ID'] || r['delivery id']).trim() !== '');
   } catch (err) {
     console.warn('[delivery] Could not read Delivery sheet:', err.message);
@@ -110,7 +110,10 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
     return dateB.localeCompare(dateA);
   });
 
-  const { lifecycleMap, customerMap } = await buildLifecycleMap(list.map((r) => parseText(r['Order ID'] || r['order id'])));
+  const { lifecycleMap, customerMap } = await buildLifecycleMap(
+    list.map((r) => parseText(r['Order ID'] || r['order id'])),
+    { forceRefresh }
+  );
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
@@ -118,15 +121,13 @@ export async function getDeliveries({ status, orderId, dispatchId } = {}) {
       list = list.filter((row) => {
         const oid = parseText(row['Order ID'] || row['order id']);
         const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
-        const st = String(parseText(row['Delivery Status'] || row['delivery status']) || '').trim().toLowerCase();
-        return lc === 'delivery' || st === 'pending';
+        return lc === 'delivery';
       });
     } else if (wanted === 'completed' || wanted === 'delivered' || wanted === 'completed history') {
       list = list.filter((row) => {
         const oid = parseText(row['Order ID'] || row['order id']);
         const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
-        const st = String(parseText(row['Delivery Status'] || row['delivery status']) || '').trim().toLowerCase();
-        return lc === 'delivered' || st === 'completed' || st === 'verified';
+        return lc === 'delivered';
       });
     } else if (wanted === 'all' || wanted === 'all delivery' || wanted === 'history') {
       // Return all deliveries without filtering by stage
