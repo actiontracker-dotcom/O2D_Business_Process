@@ -857,15 +857,15 @@ export default function OrdersPageClient() {
                 <th className="px-4 py-3">Order Number</th>
                 <th className="px-4 py-3">Order Date</th>
                 <th className="px-4 py-3 text-right">Order Value</th>
-                <th className="px-4 py-3 text-right">Previous Outstanding</th>
+                <th className="px-4 py-3 text-right">Pre Payment</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Expected Delivery</th>
                 <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {orders.map((order) => {
                 const outstandingInfo = order.previousOutstanding || { status: 'NEW_CUSTOMER' };
+                const isPostPayment = ['dispatch', 'delivery', 'delivered', 'cancelled', 'closed'].includes((order.orderStatus || '').toLowerCase());
                 return (
                   <tr
                     key={order.orderId}
@@ -879,41 +879,42 @@ export default function OrdersPageClient() {
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">{order.orderDate ? formatDisplayDate(order.orderDate) : '—'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right text-slate-700 font-semibold">{formatCurrency(order.orderValue)}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
-                      {outstandingInfo.status === 'PENDING' ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOutstandingModalData({
-                              customerName: order.customerName || 'Customer',
-                              currentOrderId: order.orderId,
-                              outstandingInfo,
-                            });
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs cursor-pointer"
-                          title="Click to view previous unpaid orders breakdown"
-                        >
-                          <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-                          <span>{formatCurrency(outstandingInfo.totalOutstanding)} Pending</span>
-                        </button>
-                      ) : outstandingInfo.status === 'PAYMENT_CLEAR' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                          <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                          Payment Clear
-                        </span>
+                      {!isPostPayment ? (
+                        outstandingInfo.status === 'PENDING' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOutstandingModalData({
+                                customerName: order.customerName || 'Customer',
+                                currentOrderId: order.orderId,
+                                outstandingInfo,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 hover:bg-rose-100 hover:text-rose-800 transition shadow-2xs cursor-pointer"
+                            title="Click to view pre-payment unpaid orders breakdown"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                            <span>{formatCurrency(outstandingInfo.previousOutstanding || outstandingInfo.totalOutstanding)} Pending</span>
+                          </button>
+                        ) : outstandingInfo.status === 'PAYMENT_CLEAR' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                            <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
+                            Payment Clear
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                            New Customer
+                          </span>
+                        )
                       ) : (
-                        <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
-                          New Customer
-                        </span>
+                        <span className="text-slate-400">—</span>
                       )}
                     </td>
                     <td className="px-4 py-3">
                       <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
                         {order.orderStatus}
                       </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                      {order.expectedDeliveryDate ? formatDisplayDate(order.expectedDeliveryDate) : '—'}
                     </td>
                     <td className="px-4 py-3">
                       <button
@@ -1059,7 +1060,7 @@ export default function OrdersPageClient() {
               <div>
                 <h3 className="text-base font-bold flex items-center gap-2">
                   <AlertCircle className="w-5 h-5 text-amber-400" />
-                  Previous Outstanding Payment History
+                  Pre Payment Outstanding History
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
                   Customer: <strong className="text-white">{outstandingModalData.customerName}</strong> | Current Order ID: <span className="font-mono text-amber-300">{outstandingModalData.currentOrderId}</span>
@@ -1134,7 +1135,7 @@ export default function OrdersPageClient() {
               </div>
               <div className="flex items-center gap-4">
                 <div className="text-right">
-                  <span className="text-xs text-slate-500 block">Total Previous Outstanding</span>
+                  <span className="text-xs text-slate-500 block">Total Pre Payment Outstanding</span>
                   <span className="text-base font-bold text-rose-700">{formatCurrency(outstandingModalData.outstandingInfo.totalOutstanding)}</span>
                 </div>
                 <button
