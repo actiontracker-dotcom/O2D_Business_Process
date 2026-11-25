@@ -622,13 +622,20 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
     if (!existingPayment) {
       const today = todaySheetDate();
       const paymentId = await generateId(SHEET_NAMES.PAYMENTS);
+      let effAmount = parseNumberOrZero(invoice.totalInvoiceAmount);
+      if (effAmount <= 0) {
+        try {
+          const { resolveInvoiceTotalAmount } = await import('@/lib/payments/paymentsService');
+          effAmount = await resolveInvoiceTotalAmount(invoiceId, invoice.orderId, row);
+        } catch { /* fallback */ }
+      }
       const paymentRow = {
         'Payment ID': paymentId,
         'Invoice ID': invoiceId,
         'Order ID': invoice.orderId,
         'Customer ID': invoice.customerId || '',
-        'Invoice Amount': invoice.totalInvoiceAmount || 0,
-        'Payment Amount': invoice.totalInvoiceAmount || 0,
+        'Invoice Amount': effAmount,
+        'Payment Amount': effAmount,
         'Payment Date': today,
         'Payment Mode': '',
         'Transaction Reference': '',

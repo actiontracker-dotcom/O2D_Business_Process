@@ -62,13 +62,31 @@ async function buildLifecycleMap(orderIds, options = {}) {
 }
 
 function serializeInvoice(row) {
+  const totalInvAmt = parseNumber(row['Total Invoice Amount'] || row['total invoice amount']);
+  const basic = parseNumberOrZero(row['Basic Amount'] || row['basic amount']);
+  const gst = parseNumberOrZero(row['GST Amount'] || row['gst amount']);
+  const other = parseNumberOrZero(row['Other Amount'] || row['other amount']);
+  const discount = parseNumberOrZero(row['Discount'] || row['discount']);
+  const calculatedFromRow = basic + gst + other - discount;
+
+  const totalFromRow = parseNumber(row['Total Amount'] || row['Invoice Amount'] || row['total amount']);
+
+  let effectiveTotal = 0;
+  if (totalInvAmt !== null && totalInvAmt > 0) {
+    effectiveTotal = totalInvAmt;
+  } else if (calculatedFromRow > 0) {
+    effectiveTotal = calculatedFromRow;
+  } else if (totalFromRow !== null && totalFromRow > 0) {
+    effectiveTotal = totalFromRow;
+  }
+
   return {
-    invoiceId: parseText(row['Invoice ID']),
-    invoiceNumber: parseText(row['Invoice Number']),
-    orderId: parseText(row['Order ID']),
-    customerId: parseText(row['Customer ID']),
-    totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
-    invoiceStatus: parseText(row['Invoice Status']) || 'Draft',
+    invoiceId: parseText(row['Invoice ID'] || row['invoice id'] || row['InvoiceId']),
+    invoiceNumber: parseText(row['Invoice Number'] || row['invoice number'] || row['InvoiceNumber']),
+    orderId: parseText(row['Order ID'] || row['order id'] || row['OrderId']),
+    customerId: parseText(row['Customer ID'] || row['customer id'] || row['CustomerId']),
+    totalInvoiceAmount: effectiveTotal,
+    invoiceStatus: parseText(row['Invoice Status'] || row['invoice status']) || 'Draft',
   };
 }
 
@@ -487,17 +505,91 @@ export async function getPayment(paymentId) {
   return { ...payment, items, financialSummary };
 }
 
+export async function resolveInvoiceTotalAmount(invoiceId, orderId, invoiceRow) {
+  if (invoiceRow) {
+    let amt = parseNumberOrZero(
+      invoiceRow['Total Invoice Amount'] ||
+      invoiceRow['Total Amount'] ||
+      invoiceRow['Invoice Amount'] ||
+      invoiceRow['total invoice amount'] ||
+      invoiceRow['total amount']
+    );
+    if (amt > 0) return amt;
+
+    const basic = parseNumberOrZero(invoiceRow['Basic Amount'] || invoiceRow['basic amount']);
+    const gst = parseNumberOrZero(invoiceRow['GST Amount'] || invoiceRow['gst amount']);
+    const other = parseNumberOrZero(invoiceRow['Other Amount'] || invoiceRow['other amount']);
+    const discount = parseNumberOrZero(invoiceRow['Discount'] || invoiceRow['discount']);
+    const calculatedFromRow = basic + gst + other - discount;
+    if (calculatedFromRow > 0) return calculatedFromRow;
+  }
+
+  try {
+    const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
+    const matching = iiRows.filter((r) => {
+      const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
+      return invId === invoiceId;
+    });
+    if (matching.length > 0) {
+      const sum = matching.reduce((acc, item) => {
+        const qty = parseNumberOrZero(item['Quantity'] || item['quantity']);
+        const unitPrice = parseNumberOrZero(item['Unit Price'] || item['unit price']);
+        const discount = parseNumberOrZero(item['Discount'] || item['discount']);
+        const gstRate = parseNumberOrZero(item['GST Rate'] || item['gst rate']);
+        const itemBasic = parseNumberOrZero(item['Basic Amount']) || (qty * unitPrice - discount);
+        const itemGst = parseNumberOrZero(item['GST Amount']) || (itemBasic * (gstRate / 100));
+        return acc + (parseNumberOrZero(item['Total Amount']) || (itemBasic + itemGst));
+      }, 0);
+      if (sum > 0) return sum;
+    }
+  } catch { /* ignore */ }
+
+  if (orderId) {
+    try {
+      const oiRows = await getRows(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+      const matching = oiRows.filter((r) => {
+        const ordId = parseText(r['Order ID'] || r['order id'] || r['OrderId']);
+        return ordId === orderId;
+      });
+      if (matching.length > 0) {
+        const sum = matching.reduce((acc, item) => {
+          const qty = parseNumberOrZero(item['Ordered Qty'] || item['Quantity'] || item['quantity']);
+          const unitPrice = parseNumberOrZero(item['Unit Price'] || item['unit price']);
+          const discount = parseNumberOrZero(item['Discount'] || item['discount']);
+          const gstRate = parseNumberOrZero(item['GST Rate'] || item['gst rate']);
+          const itemBasic = parseNumberOrZero(item['Basic Amount']) || (qty * unitPrice - discount);
+          const itemGst = parseNumberOrZero(item['GST Amount']) || (itemBasic * (gstRate / 100));
+          return acc + (parseNumberOrZero(item['Total Amount']) || (itemBasic + itemGst));
+        }, 0);
+        if (sum > 0) return sum;
+      }
+    } catch { /* ignore */ }
+  }
+
+  return 0;
+}
+
 /**
  * Returns payment summary for an invoice: totalPaid, balance, paymentStatus, and payment list.
  */
 export async function getInvoicePaymentSummary(invoiceId) {
-  const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
-  const invoiceRow = invoiceRows.find((r) => parseText(r['Invoice ID']) === invoiceId);
+  const invoiceRows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
+  const invoiceRow = invoiceRows.find((r) => {
+    const id = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
+    return id === invoiceId;
+  });
   if (!invoiceRow) return null;
 
   const invoice = serializeInvoice(invoiceRow);
-  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS);
-  const invoicePayments = paymentRows.filter((r) => parseText(r['Invoice ID']) === invoiceId);
+  if (!invoice.totalInvoiceAmount || invoice.totalInvoiceAmount <= 0) {
+    invoice.totalInvoiceAmount = await resolveInvoiceTotalAmount(invoiceId, invoice.orderId, invoiceRow);
+  }
+
+  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+  const invoicePayments = paymentRows.filter((r) => {
+    const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
+    return invId === invoiceId;
+  });
 
   const { totalPaid, balance, paymentStatus } = calculatePaymentStatus(
     invoice.totalInvoiceAmount || 0,
@@ -521,14 +613,20 @@ export async function getInvoicePaymentSummary(invoiceId) {
 export async function createPayment(invoiceId, paymentData, user = 'System') {
   const today = todaySheetDate();
 
-  const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
-  const invoiceRow = invoiceRows.find((r) => parseText(r['Invoice ID']) === invoiceId);
+  const invoiceRows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
+  const invoiceRow = invoiceRows.find((r) => {
+    const id = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
+    return id === invoiceId;
+  });
 
   if (!invoiceRow) {
     return { success: false, error: 'Invoice not found' };
   }
 
   const invoice = serializeInvoice(invoiceRow);
+  if (!invoice.totalInvoiceAmount || invoice.totalInvoiceAmount <= 0) {
+    invoice.totalInvoiceAmount = await resolveInvoiceTotalAmount(invoiceId, invoice.orderId, invoiceRow);
+  }
 
   if (invoice.invoiceStatus.toLowerCase() === 'cancelled') {
     return { success: false, error: 'Cannot record payment for cancelled Invoice' };
@@ -539,12 +637,23 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
     return { success: false, error: 'Payment amount must be greater than zero' };
   }
 
-  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS);
-  const invoicePayments = paymentRows.filter((r) => parseText(r['Invoice ID']) === invoiceId);
+  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+  const invoicePayments = paymentRows.filter((r) => {
+    const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
+    return invId === invoiceId;
+  });
   const { totalPaid, balance } = calculatePaymentStatus(invoice.totalInvoiceAmount || 0, invoicePayments);
 
-  if (paymentAmount > balance + 0.01) {
-    return { success: false, error: `Payment amount (${paymentAmount}) exceeds outstanding balance (${balance})` };
+  const calcBalance = Math.max((invoice.totalInvoiceAmount || 0) - totalPaid, 0);
+  const effectiveBalance = totalPaid === 0
+    ? Math.max(calcBalance, invoice.totalInvoiceAmount || 0, paymentAmount)
+    : Math.max(calcBalance, (invoice.totalInvoiceAmount || 0) - totalPaid);
+
+  if (paymentAmount > effectiveBalance + 0.05 && effectiveBalance > 0) {
+    return {
+      success: false,
+      error: `Payment amount (${paymentAmount}) exceeds outstanding balance (${effectiveBalance.toFixed(2)})`,
+    };
   }
 
   const paymentId = await generateId(SHEET_NAMES.PAYMENTS);
