@@ -192,9 +192,12 @@ function attachOrderContext(records, orderMap) {
     const parent = orderMap.get(record.orderId);
     return {
       ...record,
-      orderDate: parent ? parent.orderDate : '',
-      orderNumber: parent ? parent.orderNumber : '',
-      customerName: parent ? parent.customerName : '',
+      orderDate: parent ? parent.orderDate : record.orderDate || '',
+      orderNumber: parent ? parent.orderNumber : record.orderNumber || '',
+      customerName: parent ? parent.customerName : record.customerName || '',
+      salesPerson: parent ? parent.salesPerson : record.salesPerson || '',
+      division: parent ? parent.division : record.division || '',
+      priority: parent ? parent.priority : record.priority || '',
     };
   });
 }
@@ -474,61 +477,79 @@ export async function getOTDDashboard(filters = {}) {
     }
   }
 
-  const customers = [...new Set(orderCohort.map((order) => order.customerName).filter(Boolean))];
-  const divisions = [...new Set(orderCohort.map((order) => order.division).filter(Boolean))];
-  const priorities = [...new Set(orderCohort.map((order) => order.priority).filter(Boolean))];
+  const customers = [...new Set(orderCohort.map((order) => order.customerName).filter(Boolean))].sort();
+  const divisions = [...new Set(orderCohort.map((order) => order.division).filter(Boolean))].sort();
+  const priorities = [...new Set(orderCohort.map((order) => order.priority).filter(Boolean))].sort();
+  const salesPersons = [...new Set(orderCohort.map((order) => order.salesPerson).filter(Boolean))].sort();
+  const statuses = [...new Set(orderCohort.map((order) => order.orderStatus).filter(Boolean))].sort();
+
+  const cardOpts = {
+    orderCohort,
+    cohortInvoices,
+    cohortPayments,
+    cohortDispatches,
+    cohortDeliveries,
+    cohortMRs,
+    pipelineAssignments: pipeline.assignments,
+  };
+
+  const allCardRecords = {
+    totalOrders: getCardRecords('totalOrders', cardOpts),
+    pendingOrders: getCardRecords('pendingOrders', cardOpts),
+    processing: getCardRecords('processing', cardOpts),
+    materialRequired: getCardRecords('materialRequired', cardOpts),
+    invoice: getCardRecords('invoice', cardOpts),
+    payment: getCardRecords('payment', cardOpts),
+    dispatch: getCardRecords('dispatch', cardOpts),
+    delivery: getCardRecords('delivery', cardOpts),
+    delivered: getCardRecords('delivered', cardOpts),
+    closed: getCardRecords('closed', cardOpts),
+    totalOrderValue: getCardRecords('totalOrderValue', cardOpts),
+  };
 
   // ---------------- Card detail records + pagination (filter BEFORE paginate) ----------------
   let records = [];
   let total = 0;
   let pagination = null;
 
-  if (cardType) {
-    let allRecords = getCardRecords(cardType, {
-      orderCohort,
-      cohortInvoices,
-      cohortPayments,
-      cohortDispatches,
-      cohortDeliveries,
-      cohortMRs,
-      pipelineAssignments: pipeline.assignments,
+  const targetCard = cardType || 'totalOrders';
+  let allTargetRecords = allCardRecords[targetCard] || [];
+
+  if (search) {
+    const term = String(search).trim().toLowerCase();
+    allTargetRecords = allTargetRecords.filter((rec) => {
+      const values = Object.values(rec)
+        .filter((v) => v !== null && v !== undefined)
+        .join(' ')
+        .toLowerCase();
+      return values.includes(term);
     });
-
-    if (search) {
-      const term = String(search).trim().toLowerCase();
-      allRecords = allRecords.filter((rec) => {
-        const values = Object.values(rec)
-          .filter((v) => v !== null && v !== undefined)
-          .join(' ')
-          .toLowerCase();
-        return values.includes(term);
-      });
-    }
-
-    total = allRecords.length;
-
-    const safeLimit = Math.min(Math.max(parseIntSafe(limit, DEFAULT_LIMIT), 1), MAX_LIMIT);
-    const safePage = Math.max(parseIntSafe(page, 1), 1);
-    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
-    const clampedPage = Math.min(safePage, totalPages);
-    const start = (clampedPage - 1) * safeLimit;
-
-    records = allRecords.slice(start, start + safeLimit);
-    pagination = {
-      page: clampedPage,
-      limit: safeLimit,
-      total,
-      totalPages,
-      hasNextPage: clampedPage < totalPages,
-      hasPreviousPage: clampedPage > 1,
-    };
   }
+
+  total = allTargetRecords.length;
+
+  const safeLimit = Math.min(Math.max(parseIntSafe(limit, DEFAULT_LIMIT), 1), MAX_LIMIT);
+  const safePage = Math.max(parseIntSafe(page, 1), 1);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const clampedPage = Math.min(safePage, totalPages);
+  const start = (clampedPage - 1) * safeLimit;
+
+  records = allTargetRecords.slice(start, start + safeLimit);
+  pagination = {
+    page: clampedPage,
+    limit: safeLimit,
+    total,
+    totalPages,
+    hasNextPage: clampedPage < totalPages,
+    hasPreviousPage: clampedPage > 1,
+  };
 
   return {
     kpis,
     workflowSummary,
-    filterOptions: { customers, divisions, priorities },
+    filterOptions: { customers, divisions, priorities, salesPersons, statuses },
     dateBasis: DATE_BASIS,
+    allCardRecords,
     records,
     total,
     pagination,
