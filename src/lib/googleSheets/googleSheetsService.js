@@ -32,36 +32,69 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
   const cached = gridCache.get(sheetName);
   if (!forceRefresh && isCacheFresh(cached)) return cached.rows;
 
-  if (!forceRefresh && inflightReads.has(sheetName)) {
+  if (inflightReads.has(sheetName)) {
     return inflightReads.get(sheetName);
   }
 
   const promise = (async () => {
-    try {
-      const client = await getSheetsClient();
-      const spreadsheetId = getConfiguredSheetId();
-      const res = await client.spreadsheets.values.get({
-        spreadsheetId,
-        range: sheetName,
-        majorDimension: 'ROWS',
-      });
-      const rows = res.data.values || [];
-      gridCache.set(sheetName, { rows, loadedAt: Date.now() });
-      return rows;
-    } catch (err) {
-      if (err && err.code === 404) {
-        throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
+    let lastError = null;
+    const maxRetries = 2;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        if (attempt > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
+        }
+        const client = await getSheetsClient();
+        const spreadsheetId = getConfiguredSheetId();
+        const res = await client.spreadsheets.values.get({
+          spreadsheetId,
+          range: sheetName,
+          majorDimension: 'ROWS',
+        });
+        const rows = res.data.values || [];
+        gridCache.set(sheetName, { rows, loadedAt: Date.now() });
+        return rows;
+      } catch (err) {
+        lastError = err;
+        const isQuota = err && (
+          err.code === 429 ||
+          err.status === 429 ||
+          err.code === 403 ||
+          String(err.message || '').includes('Quota exceeded') ||
+          String(err.message || '').includes('Read requests')
+        );
+
+        if (isQuota && attempt < maxRetries) {
+          continue;
+        }
+
+        if (isQuota && cached && cached.rows) {
+          console.warn(`[GoogleSheets] Quota limit hit for "${sheetName}", serving stale cache.`);
+          return cached.rows;
+        }
+
+        break;
       }
-      throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${err.message}`, 'READ_FAILED');
-    } finally {
-      inflightReads.delete(sheetName);
     }
+
+    if (lastError && lastError.code === 404) {
+      throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
+    }
+    if (cached && cached.rows) {
+      console.warn(`[GoogleSheets] API error for "${sheetName}", serving stale cache fallback:`, lastError?.message);
+      return cached.rows;
+    }
+
+    throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${lastError?.message || 'Unknown error'}`, 'READ_FAILED');
   })();
 
-  if (!forceRefresh) {
-    inflightReads.set(sheetName, promise);
+  inflightReads.set(sheetName, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightReads.delete(sheetName);
   }
-  return promise;
 }
 
 export function invalidateSheetCache(sheetName) {

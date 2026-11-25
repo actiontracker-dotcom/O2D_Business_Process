@@ -525,7 +525,7 @@ export async function resolveInvoiceTotalAmount(invoiceId, orderId, invoiceRow) 
   }
 
   try {
-    const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
+    const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
     const matching = iiRows.filter((r) => {
       const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
       return invId === invoiceId;
@@ -546,7 +546,7 @@ export async function resolveInvoiceTotalAmount(invoiceId, orderId, invoiceRow) 
 
   if (orderId) {
     try {
-      const oiRows = await getRows(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+      const oiRows = await getRows(SHEET_NAMES.ORDER_ITEMS);
       const matching = oiRows.filter((r) => {
         const ordId = parseText(r['Order ID'] || r['order id'] || r['OrderId']);
         return ordId === orderId;
@@ -573,7 +573,7 @@ export async function resolveInvoiceTotalAmount(invoiceId, orderId, invoiceRow) 
  * Returns payment summary for an invoice: totalPaid, balance, paymentStatus, and payment list.
  */
 export async function getInvoicePaymentSummary(invoiceId) {
-  const invoiceRows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
+  const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
   const invoiceRow = invoiceRows.find((r) => {
     const id = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
     return id === invoiceId;
@@ -585,7 +585,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
     invoice.totalInvoiceAmount = await resolveInvoiceTotalAmount(invoiceId, invoice.orderId, invoiceRow);
   }
 
-  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS);
   const invoicePayments = paymentRows.filter((r) => {
     const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
     return invId === invoiceId;
@@ -613,7 +613,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
 export async function createPayment(invoiceId, paymentData, user = 'System') {
   const today = todaySheetDate();
 
-  const invoiceRows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
+  const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
   const invoiceRow = invoiceRows.find((r) => {
     const id = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
     return id === invoiceId;
@@ -637,7 +637,7 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
     return { success: false, error: 'Payment amount must be greater than zero' };
   }
 
-  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
+  const paymentRows = await getRows(SHEET_NAMES.PAYMENTS);
   const invoicePayments = paymentRows.filter((r) => {
     const invId = parseText(r['Invoice ID'] || r['invoice id'] || r['InvoiceId']);
     return invId === invoiceId;
