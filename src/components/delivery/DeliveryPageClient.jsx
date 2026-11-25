@@ -171,7 +171,7 @@ export default function DeliveryPageClient() {
         <ErrorState message={error} onRetry={loadDeliveries} />
       ) : loading ? (
         <div className="table-shell">
-          <TableSkeleton rows={8} cols={8} />
+          <TableSkeleton rows={8} cols={9} />
         </div>
       ) : visibleDeliveries.length === 0 ? (
         <div className="table-shell">
@@ -187,6 +187,10 @@ export default function DeliveryPageClient() {
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                 <th className="px-4 py-3">Customer</th>
                 <th className="px-4 py-3">Delivery Date</th>
+                <th className="px-4 py-3">Transporter</th>
+                <th className="px-4 py-3">Vehicle No</th>
+                <th className="px-4 py-3">LR No</th>
+                <th className="px-4 py-3">Address</th>
                 <th className="px-4 py-3">Received By</th>
                 <th className="px-4 py-3 text-left">Payment Status / Outstanding</th>
                 <th className="px-4 py-3">Order Status</th>
@@ -199,6 +203,10 @@ export default function DeliveryPageClient() {
                   <tr key={d.deliveryId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToDeliveryDetail(d.deliveryId)}>
                     <td className="px-4 py-3 text-slate-700 font-medium">{d.customerName || d.customerId || '—'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-slate-600">{d.deliveryDate ? formatDisplayDate(d.deliveryDate) : '—'}</td>
+                    <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600">{d.vehicleNumber || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600">{d.lrNumber || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 max-w-[200px] truncate" title={d.address || '—'}>{d.address || '—'}</td>
                     <td className="px-4 py-3 text-slate-600">{d.receivedBy || '—'}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-left">
                       {fin.status === 'PAID' ? (

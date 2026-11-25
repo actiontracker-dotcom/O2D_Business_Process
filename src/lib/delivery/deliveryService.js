@@ -16,15 +16,22 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializeDelivery(row, lifecycleMap, customerMap) {
+function serializeDelivery(row, lifecycleMap, customerMap, dispatchMap) {
   const orderId = parseText(row['Order ID'] || row['order id']);
+  const dispatchId = parseText(row['Dispatch ID'] || row['dispatch id']);
+  const dispatchInfo = dispatchId ? dispatchMap?.get(dispatchId) : null;
+
   return {
     deliveryId: parseText(row['Delivery ID'] || row['delivery id']),
     orderId,
-    dispatchId: parseText(row['Dispatch ID'] || row['dispatch id']),
+    dispatchId,
     customerId: parseText(row['Customer ID'] || row['customer id']),
     customerName: parseText(row['Customer Name'] || row['customer name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
     deliveryDate: normalizeExcelDate(row['Delivery Date'] || row['delivery date']) || parseText(row['Delivery Date'] || row['delivery date']) || '',
+    transporter: parseText(row['Transporter'] || row['transporter']) || dispatchInfo?.transporter || '',
+    vehicleNumber: parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No'] || row['vehicle no']) || dispatchInfo?.vehicleNumber || '',
+    lrNumber: parseText(row['LR Number'] || row['lr number'] || row['LR No'] || row['lr no']) || dispatchInfo?.lrNumber || '',
+    address: parseText(row['Address'] || row['address'] || row['Dispatch Address'] || row['dispatch address']) || dispatchInfo?.dispatchAddress || '',
     receivedBy: parseText(row['Received By'] || row['received by']),
     receiverContact: parseText(row['Receiver Contact'] || row['receiver contact']),
     podNumber: parseText(row['POD Number'] || row['pod number'] || row['POD No']),
@@ -36,6 +43,28 @@ function serializeDelivery(row, lifecycleMap, customerMap) {
     orderLifecycle: orderId ? (lifecycleMap?.get(orderId) || undefined) : undefined,
     __rowIndex: row.__rowIndex,
   };
+}
+
+async function buildDispatchMap(dispatchIds, options = {}) {
+  const dispatchMap = new Map();
+  const ids = [...new Set((dispatchIds || []).filter(Boolean))];
+  if (ids.length === 0) return dispatchMap;
+  try {
+    const rows = await getRows(SHEET_NAMES.DISPATCH, options);
+    const wanted = new Set(ids);
+    for (const rowObj of rows) {
+      const did = parseText(rowObj['Dispatch ID'] || rowObj['dispatch id']);
+      if (did && wanted.has(did)) {
+        dispatchMap.set(did, {
+          transporter: parseText(rowObj['Transporter'] || rowObj['transporter']),
+          vehicleNumber: parseText(rowObj['Vehicle Number'] || rowObj['vehicle number'] || rowObj['Vehicle No'] || rowObj['vehicle no']),
+          lrNumber: parseText(rowObj['LR Number'] || rowObj['lr number'] || rowObj['LR No'] || rowObj['lr no']),
+          dispatchAddress: parseText(rowObj['Dispatch Address'] || rowObj['dispatch address'] || rowObj['Address'] || rowObj['address']),
+        });
+      }
+    }
+  } catch { /* omit */ }
+  return dispatchMap;
 }
 
 async function buildLifecycleMap(orderIds, options = {}) {
@@ -172,6 +201,11 @@ export async function getDeliveries({ status, orderId, dispatchId, forceRefresh 
     { forceRefresh }
   );
 
+  const dispatchMap = await buildDispatchMap(
+    list.map((r) => parseText(r['Dispatch ID'] || r['dispatch id'])),
+    { forceRefresh }
+  );
+
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active delivery' || wanted === 'delivery') {
@@ -198,7 +232,7 @@ export async function getDeliveries({ status, orderId, dispatchId, forceRefresh 
     }
   }
 
-  return list.map((row) => serializeDelivery(row, lifecycleMap, customerMap));
+  return list.map((row) => serializeDelivery(row, lifecycleMap, customerMap, dispatchMap));
 }
 
 export async function getDeliveriesPage({ status, search, customer, deliveryStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
@@ -216,6 +250,10 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
             dlv.dispatchId,
             dlv.customerId,
             dlv.customerName,
+            dlv.transporter,
+            dlv.vehicleNumber,
+            dlv.lrNumber,
+            dlv.address,
             dlv.receivedBy,
             dlv.receiverContact,
             dlv.podNumber,
