@@ -34,6 +34,7 @@ export const LIFECYCLE = {
   PAYMENT: 'Payment',
   DISPATCH: 'Dispatch',
   DELIVERY: 'Delivery',
+  PARTIALLY_DELIVERED: 'Partially Delivered',
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
   // Legacy terminal kept for existing data / Close Order flow
@@ -70,6 +71,7 @@ export const LIFECYCLE_TABS = [
   LIFECYCLE.PAYMENT,
   LIFECYCLE.DISPATCH,
   LIFECYCLE.DELIVERY,
+  LIFECYCLE.PARTIALLY_DELIVERED,
   LIFECYCLE.DELIVERED,
   LIFECYCLE.CANCELLED,
   LIFECYCLE.CLOSED,
@@ -85,6 +87,7 @@ export const LIFECYCLE_BADGE_CLASS = {
   [LIFECYCLE.PAYMENT]: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
   [LIFECYCLE.DISPATCH]: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
   [LIFECYCLE.DELIVERY]: 'bg-teal-50 text-teal-700 ring-teal-200',
+  [LIFECYCLE.PARTIALLY_DELIVERED]: 'bg-purple-100 text-purple-800 ring-purple-300',
   [LIFECYCLE.DELIVERED]: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
   [LIFECYCLE.CANCELLED]: 'bg-rose-50 text-rose-700 ring-rose-200',
   [LIFECYCLE.CLOSED]: 'bg-slate-100 text-slate-600 ring-slate-300',
@@ -195,11 +198,21 @@ const FORWARD_TRANSITIONS = {
   ]),
   [LIFECYCLE.DISPATCH]: new Set([
     LIFECYCLE.DELIVERY,
+    LIFECYCLE.PARTIALLY_DELIVERED,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.DELIVERY]: new Set([
+    LIFECYCLE.PARTIALLY_DELIVERED,
     LIFECYCLE.DELIVERED,
-    // Partial batch complete with remaining work — re-enter order side
+    LIFECYCLE.DISPATCH,
+    LIFECYCLE.MATERIAL_REQUIRED,
+    LIFECYCLE.PROCESSING,
+    LIFECYCLE.CANCELLED,
+  ]),
+  [LIFECYCLE.PARTIALLY_DELIVERED]: new Set([
+    LIFECYCLE.DISPATCH,
+    LIFECYCLE.DELIVERY,
+    LIFECYCLE.DELIVERED,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.CANCELLED,

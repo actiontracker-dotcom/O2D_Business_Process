@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
-  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, X, ExternalLink
+  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, X, ExternalLink, AlertTriangle, ArrowRightLeft
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
 import { TableSkeleton } from '@/components/ui/States';
@@ -17,6 +17,7 @@ import {
   LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES
 } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
+import TransferReservationModal from './TransferReservationModal';
 
 const FULFILLMENT_BADGE = {
   'Full Stock': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -48,6 +49,8 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [invoiceWarningModal, setInvoiceWarningModal] = useState(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [selectedTransferItem, setSelectedTransferItem] = useState(null);
 
   // Modal Dialog States
   const [showSendToPaymentModal, setShowSendToPaymentModal] = useState(false);
@@ -584,6 +587,110 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 </div>
               </div>
             )}
+
+            {/* Stock Availability Headline Banner */}
+            {(() => {
+              const stockTransferItems = items.filter((i) => i.stockStatus === 'Stock Transfer Required');
+              const stockNotAvailableItems = items.filter((i) => i.stockStatus === 'Stock Not Available');
+              const stockCheckPendingItems = items.filter((i) => i.stockStatus === 'Stock Check Pending');
+
+              if (stockTransferItems.length > 0) {
+                return (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm dark:border-amber-800/80 dark:bg-amber-950/40 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 bg-amber-100 rounded-lg text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 shrink-0 mt-0.5">
+                          <AlertTriangle className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-amber-900 dark:text-amber-100 flex items-center gap-2">
+                            <span>STOCK TRANSFER REQUIRED</span>
+                            <span className="text-xs font-normal text-amber-700 dark:text-amber-300">
+                              ({stockTransferItems.length} product(s) reserved for other orders)
+                            </span>
+                          </h3>
+                          <p className="text-xs text-amber-800 dark:text-amber-200 mt-1">
+                            This product is currently available in inventory but the available stock has already been reserved for another order.
+                            Stock will become available for this order only after the required stock is transferred or authorized allocation is completed.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setSelectedTransferItem(stockTransferItems[0]);
+                          setTransferModalOpen(true);
+                        }}
+                        className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5 shrink-0"
+                      >
+                        <ArrowRightLeft className="w-4 h-4" />
+                        <span>Transfer Reserved Stock</span>
+                      </button>
+                    </div>
+
+                    <div className="divide-y divide-amber-200/60 dark:divide-amber-800/60 pt-1">
+                      {stockTransferItems.map((item) => (
+                        <div key={item.orderItemId || item.partNo} className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div>
+                            <span className="font-mono font-bold text-amber-950 dark:text-amber-100">{item.partNo}</span>
+                            <span className="text-amber-800 dark:text-amber-300 ml-2">{item.description || '—'}</span>
+                          </div>
+                          <div className="flex items-center gap-4 text-xs font-medium text-amber-900 dark:text-amber-200">
+                            <span>Required Qty: <b>{item.requiredQty || item.orderedQty}</b></span>
+                            <span>Physical Stock: <b>{item.physicalStock}</b></span>
+                            <span>Reserved for Other Orders: <b className="text-amber-700 dark:text-amber-400">{item.reservedOtherOrders}</b></span>
+                            <span>Free Stock: <b>{item.freeStock}</b></span>
+                            <span>Shortage Qty: <b className="text-rose-700 dark:text-rose-400">{item.shortQty}</b></span>
+                            <button
+                              onClick={() => {
+                                setSelectedTransferItem(item);
+                                setTransferModalOpen(true);
+                              }}
+                              className="text-amber-700 hover:text-amber-900 dark:hover:text-amber-100 underline font-semibold text-[11px]"
+                            >
+                              Transfer Stock
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (stockNotAvailableItems.length > 0) {
+                return (
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 shadow-sm dark:border-rose-900 dark:bg-rose-950/40 text-xs flex items-center gap-3">
+                    <div className="p-2 bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 rounded-lg shrink-0">
+                      <XCircle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-rose-900 dark:text-rose-200">Stock Not Available</h3>
+                      <p className="text-rose-700 dark:text-rose-300 mt-0.5">
+                        Required inventory quantity for {stockNotAvailableItems.length} product(s) is physically unavailable in the warehouse. Material Request required for procurement.
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (stockCheckPendingItems.length > 0) {
+                return (
+                  <div className="rounded-xl border border-slate-300 bg-slate-50 p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 text-xs flex items-center gap-3">
+                    <div className="p-2 bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 rounded-lg shrink-0">
+                      <RefreshCw className="w-5 h-5 animate-spin" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-900 dark:text-slate-100">Stock Check Pending</h3>
+                      <p className="text-slate-600 dark:text-slate-400 mt-0.5">
+                        Stock allocation for this order is currently pending verification.
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+
+              return null;
+            })()}
 
             {/* Order Items Table */}
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
@@ -1665,6 +1772,15 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
           </div>
         </div>
       )}
+
+      {/* Transfer Reservation Modal */}
+      <TransferReservationModal
+        isOpen={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        onSuccess={loadAllData}
+        initialDestId={orderId}
+        initialPartNo={selectedTransferItem?.partNo || ''}
+      />
     </div>
   );
 }

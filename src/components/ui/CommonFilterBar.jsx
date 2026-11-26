@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Search, RefreshCw, X, Filter, Calendar } from 'lucide-react';
+import { Search, RefreshCw, X, Filter, Calendar, AlertCircle, Layers, CheckCircle2 } from 'lucide-react';
 import { DATE_PRESET_OPTIONS } from '@/lib/utils/datePresets';
 import { cn } from '@/lib/utils/cn';
 
@@ -21,6 +21,10 @@ export default function CommonFilterBar({
   onRefresh,
   loading = false,
   stageTitle = '',
+  quickFilter = 'all',
+  onQuickFilterChange = null,
+  materialRequiredActive = false,
+  onMaterialRequiredToggle = null,
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
 
@@ -78,11 +82,57 @@ export default function CommonFilterBar({
             )}
           </button>
 
-          {/* Optional Stage Badge */}
-          {stageTitle && (
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700 hidden sm:inline-flex">
-              {stageTitle}
-            </span>
+          {/* Quick Filter Buttons: All | Available | Material Required */}
+          {onQuickFilterChange && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* All Button */}
+              <button
+                type="button"
+                onClick={() => onQuickFilterChange('all')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition-all duration-150 cursor-pointer',
+                  quickFilter === 'all'
+                    ? 'bg-slate-900 text-white ring-2 ring-slate-900/30 font-bold dark:bg-slate-100 dark:text-slate-900'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                )}
+                title="View all orders"
+              >
+                <Layers size={14} className={quickFilter === 'all' ? 'text-white dark:text-slate-900' : 'text-slate-500 dark:text-slate-400'} />
+                <span>All</span>
+              </button>
+
+              {/* Available Button */}
+              <button
+                type="button"
+                onClick={() => onQuickFilterChange('available')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition-all duration-150 cursor-pointer',
+                  quickFilter === 'available'
+                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-600/30 font-bold'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                )}
+                title="View only orders where material is available"
+              >
+                <CheckCircle2 size={14} className={quickFilter === 'available' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'} />
+                <span>Available</span>
+              </button>
+
+              {/* Material Required Button */}
+              <button
+                type="button"
+                onClick={() => onQuickFilterChange('materialRequired')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm transition-all duration-150 cursor-pointer',
+                  quickFilter === 'materialRequired'
+                    ? 'bg-rose-600 text-white ring-2 ring-rose-600/30 font-bold'
+                    : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                )}
+                title="View only orders requiring material shortage"
+              >
+                <AlertCircle size={14} className={quickFilter === 'materialRequired' ? 'text-white' : 'text-rose-600 dark:text-rose-400'} />
+                <span>Material Required</span>
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, RefreshCw, AlertCircle, PackageCheck, CheckCircle2, FileCheck, XCircle, X } from 'lucide-react';
+import { ArrowLeft, PackageCheck, CheckCircle2, AlertCircle, XCircle, X } from 'lucide-react';
 import { TableSkeleton } from '@/components/ui/States';
 import { formatCurrency } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -34,6 +34,7 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
     podFile: '',
     remark: '',
   });
+  const [itemDeliveredQtys, setItemDeliveredQtys] = useState({});
 
   const delivery = deliveryDetail?.delivery || deliveryDetail;
   const items = deliveryDetail?.items || [];
@@ -94,6 +95,15 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
       podFile: delivery?.podFile || '',
       remark: delivery?.deliveryRemark || '',
     });
+
+    const initialQtys = {};
+    items.forEach((item) => {
+      const dispatched = item.dispatchedQty || 0;
+      const delivered = item.deliveredQty || 0;
+      initialQtys[item.orderItemId || item.partNo] = Math.max(dispatched - delivered, 0);
+    });
+    setItemDeliveredQtys(initialQtys);
+
     setShowCompleteDeliveryModal(true);
   };
 
@@ -105,6 +115,16 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
     setActionMessage('');
     try {
       const verifier = sessionUser?.user?.fullName || sessionUser?.user?.username || 'Admin';
+
+      const deliveryItems = items.map((item) => ({
+        orderItemId: item.orderItemId,
+        partNo: item.partNo,
+        deliveredQty: Number(
+          itemDeliveredQtys[item.orderItemId || item.partNo] ??
+            Math.max((item.dispatchedQty || 0) - (item.deliveredQty || 0), 0)
+        ),
+      }));
+
       const res = await fetch(`/api/delivery/${deliveryId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -117,13 +137,14 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
             'POD File': deliveryForm.podFile || delivery?.podFile || '',
             'Verified By': verifier,
             'Delivery Remark': deliveryForm.remark || delivery?.deliveryRemark || '',
+            items: deliveryItems,
           },
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to complete delivery');
 
-      setActionMessage(`Delivery ${deliveryId} completed successfully by ${verifier}. Order marked as Delivered.`);
+      setActionMessage(`Delivery ${deliveryId} completed successfully by ${verifier}. Order status updated.`);
       setShowCompleteDeliveryModal(false);
       loadData();
     } catch (err) {
@@ -177,7 +198,7 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
               disabled={actionLoading}
               className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition-colors"
             >
-              <PackageCheck size={15} /> Complete Delivery & Mark Delivered
+              <PackageCheck size={15} /> Complete Delivery
             </button>
           )}
         </div>
@@ -301,9 +322,9 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
       {/* MODAL: Complete Delivery */}
       {showCompleteDeliveryModal && delivery && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="relative w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4">
+          <div className="relative w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Complete Delivery & Mark Delivered</h3>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">Complete Delivery</h3>
               <button type="button" onClick={() => setShowCompleteDeliveryModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"><X size={18} /></button>
             </div>
             <form onSubmit={handleCompleteDeliverySubmit} className="space-y-4 text-xs">
@@ -311,6 +332,52 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
                 <p className="font-semibold text-teal-900 dark:text-teal-300">Delivery ID: {deliveryId}</p>
                 <p className="text-slate-600 dark:text-slate-400">Dispatch ID: <b className="text-slate-900 dark:text-slate-100">{delivery.dispatchId}</b></p>
               </div>
+
+              {items.length > 0 && (
+                <div className="space-y-1.5 border-t border-b border-slate-100 py-3 dark:border-slate-800">
+                  <label className="block font-semibold text-slate-800 dark:text-slate-200">Product-Wise Delivered Quantity</label>
+                  <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        <tr>
+                          <th className="p-2">Part No</th>
+                          <th className="p-2 text-right">Dispatched</th>
+                          <th className="p-2 text-right">Delivered</th>
+                          <th className="p-2 text-right">Deliver Qty</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {items.map((item) => {
+                          const key = item.orderItemId || item.partNo;
+                          const dispatched = item.dispatchedQty || 0;
+                          const delivered = item.deliveredQty || 0;
+                          const maxDeliverable = Math.max(dispatched - delivered, 0);
+                          return (
+                            <tr key={key}>
+                              <td className="p-2 font-mono font-medium text-slate-800 dark:text-slate-200">{item.partNo}</td>
+                              <td className="p-2 text-right font-semibold text-blue-600 dark:text-blue-400">{dispatched}</td>
+                              <td className="p-2 text-right font-semibold text-slate-600 dark:text-slate-400">{delivered}</td>
+                              <td className="p-2 text-right">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={maxDeliverable}
+                                  value={itemDeliveredQtys[key] ?? maxDeliverable}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, Math.min(Number(e.target.value) || 0, maxDeliverable));
+                                    setItemDeliveredQtys((prev) => ({ ...prev, [key]: val }));
+                                  }}
+                                  className="w-16 rounded border border-slate-300 p-1 text-right font-bold text-emerald-700 dark:bg-slate-800 dark:border-slate-700 dark:text-emerald-400"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Received By (Customer Contact)</label>
@@ -380,7 +447,7 @@ export default function DeliveryDetailPageClient({ deliveryId, titlePrefix = 'De
                   disabled={actionLoading}
                   className="rounded-lg bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {actionLoading ? 'Completing...' : 'Complete Delivery & Mark Delivered'}
+                  {actionLoading ? 'Completing...' : 'Complete Delivery'}
                 </button>
               </div>
             </form>

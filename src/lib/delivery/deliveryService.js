@@ -605,7 +605,7 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
   const wasCompleted = ['completed', 'verified'].includes(String(oldStatus).toLowerCase());
   const wasCancelled = String(oldStatus).toLowerCase() === 'cancelled';
 
-  // Completing delivery: Delivery Status = Completed AND Order → Delivered.
+  // Completing delivery: Delivery Status = Completed AND Order → Delivered or Partially Delivered.
   if (completing && !wasCancelled) {
     const rowObj = {};
     headerIndex.forEach(({ colIndex, original }) => {
@@ -616,53 +616,75 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
 
     if (!wasCompleted && orderId && dispatchId) {
       try {
-        const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
-        const dRow = dispatchRows.find((r) => parseText(r['Dispatch ID'] || r['dispatch id']) === dispatchId);
-        const deliveryQty = dRow ? parseNumberOrZero(dRow['Dispatch Qty'] || dRow['dispatch qty']) : 0;
-        if (deliveryQty > 0) {
-          const items = await getOrderItems(orderId);
-          let remaining = deliveryQty;
-          const qtyUpdates = [];
-          for (const item of items) {
-            if (remaining <= 0) break;
-            const ordered = item.requiredQty || item.orderedQty || 0;
-            const already = item.deliveredQty || 0;
-            const maxForItem = Math.max(ordered - already, 0);
-            const add = Math.min(remaining, maxForItem);
-            if (add > 0) {
-              qtyUpdates.push({
-                rowIndex: item.__rowIndex,
-                values: { 'Delivered Qty': already + add },
-                expectedId: item.orderItemId,
-              });
-              remaining -= add;
+        const { getOrderDispatchSummary } = await import('@/lib/dispatch/dispatchService');
+        const items = await getOrderItems(orderId);
+
+        let deliveryItems = updates.items || [];
+        if (!Array.isArray(deliveryItems) || deliveryItems.length === 0) {
+          const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
+          const dRow = dispatchRows.find((r) => parseText(r['Dispatch ID'] || r['dispatch id']) === dispatchId);
+          const deliveryQty = dRow ? parseNumberOrZero(dRow['Dispatch Qty'] || dRow['dispatch qty']) : 0;
+          if (deliveryQty > 0) {
+            let remaining = deliveryQty;
+            for (const item of items) {
+              if (remaining <= 0) break;
+              const ordered = item.requiredQty || item.orderedQty || 0;
+              const already = item.deliveredQty || 0;
+              const maxForItem = Math.max(ordered - already, 0);
+              const add = Math.min(remaining, maxForItem);
+              if (add > 0) {
+                deliveryItems.push({
+                  orderItemId: item.orderItemId,
+                  partNo: item.partNo,
+                  deliveredQty: add,
+                });
+                remaining -= add;
+              }
             }
           }
-          if (qtyUpdates.length > 0) {
-            await updateRows(SHEET_NAMES.ORDER_ITEMS, qtyUpdates, { expectedIdColumn: 'Order Item ID' });
+        }
+
+        const qtyUpdates = [];
+        for (const delItem of deliveryItems) {
+          const itemQty = parseNumberOrZero(delItem.deliveredQty);
+          if (itemQty <= 0) continue;
+
+          const existingItem = items.find(
+            (i) => i.orderItemId === delItem.orderItemId || i.partNo === delItem.partNo
+          );
+          if (existingItem) {
+            qtyUpdates.push({
+              rowIndex: existingItem.__rowIndex,
+              values: { 'Delivered Qty': (existingItem.deliveredQty || 0) + itemQty },
+              expectedId: existingItem.orderItemId,
+            });
           }
         }
-      } catch (err) {
-        console.warn('[delivery] Could not update Delivered Qty:', err.message);
-      }
-    }
 
-    if (orderId) {
-      let life;
-      try {
-        life = await setOrderLifecycle(orderId, LIFECYCLE.DELIVERED, user, { force: true });
-      } catch (err) {
-        life = { success: false, error: err.message };
-      }
+        if (qtyUpdates.length > 0) {
+          await updateRows(SHEET_NAMES.ORDER_ITEMS, qtyUpdates, { expectedIdColumn: 'Order Item ID' });
+        }
 
-      invalidateAllSheetsCache();
+        const summary = await getOrderDispatchSummary(orderId);
+        let targetStatus = LIFECYCLE.PARTIALLY_DELIVERED;
 
-      if (!life || !life.success) {
-        const reason = (life && life.error) || 'unknown error';
+        if (summary.totalDelivered >= summary.totalOrdered && summary.totalOrdered > 0) {
+          targetStatus = LIFECYCLE.DELIVERED;
+        } else if (summary.totalDelivered > 0) {
+          targetStatus = LIFECYCLE.PARTIALLY_DELIVERED;
+        } else if (summary.totalDispatched >= summary.totalOrdered) {
+          targetStatus = LIFECYCLE.DELIVERY;
+        } else {
+          targetStatus = LIFECYCLE.DISPATCH;
+        }
+
+        await setOrderLifecycle(orderId, targetStatus, user, { force: true });
+        invalidateAllSheetsCache();
+
         logActivity({
           type: 'Delivery Completed',
           user,
-          message: `Delivery ${deliveryId} set Completed, but Order ${orderId} lifecycle update FAILED: ${reason}`,
+          message: `Delivery ${deliveryId} completed — Order ${orderId} → ${targetStatus}`,
           meta: {
             entityType: 'Delivery',
             department: 'Delivery',
@@ -670,31 +692,7 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
             orderId,
             oldStatus,
             newStatus: String(newStatus),
-            error: reason,
-          },
-        });
-        return {
-          success: false,
-          error: `Delivery status was updated to ${newStatus}, but Order lifecycle update failed: ${reason}`,
-          deliveryId,
-          deliveryStatus: String(newStatus),
-          orderLifecycleFailed: true,
-        };
-      }
-
-      if (!(wasCompleted && life.changed === false)) {
-        logActivity({
-          type: 'Delivery Completed',
-          user,
-          message: `Delivery ${deliveryId} completed — Order ${orderId} → Delivered`,
-          meta: {
-            entityType: 'Delivery',
-            department: 'Delivery',
-            entityId: deliveryId,
-            orderId,
-            oldStatus,
-            newStatus: String(newStatus),
-            orderLifecycle: life.status,
+            orderLifecycle: targetStatus,
           },
         });
 
@@ -702,23 +700,25 @@ export async function updateDelivery(deliveryId, updates, user = 'System') {
           event: EMAIL_EVENTS.ORDER_DELIVERED,
           orderId,
           previousStage: 'Delivery',
-          newStage: life.status || 'Delivered',
+          newStage: targetStatus,
           recordData: {
             id: deliveryId,
-            orderStatus: life.status || 'Delivered',
+            orderStatus: targetStatus,
           },
           extraDetails: { user, recordId: deliveryId },
         });
-      }
 
-      return {
-        success: true,
-        deliveryId,
-        deliveryStatus: String(newStatus),
-        orderLifecycle: life.status,
-        orderId,
-        alreadyCompleted: wasCompleted,
-      };
+        return {
+          success: true,
+          deliveryId,
+          deliveryStatus: String(newStatus),
+          orderLifecycle: targetStatus,
+          orderId,
+          alreadyCompleted: wasCompleted,
+        };
+      } catch (err) {
+        console.warn('[delivery] Could not update Delivered Qty & lifecycle:', err.message);
+      }
     }
   }
 

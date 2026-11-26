@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   RefreshCw, PackageCheck, XCircle, FileText, CheckCircle2,
   Calendar, Building2, User, Search, Filter, X, ArrowRight,
-  TrendingUp, Layers, HelpCircle
+  TrendingUp, Layers, HelpCircle, AlertCircle, ShoppingBag, Truck, CreditCard
 } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
@@ -17,7 +17,18 @@ import { cn } from '@/lib/utils/cn';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
-const STATUS_TABS = ['All Orders', 'Delivered', 'Cancelled'];
+const STATUS_TABS = [
+  'All Orders',
+  'Processing',
+  'Material Required',
+  'Invoice',
+  'Payment',
+  'Dispatch',
+  'Delivery',
+  'Delivered',
+  'Cancelled',
+  'Closed',
+];
 
 function statusBadgeClass(status) {
   return LIFECYCLE_BADGE_CLASS[status] || 'bg-slate-100 text-slate-600 ring-slate-200';
@@ -26,7 +37,7 @@ function statusBadgeClass(status) {
 export default function AllOrdersPageClient() {
   const router = useRouter();
   const [orders, setOrders] = useState(null);
-  const [archiveSummary, setArchiveSummary] = useState(null);
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('All Orders');
@@ -38,10 +49,11 @@ export default function AllOrdersPageClient() {
   const debouncedSearch = useDebouncedValue(search, 350);
   const [customer, setCustomer] = useState('');
   const [division, setDivision] = useState('');
-  const [finalStatus, setFinalStatus] = useState('');
+  const [orderStatus, setOrderStatus] = useState('');
   const [dateRange, setDateRange] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [quickFilter, setQuickFilter] = useState('all');
   const [filterOptions, setFilterOptions] = useState({ customers: [], divisions: [] });
 
   // Restore filter state from sessionStorage on mount
@@ -53,7 +65,7 @@ export default function AllOrdersPageClient() {
         if (parsed.search !== undefined) setSearch(parsed.search);
         if (parsed.customer !== undefined) setCustomer(parsed.customer);
         if (parsed.division !== undefined) setDivision(parsed.division);
-        if (parsed.finalStatus !== undefined) setFinalStatus(parsed.finalStatus);
+        if (parsed.orderStatus !== undefined) setOrderStatus(parsed.orderStatus);
         if (parsed.dateRange !== undefined) setDateRange(parsed.dateRange);
         if (parsed.dateFrom !== undefined) setDateFrom(parsed.dateFrom);
         if (parsed.dateTo !== undefined) setDateTo(parsed.dateTo);
@@ -63,7 +75,7 @@ export default function AllOrdersPageClient() {
     } catch (_) {}
   }, []);
 
-  const navigateToArchiveDetail = (orderId) => {
+  const navigateToOrderDetail = (orderId) => {
     try {
       sessionStorage.setItem('O2D_STATE_allOrders', JSON.stringify({
         page,
@@ -71,39 +83,36 @@ export default function AllOrdersPageClient() {
         search,
         customer,
         division,
-        finalStatus,
+        orderStatus,
         dateRange,
         dateFrom,
         dateTo,
       }));
     } catch (_) {}
-    router.push(`/orders/all/${orderId}`);
+    router.push(`/orders/${orderId}`);
   };
 
-  const filtersRef = useRef({ search: debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo });
-  filtersRef.current = { search: debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo };
+  const filtersRef = useRef({ search: debouncedSearch, customer, division, orderStatus, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search: debouncedSearch, customer, division, orderStatus, dateRange, dateFrom, dateTo };
 
   const seqRef = useRef(0);
 
-  const loadArchiveOrders = useCallback(async (pageNum = 1, tab = activeTab) => {
+  const loadAllOrders = useCallback(async (pageNum = 1, tab = activeTab) => {
     const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const { search: fSearch, customer: fCustomer, division: fDivision, finalStatus: fFinalStatus, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
+      const { search: fSearch, customer: fCustomer, division: fDivision, orderStatus: fOrderStatus, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(pageNum), limit: '20' });
 
-      // All orders archive mode
-      params.set('status', 'archive');
-
-      if (tab === 'Delivered') {
-        params.set('orderStatus', 'Delivered');
-      } else if (tab === 'Cancelled') {
-        params.set('orderStatus', 'Cancelled');
-      } else if (fFinalStatus) {
-        params.set('orderStatus', fFinalStatus);
+      // If activeTab is 'All Orders', pass status=all to fetch ALL orders across ALL stages.
+      if (tab === 'All Orders') {
+        params.set('status', 'all');
+      } else {
+        params.set('status', tab);
       }
 
+      if (fOrderStatus) params.set('orderStatus', fOrderStatus);
       if (fSearch) params.set('search', fSearch);
       if (fCustomer) params.set('customer', fCustomer);
       if (fDivision) params.set('division', fDivision);
@@ -113,14 +122,12 @@ export default function AllOrdersPageClient() {
 
       const res = await fetch(`/api/orders?${params.toString()}`);
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load archived orders');
+      if (!res.ok) throw new Error(json.error || 'Failed to load all orders');
       if (seq !== seqRef.current) return;
 
       setOrders(json.data || []);
       setPagination(json.pagination || null);
-      if (json.summary) {
-        setArchiveSummary(json.summary);
-      }
+      if (json.summary) setSummary(json.summary);
       if (json.filterOptions) {
         setFilterOptions({
           customers: json.filterOptions.customers || [],
@@ -136,8 +143,8 @@ export default function AllOrdersPageClient() {
   }, [activeTab]);
 
   useEffect(() => {
-    loadArchiveOrders(page, activeTab);
-  }, [loadArchiveOrders, page, activeTab, debouncedSearch, customer, division, finalStatus, dateRange, dateFrom, dateTo]);
+    loadAllOrders(page, activeTab);
+  }, [loadAllOrders, page, activeTab, debouncedSearch, customer, division, orderStatus, dateRange, dateFrom, dateTo]);
 
   const handleTabChange = (tab) => {
     setActiveTab(tab);
@@ -160,130 +167,102 @@ export default function AllOrdersPageClient() {
     setPage(1);
   };
 
+  const handleQuickFilterChange = (filterKey) => {
+    setQuickFilter(filterKey);
+    setPage(1);
+    if (filterKey === 'materialRequired') {
+      loadAllOrders(1, 'Material Required');
+    } else if (filterKey === 'available') {
+      loadAllOrders(1, 'Material Available');
+    } else {
+      loadAllOrders(1, 'All Orders');
+    }
+  };
+
   const handleClearFilters = () => {
     setSearch('');
     setCustomer('');
     setDivision('');
-    setFinalStatus('');
+    setOrderStatus('');
     setDateRange('All');
     setDateFrom('');
     setDateTo('');
+    setQuickFilter('all');
     setPage(1);
   };
 
-  // KPI aggregates from API response (calculated across all archived DB records)
-  const totalCount = archiveSummary?.totalCount ?? (pagination?.total || orders?.length || 0);
-  const deliveredCount = archiveSummary?.deliveredCount ?? (orders ? orders.filter((o) => o.orderStatus === 'Delivered' || o.orderStatus === 'Closed').length : 0);
-  const cancelledCount = archiveSummary?.cancelledCount ?? (orders ? orders.filter((o) => o.orderStatus === 'Cancelled').length : 0);
-  const totalValue = archiveSummary?.totalArchivedValue ?? (orders ? orders.reduce((sum, o) => sum + (o.totalOrderAmount || o.orderValue || 0), 0) : 0);
+  // KPI aggregates from API response
+  const totalCount = summary?.totalCount ?? (pagination?.total || orders?.length || 0);
+  const shortageCount = summary?.shortageCount ?? (orders ? orders.filter((o) => o.hasShortage).length : 0);
+  const deliveredCount = summary?.deliveredCount ?? (orders ? orders.filter((o) => o.orderStatus === 'Delivered' || o.orderStatus === 'Closed').length : 0);
+  const totalValue = summary?.totalValue ?? summary?.totalArchivedValue ?? (orders ? orders.reduce((sum, o) => sum + (o.totalOrderAmount || o.orderValue || 0), 0) : 0);
 
   return (
     <div className="space-y-6 pb-12">
       {/* Header & Title */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">All Orders History</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Complete historical record of every order across all lifecycle stages with full Material Request history.
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">All Orders</h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Unified Master Listing of every unique order across all lifecycle stages with real-time Material Availability tracking.
           </p>
         </div>
       </div>
 
-      {/* KPI Cards */}
+      {/* KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Total Archived Orders</p>
-            <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Unique Orders</p>
+            <div className="rounded-lg bg-blue-50 p-2 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400">
               <Layers size={18} />
             </div>
           </div>
-          <p className="mt-2 text-2xl font-bold text-slate-900">{formatNumber(totalCount)}</p>
-          <p className="mt-1 text-[11px] text-slate-400">Delivered & Cancelled records</p>
+          <p className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100">{formatNumber(totalCount)}</p>
+          <p className="mt-1 text-[11px] text-slate-400">Master Order Database</p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 shadow-sm dark:border-rose-900/60 dark:bg-rose-950/30">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Delivered Orders</p>
-            <div className="rounded-lg bg-emerald-50 p-2 text-emerald-600">
+            <p className="text-xs font-medium text-rose-800 dark:text-rose-300 font-semibold">Material Shortage Orders</p>
+            <div className="rounded-lg bg-rose-100 p-2 text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
+              <AlertCircle size={18} />
+            </div>
+          </div>
+          <p className="mt-2 text-2xl font-bold text-rose-800 dark:text-rose-200">{formatNumber(shortageCount)}</p>
+          <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-300 font-medium">Requires stock transfer or procurement</p>
+        </div>
+
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm dark:border-emerald-900/60 dark:bg-emerald-950/30">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300 font-semibold">Delivered Orders</p>
+            <div className="rounded-lg bg-emerald-100 p-2 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
               <PackageCheck size={18} />
             </div>
           </div>
-          <p className="mt-2 text-2xl font-bold text-emerald-700">{formatNumber(deliveredCount)}</p>
-          <p className="mt-1 text-[11px] text-emerald-600 font-medium">Successfully completed</p>
+          <p className="mt-2 text-2xl font-bold text-emerald-800 dark:text-emerald-200">{formatNumber(deliveredCount)}</p>
+          <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">Completed delivery cycle</p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-sm dark:border-indigo-900/60 dark:bg-indigo-950/30">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Cancelled Orders</p>
-            <div className="rounded-lg bg-rose-50 p-2 text-rose-600">
-              <XCircle size={18} />
-            </div>
-          </div>
-          <p className="mt-2 text-2xl font-bold text-rose-700">{formatNumber(cancelledCount)}</p>
-          <p className="mt-1 text-[11px] text-rose-600 font-medium">Cancelled at any stage</p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">Total Archived Value</p>
-            <div className="rounded-lg bg-indigo-50 p-2 text-indigo-600">
+            <p className="text-xs font-medium text-indigo-800 dark:text-indigo-300 font-semibold">Total Cumulative Value</p>
+            <div className="rounded-lg bg-indigo-100 p-2 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
               <TrendingUp size={18} />
             </div>
           </div>
-          <p className="mt-2 text-2xl font-bold text-indigo-900">{formatCurrency(totalValue)}</p>
-          <p className="mt-1 text-[11px] text-slate-400">Cumulative order value</p>
+          <p className="mt-2 text-2xl font-bold text-indigo-900 dark:text-indigo-100">{formatCurrency(totalValue)}</p>
+          <p className="mt-1 text-[11px] text-indigo-700 dark:text-indigo-300">Cumulative order value</p>
         </div>
-      </div>
-
-      {/* Tabs with Counts */}
-      <div className="border-b border-slate-200">
-        <nav className="-mb-px flex space-x-4 overflow-x-auto">
-          {STATUS_TABS.map((tab) => {
-            const active = activeTab === tab;
-            const count = tab === 'All Orders'
-              ? archiveSummary?.totalCount
-              : tab === 'Delivered'
-                ? archiveSummary?.deliveredCount
-                : tab === 'Cancelled'
-                  ? archiveSummary?.cancelledCount
-                  : null;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => handleTabChange(tab)}
-                className={cn(
-                  'flex items-center gap-2 whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors cursor-pointer',
-                  active
-                    ? 'border-blue-600 text-blue-600 font-semibold'
-                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-                )}
-              >
-                <span>{tab}</span>
-                {count !== undefined && count !== null && (
-                  <span
-                    className={cn(
-                      'inline-flex items-center justify-center rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset',
-                      active
-                        ? 'bg-blue-100 text-blue-700 ring-blue-300'
-                        : 'bg-slate-100 text-slate-600 ring-slate-200'
-                    )}
-                  >
-                    {formatNumber(count)}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
       </div>
 
       {/* Filter Bar */}
       <CommonFilterBar
+        quickFilter={quickFilter}
+        onQuickFilterChange={handleQuickFilterChange}
         search={search}
         onSearchChange={(v) => { setSearch(v); setPage(1); }}
-        searchPlaceholder="Search by Order ID, Customer, Division, Part..."
+        searchPlaceholder="Search by Order ID, Customer, PO, Sales Person..."
         customer={customer}
         onCustomerChange={(v) => { setCustomer(v); setPage(1); }}
         customerOptions={filterOptions.customers}
@@ -301,82 +280,117 @@ export default function AllOrdersPageClient() {
 
       {/* Error / Loading / Content */}
       {error ? (
-        <ErrorState message={error} onRetry={() => loadArchiveOrders(page, activeTab)} />
+        <ErrorState message={error} onRetry={() => loadAllOrders(page, activeTab)} />
       ) : loading ? (
-        <TableSkeleton rows={8} cols={9} />
+        <TableSkeleton rows={8} cols={8} />
       ) : orders && orders.length === 0 ? (
         <EmptyState
-          title="No Archived Orders Found"
-          description="There are no Delivered or Cancelled orders matching your selected criteria."
+          title="No Orders Found"
+          description="There are no orders matching your selected stage or filter criteria."
           actionLabel="Clear Filters"
           onAction={handleClearFilters}
         />
       ) : (
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                   <tr>
-                    <th className="px-4 py-3">Customer Name</th>
-                    <th className="px-4 py-3">Order Date</th>
-                    <th className="px-4 py-3">Division</th>
-                    <th className="px-4 py-3">Final Status</th>
-                    <th className="px-4 py-3 text-left">Order Amount</th>
-                    <th className="px-4 py-3 text-left">Payment Status / Outstanding</th>
-                    <th className="px-4 py-3">Product / Summary</th>
-                    <th className="px-4 py-3">Completed / Cancelled Date</th>
-                    <th className="px-4 py-3">Reason / Details</th>
+                    <th className="px-4 py-3.5">Customer Name</th>
+                    <th className="px-4 py-3.5">Order ID / PO</th>
+                    <th className="px-4 py-3.5">Quotation No</th>
+                    <th className="px-4 py-3.5">Order Date</th>
+                    <th className="px-4 py-3.5">Division</th>
+                    <th className="px-4 py-3.5 text-center">Material Availability</th>
+                    <th className="px-4 py-3.5 text-left">Total Value</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
+                <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
                   {orders.map((row) => {
-                    const isCancelled = row.orderStatus === 'Cancelled';
-                    const fin = row.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
+                    const hasShortage = row.hasShortage === true || (row.shortItemsCount && row.shortItemsCount > 0);
+                    const isPending = row.materialAvailabilityStatus === 'Stock Check Pending';
+                    const availabilityText = row.materialAvailabilityText || (hasShortage ? `${row.shortItemsCount || 1} Item Short` : 'Material Available');
 
                     return (
-                      <tr key={row.orderId} className="hover:bg-slate-50/80 transition-colors cursor-pointer" onClick={() => navigateToArchiveDetail(row.orderId)}>
-                        <td className="px-4 py-3 font-semibold text-slate-900 max-w-[180px] truncate" title={row.customerName}>
+                      <tr
+                        key={row.orderId}
+                        className="hover:bg-indigo-50/40 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        onClick={() => navigateToOrderDetail(row.orderId)}
+                      >
+                        {/* Customer Name */}
+                        <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-slate-100 max-w-[200px] truncate" title={row.customerName}>
                           {row.customerName || '—'}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-500">
-                          {formatDisplayDate(row.orderDate) || row.orderDate || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
-                          {row.division || '—'}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(row.orderStatus))}>
-                            {isCancelled ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-                            {row.orderStatus}
+
+                        {/* Order ID / PO */}
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <span className="inline-flex items-center rounded-md bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800">
+                            {row.orderNumber || row.customerPoNo || row.orderId}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-left font-semibold text-slate-900 whitespace-nowrap">
-                          {formatCurrency(row.totalOrderAmount || row.orderValue)}
-                        </td>
-                        <td className="px-4 py-3 text-left whitespace-nowrap">
-                          {isCancelled ? (
-                            <span className="text-slate-400">—</span>
-                          ) : fin.status === 'PAID' ? (
-                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                              Fully Paid
+
+                        {/* Quotation No */}
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          {row.quotationNo ? (
+                            <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-mono font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                              {row.quotationNo}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200">
-                              {formatCurrency(fin.outstandingAmount || fin.totalAmount || 0)} Pending
-                            </span>
+                            <span className="text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 max-w-[200px] truncate text-slate-600" title={row.productSummary}>
-                          {row.productSummary || '—'}
+
+                        {/* Order Date */}
+                        <td className="px-4 py-3.5 whitespace-nowrap text-slate-600 dark:text-slate-400 font-medium">
+                          {formatDisplayDate(row.orderDate) || row.orderDate || '—'}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-500">
-                          {isCancelled
-                            ? (formatDisplayDate(row.cancellationDate) || row.cancellationDate || '—')
-                            : (formatDisplayDate(row.deliveryCompletedDate) || row.deliveryCompletedDate || '—')}
+
+                        {/* Division */}
+                        <td className="px-4 py-3.5 text-slate-600 dark:text-slate-400 whitespace-nowrap font-medium">
+                          {row.division || '—'}
                         </td>
-                        <td className="px-4 py-3 max-w-[180px] truncate text-slate-500" title={row.cancellationReason}>
-                          {isCancelled ? (row.cancellationReason || 'Cancelled') : 'Delivery Completed'}
+
+                        {/* MANDATORY LIGHT RED HIGHLIGHTED MATERIAL AVAILABILITY TABLE CELL */}
+                        <td
+                          style={
+                            hasShortage
+                              ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
+                              : isPending
+                                ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
+                                : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
+                          }
+                          className={cn(
+                            "px-4 py-3.5 whitespace-nowrap text-xs text-center border-x",
+                            hasShortage
+                              ? "border-red-200 dark:border-red-900"
+                              : isPending
+                                ? "border-amber-200 dark:border-amber-900"
+                                : "border-emerald-200 dark:border-emerald-900"
+                          )}
+                        >
+                          <div className="flex flex-col items-center justify-center gap-0.5">
+                            <div className="flex items-center gap-1.5 font-bold">
+                              {hasShortage ? (
+                                <AlertCircle size={14} className="text-red-700 shrink-0" />
+                              ) : isPending ? (
+                                <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
+                              ) : (
+                                <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
+                              )}
+                              <span>{row.materialAvailabilityStatus || (hasShortage ? 'Material Required' : 'Available')}</span>
+                            </div>
+                            {row.totalRequiredQty > 0 && (
+                              <div className="text-[10px] opacity-90 font-mono tracking-tight">
+                                Req: {row.totalRequiredQty} | Res: {row.totalReservedQty || 0} {hasShortage ? `| Short: ${row.totalShortQty || row.totalShort}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Total Amount */}
+                        <td className="px-4 py-3.5 text-left font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap text-sm">
+                          {formatCurrency(row.totalOrderAmount || row.orderValue)}
                         </td>
                       </tr>
                     );

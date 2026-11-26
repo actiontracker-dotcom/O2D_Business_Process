@@ -1,14 +1,15 @@
-import { readSheet, getRows, appendRows, updateRow, updateRows, invalidateAllSheetsCache } from '@/lib/googleSheets/googleSheetsService';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns, invalidateAllSheetsCache } from '@/lib/googleSheets/googleSheetsService';
 import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
 import { setOrderLifecycle, getOrders, getOrderItems } from '@/lib/orders/ordersService';
-import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, lifecycleAfterDelivery, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
+import { LIFECYCLE, normalizeLifecycle, isTerminal, assertTransition, stageForStatus, filterByMasterOrLegacyStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createDelivery, getDeliveries } from '@/lib/delivery/deliveryService';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
+import { loadInventory, updateInventoryRecord, invalidateCache as invalidateInventoryCache } from '@/lib/inventory/inventoryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -17,25 +18,35 @@ function todaySheetDate() {
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
 }
 
-function serializeDispatch(row, lifecycleMap, customerMap) {
+function serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap) {
   const orderId = parseText(row['Order ID'] || row['order id']);
+  const customerId = parseText(row['Customer ID'] || row['customer id']);
+
+  const custByCid = customerId ? customerDetailsMap?.get(`cust:${customerId}`) : null;
+  const custByOid = orderId ? customerDetailsMap?.get(`order:${orderId}`) : null;
+
+  const phone = parseText(row['Customer Mobile'] || row['Contact Number'] || row['Contact No'] || row['Mobile No']) || custByCid?.phone || '';
+  const address = parseText(row['Dispatch Address'] || row['dispatch address'] || row['Address'] || row['address']) || custByOid?.address || custByCid?.address || '';
+
   return {
     dispatchId: parseText(row['Dispatch ID'] || row['dispatch id']),
     orderId,
     invoiceId: parseText(row['Invoice ID'] || row['invoice id']),
     dispatchNumber: parseText(row['Dispatch Number'] || row['dispatch number'] || row['Dispatch No']),
     dispatchDate: normalizeExcelDate(row['Dispatch Date'] || row['dispatch date']) || parseText(row['Dispatch Date'] || row['dispatch date']) || '',
-    customerId: parseText(row['Customer ID'] || row['customer id']),
+    customerId,
     customerName: parseText(row['Customer Name'] || row['customer name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
+    customerPhone: phone,
     transporter: parseText(row['Transporter'] || row['transporter']),
-    vehicleNumber: parseText(row['Vehicle Number'] || row['vehicle number']),
-    lrNumber: parseText(row['LR Number'] || row['lr number'] || row['LR No']),
+    vehicleNumber: parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No'] || row['vehicle no']),
+    lrNumber: parseText(row['LR Number'] || row['lr number'] || row['LR No'] || row['lr no']),
     dispatchQty: parseNumberOrZero(row['Dispatch Qty'] || row['dispatch qty']),
     dispatchStatus: parseText(row['Dispatch Status'] || row['dispatch status']) || 'Pending',
-    dispatchAddress: parseText(row['Dispatch Address'] || row['dispatch address']),
+    dispatchAddress: address,
     preparedBy: parseText(row['Prepared By'] || row['prepared by']),
     approvedBy: parseText(row['Approved By'] || row['approved by']),
     remark: parseText(row['Remark'] || row['remark']),
+    itemsDetail: parseText(row['Items Detail'] || row['items detail']),
     orderLifecycle: orderId ? (lifecycleMap?.get(orderId) || undefined) : undefined,
     __rowIndex: row.__rowIndex,
   };
@@ -59,6 +70,122 @@ async function buildLifecycleMap(orderIds, options = {}) {
     }
   } catch { /* omit */ }
   return { lifecycleMap, customerMap };
+}
+
+async function buildCustomerDetailsMap(customerIds, orderIds, options = {}) {
+  const customerDetailsMap = new Map();
+  try {
+    const [custRows, invRows] = await Promise.all([
+      getRows(SHEET_NAMES.CUSTOMERS, options).catch(() => []),
+      getRows(SHEET_NAMES.INVOICES, options).catch(() => []),
+    ]);
+
+    for (const r of custRows) {
+      const cid = parseText(r['Customer ID'] || r['customer id']);
+      if (cid) {
+        customerDetailsMap.set(`cust:${cid}`, {
+          phone: parseText(r['Contact Number'] || r['Contact Person'] || r['Contact No'] || r['Mobile No']),
+          address: parseText(r['Full Address with GST'] || r['Full Address'] || r['Address']),
+        });
+      }
+    }
+
+    for (const r of invRows) {
+      const oid = parseText(r['Order ID'] || r['order id']);
+      if (oid) {
+        customerDetailsMap.set(`order:${oid}`, {
+          address: parseText(r['Shipping Address'] || r['Billing Address'] || r['Address']),
+        });
+      }
+    }
+  } catch { /* omit */ }
+  return customerDetailsMap;
+}
+
+/**
+ * Calculates product-wise dispatch, delivery, and pending quantities for an order.
+ */
+export async function getOrderDispatchSummary(orderId) {
+  if (!orderId) {
+    return {
+      orderId: '',
+      totalOrdered: 0,
+      totalDispatched: 0,
+      totalDelivered: 0,
+      totalPendingDispatch: 0,
+      totalPendingDelivery: 0,
+      totalInTransit: 0,
+      items: [],
+    };
+  }
+
+  const items = await getOrderItems(orderId);
+  let totalOrdered = 0;
+  let totalDispatched = 0;
+  let totalDelivered = 0;
+
+  const itemSummaries = items.map((item) => {
+    const ordered = item.requiredQty || item.orderedQty || 0;
+    const dispatched = item.dispatchedQty || 0;
+    const delivered = item.deliveredQty || 0;
+    const pendingDispatch = Math.max(ordered - dispatched, 0);
+    const pendingDelivery = Math.max(ordered - delivered, 0);
+    const inTransit = Math.max(dispatched - delivered, 0);
+
+    totalOrdered += ordered;
+    totalDispatched += dispatched;
+    totalDelivered += delivered;
+
+    return {
+      orderItemId: item.orderItemId,
+      partNo: item.partNo,
+      description: item.description || '',
+      orderedQty: ordered,
+      dispatchedQty: dispatched,
+      deliveredQty: delivered,
+      inTransitQty: inTransit,
+      pendingDispatchQty: pendingDispatch,
+      pendingDeliveryQty: pendingDelivery,
+      availableQty: item.availableQty || 0,
+      unitPrice: item.unitPrice || 0,
+    };
+  });
+
+  const totalPendingDispatch = Math.max(totalOrdered - totalDispatched, 0);
+  const totalPendingDelivery = Math.max(totalOrdered - totalDelivered, 0);
+  const totalInTransit = Math.max(totalDispatched - totalDelivered, 0);
+
+  return {
+    orderId,
+    totalOrdered,
+    totalDispatched,
+    totalDelivered,
+    totalPendingDispatch,
+    totalPendingDelivery,
+    totalInTransit,
+    items: itemSummaries,
+  };
+}
+
+/**
+ * Deducts physical stock from Inventory sheet for a dispatched product.
+ */
+async function deductInventoryStock(partNo, qty) {
+  if (!partNo || qty <= 0) return;
+  try {
+    const { records } = await loadInventory({ forceRefresh: true });
+    const needle = partNo.trim().toLowerCase();
+    const record = records.find((r) => r.partNo.trim().toLowerCase() === needle);
+
+    if (record) {
+      const currentStock = parseNumberOrZero(record.aRaipur) || parseNumberOrZero(record.calc?.totalQty);
+      const newStock = Math.max(currentStock - qty, 0);
+      await updateInventoryRecord(partNo, { 'A (Raipur)': newStock });
+      invalidateInventoryCache();
+    }
+  } catch (err) {
+    console.warn(`[dispatch] Error deducting stock for ${partNo}:`, err.message);
+  }
 }
 
 export async function getDispatches({ status, orderId, invoiceId, forceRefresh = true } = {}) {
@@ -90,6 +217,12 @@ export async function getDispatches({ status, orderId, invoiceId, forceRefresh =
     { forceRefresh }
   );
 
+  const customerDetailsMap = await buildCustomerDetailsMap(
+    list.map((r) => parseText(r['Customer ID'] || r['customer id'])),
+    list.map((r) => parseText(r['Order ID'] || r['order id'])),
+    { forceRefresh }
+  );
+
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active dispatch' || wanted === 'dispatch') {
@@ -99,7 +232,7 @@ export async function getDispatches({ status, orderId, invoiceId, forceRefresh =
         return lc === 'dispatch';
       });
     } else if (wanted === 'all' || wanted === 'all dispatch' || wanted === 'history') {
-      // Return all dispatches without filtering by stage
+      // Return all dispatches
     } else {
       list = filterByMasterOrLegacyStatus(
         list,
@@ -110,7 +243,7 @@ export async function getDispatches({ status, orderId, invoiceId, forceRefresh =
     }
   }
 
-  return list.map((row) => serializeDispatch(row, lifecycleMap, customerMap));
+  return list.map((row) => serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap));
 }
 
 export async function getDispatchesPage({ status, search, customer, transporter, dispatchStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
@@ -129,9 +262,13 @@ export async function getDispatchesPage({ status, search, customer, transporter,
             d.invoiceId,
             d.customerId,
             d.customerName,
+            d.customerPhone,
             d.transporter,
             d.vehicleNumber,
             d.lrNumber,
+            d.dispatchAddress,
+            d.preparedBy,
+            d.approvedBy,
             d.remark,
           ]
             .join(' ')
@@ -232,7 +369,6 @@ export async function getDispatch(dispatchId) {
     return id === target || num === target;
   });
 
-  // Fallback: If not found in memory cache, force-refresh sheet cache to ensure newly created dispatches are found!
   if (!row) {
     try {
       rows = await getRows(SHEET_NAMES.DISPATCH, { forceRefresh: true });
@@ -247,7 +383,8 @@ export async function getDispatch(dispatchId) {
   if (!row) return null;
   const orderId = parseText(row['Order ID'] || row['order id']);
   const { lifecycleMap, customerMap } = await buildLifecycleMap([orderId]);
-  const dispatch = serializeDispatch(row, lifecycleMap, customerMap);
+  const customerDetailsMap = await buildCustomerDetailsMap([parseText(row['Customer ID'] || row['customer id'])], [orderId]);
+  const dispatch = serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap);
   let items = [];
   if (orderId) {
     try {
@@ -286,9 +423,11 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
 
   if (isTerminal(order.orderStatus)) {
     errors.push(`Cannot dispatch a ${order.orderStatus} Order`);
-  } else if (order.orderStatus !== LIFECYCLE.DISPATCH) {
-    // Dispatch is only available once the workflow reaches the Dispatch stage
-    errors.push(`Order lifecycle is "${order.orderStatus}" — dispatch is only available at the Dispatch stage.`);
+  }
+
+  const summary = await getOrderDispatchSummary(orderId);
+  if (summary.totalPendingDispatch <= 0 && summary.totalOrdered > 0) {
+    errors.push(`All items in Order ${order.orderNumber || orderId} have already been fully dispatched.`);
   }
 
   if (invoiceId) {
@@ -307,24 +446,11 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
     } catch { /* omit */ }
   }
 
-  try {
-    const dispatchRows = await getRows(SHEET_NAMES.DISPATCH);
-    const existingDispatches = dispatchRows.filter((r) => parseText(r['Order ID'] || r['order id']) === orderId);
-    if (existingDispatches.length > 0) {
-      const pendingDispatch = existingDispatches.find((r) =>
-        parseText(r['Dispatch Status'] || r['dispatch status']).toLowerCase() !== 'completed' &&
-        parseText(r['Dispatch Status'] || r['dispatch status']).toLowerCase() !== 'cancelled'
-      );
-      if (pendingDispatch) {
-        errors.push(`Order already has a pending Dispatch: ${parseText(pendingDispatch['Dispatch ID'] || pendingDispatch['dispatch id'])}`);
-      }
-    }
-  } catch { /* omit */ }
-
   return {
     eligible: errors.length === 0,
     errors,
     order,
+    summary,
   };
 }
 
@@ -340,14 +466,82 @@ export async function createDispatch(dispatchData, user = 'System') {
   }
 
   const order = eligibility.order;
+  const summary = eligibility.summary || (await getOrderDispatchSummary(orderId));
 
-  const dispatchQty = parseNumberOrZero(dispatchData.dispatchQty);
-  if (dispatchQty <= 0) {
-    return { success: false, errors: ['Dispatch quantity must be greater than zero'] };
+  // Determine dispatch items
+  let dispatchItems = dispatchData.items || [];
+  if (!Array.isArray(dispatchItems) || dispatchItems.length === 0) {
+    dispatchItems = summary.items
+      .filter((i) => i.pendingDispatchQty > 0)
+      .map((i) => ({
+        orderItemId: i.orderItemId,
+        partNo: i.partNo,
+        dispatchQty: i.pendingDispatchQty,
+      }));
+  }
+
+  if (dispatchItems.length === 0) {
+    return { success: false, errors: ['No products selected or available for dispatch'] };
+  }
+
+  let totalDispatchQty = 0;
+  const itemUpdates = [];
+  const itemsDetailJSON = [];
+
+  for (const itemInput of dispatchItems) {
+    const itemQty = parseNumberOrZero(itemInput.dispatchQty);
+    if (itemQty <= 0) continue;
+
+    const matchedItem = summary.items.find(
+      (i) => i.orderItemId === itemInput.orderItemId || i.partNo === itemInput.partNo
+    );
+
+    if (!matchedItem) {
+      return { success: false, errors: [`Product "${itemInput.partNo || itemInput.orderItemId}" is not part of Order ${orderId}`] };
+    }
+
+    if (itemQty > matchedItem.pendingDispatchQty) {
+      return {
+        success: false,
+        errors: [`Dispatch Qty (${itemQty}) for "${matchedItem.partNo}" exceeds remaining pending quantity (${matchedItem.pendingDispatchQty})`],
+      };
+    }
+
+    totalDispatchQty += itemQty;
+    itemsDetailJSON.push({
+      orderItemId: matchedItem.orderItemId,
+      partNo: matchedItem.partNo,
+      description: matchedItem.description,
+      dispatchQty: itemQty,
+    });
+
+    const existingItems = await getOrderItems(orderId);
+    const existingItem = existingItems.find((i) => i.orderItemId === matchedItem.orderItemId);
+    if (existingItem) {
+      itemUpdates.push({
+        rowIndex: existingItem.__rowIndex,
+        values: { 'Dispatched Qty': (existingItem.dispatchedQty || 0) + itemQty },
+        expectedId: existingItem.orderItemId,
+      });
+    }
+
+    // Deduct stock from physical inventory
+    await deductInventoryStock(matchedItem.partNo, itemQty);
+  }
+
+  if (totalDispatchQty <= 0) {
+    return { success: false, errors: ['Total dispatch quantity must be greater than zero'] };
+  }
+
+  // Update Order_Items sheet
+  if (itemUpdates.length > 0) {
+    await updateRows(SHEET_NAMES.ORDER_ITEMS, itemUpdates, { expectedIdColumn: 'Order Item ID' });
   }
 
   const dispatchId = await generateId(SHEET_NAMES.DISPATCH);
   const dispatchNumber = dispatchData.dispatchNumber || `DSP-${orderId.slice(-4)}-${today.replace(/-/g, '')}`;
+
+  await ensureColumns(SHEET_NAMES.DISPATCH, ['Items Detail']);
 
   const dispatchRow = {
     'Dispatch ID': dispatchId,
@@ -359,34 +553,65 @@ export async function createDispatch(dispatchData, user = 'System') {
     'Transporter': dispatchData.transporter || '',
     'Vehicle Number': dispatchData.vehicleNumber || '',
     'LR Number': dispatchData.lrNumber || '',
-    'Dispatch Qty': dispatchQty,
-    'Dispatch Status': 'Pending',
+    'Dispatch Qty': totalDispatchQty,
+    'Dispatch Status': 'Completed',
     'Dispatch Address': dispatchData.dispatchAddress || '',
     'Prepared By': dispatchData.preparedBy || user,
-    'Approved By': '',
+    'Approved By': user,
     'Remark': dispatchData.remark || '',
+    'Items Detail': JSON.stringify(itemsDetailJSON),
   };
 
   await appendRows(SHEET_NAMES.DISPATCH, [dispatchRow]);
   invalidateAllSheetsCache();
 
+  // Create linked Delivery record
+  try {
+    await createDelivery({ dispatchId }, user);
+  } catch (delErr) {
+    console.warn('[dispatch] Linked Delivery creation error:', delErr.message);
+  }
+
+  // Update Order Lifecycle status
+  const updatedSummary = await getOrderDispatchSummary(orderId);
+  const isFullyDispatched = updatedSummary.totalPendingDispatch === 0;
+
+  let nextStage = LIFECYCLE.DISPATCH;
+  if (isFullyDispatched) {
+    nextStage = LIFECYCLE.DELIVERY;
+  }
+
+  try {
+    const orderRows = await getRows(SHEET_NAMES.ORDERS);
+    const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
+    const currentStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status'])) : '';
+
+    if (currentStatus !== LIFECYCLE.DELIVERED && currentStatus !== LIFECYCLE.PARTIALLY_DELIVERED && currentStatus !== LIFECYCLE.CLOSED) {
+      await setOrderLifecycle(orderId, nextStage, user, { force: true });
+    }
+  } catch (err) {
+    console.warn('[dispatch] Could not set order lifecycle:', err.message);
+  }
+
+  invalidateAllSheetsCache();
+
   logActivity({
     type: 'Dispatch Created',
     user,
-    message: `Dispatch ${dispatchId} created for Order ${orderId}, Qty: ${dispatchQty}`,
-    meta: { entityType: 'Dispatch', department: 'Dispatch', entityId: dispatchId, orderId },
+    message: `Dispatch ${dispatchNumber} created for Order ${orderId}, Qty: ${totalDispatchQty}`,
+    meta: { entityType: 'Dispatch', department: 'Dispatch', entityId: dispatchId, orderId, isFullyDispatched },
   });
 
   triggerEmailNotification({
     event: EMAIL_EVENTS.DISPATCH_CREATED,
     orderId,
     previousStage: 'Payment',
-    newStage: 'Dispatch',
+    newStage: nextStage,
     recordData: {
       id: dispatchId,
       dispatchNumber,
       customerName: order.customerName,
-      orderStatus: 'Dispatch',
+      orderStatus: nextStage,
     },
     extraDetails: { user, recordId: dispatchId },
   });
@@ -397,9 +622,10 @@ export async function createDispatch(dispatchData, user = 'System') {
     dispatchNumber,
     orderId,
     invoiceId,
-    dispatchQty,
+    dispatchQty: totalDispatchQty,
     orderNumber: order.orderNumber,
     customerName: order.customerName,
+    isFullyDispatched,
   };
 }
 
@@ -442,7 +668,6 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
 
   const newStatus = safeUpdates['Dispatch Status'] || '';
 
-  // Auto-fill Approved By if completing dispatch
   if (newStatus && newStatus.toLowerCase() === 'completed') {
     if (!safeUpdates['Approved By'] || !safeUpdates['Approved By'].trim()) {
       safeUpdates['Approved By'] = user || 'Admin';
@@ -451,67 +676,6 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
 
   await updateRow(SHEET_NAMES.DISPATCH, rowIndex, safeUpdates);
   invalidateAllSheetsCache();
-
-  // Completing dispatch advances the common Order lifecycle → Delivery
-  if (newStatus && newStatus.toLowerCase() === 'completed') {
-    try {
-      const rowObj = {};
-      headerIndex.forEach(({ colIndex, original }) => {
-        rowObj[original] = dataRows[rowIndex][colIndex];
-      });
-      const orderId = parseText(rowObj['Order ID'] || rowObj['order id']);
-      const dispatchQty = parseNumberOrZero(rowObj['Dispatch Qty'] || rowObj['dispatch qty']);
-      if (orderId) {
-        const orderRows = await getRows(SHEET_NAMES.ORDERS);
-        const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
-        const orderStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status'])) : '';
-        if (orderStatus && !isTerminal(orderStatus) && assertTransition(orderStatus, LIFECYCLE.DELIVERY).ok) {
-          await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user, { force: true });
-        }
-        invalidateAllSheetsCache();
-
-        // Idempotently create real Delivery record
-        try {
-          const existingList = await getDeliveries({ dispatchId });
-          if (existingList.length === 0) {
-            await createDelivery({ dispatchId }, user);
-          }
-        } catch (delErr) {
-          console.warn('[dispatch] Could not create Delivery row:', delErr.message);
-        }
-        // Track dispatched qty on Order_Items (partial fulfillment).
-        if (dispatchQty > 0) {
-          try {
-            const items = await getOrderItems(orderId);
-            let remaining = dispatchQty;
-            const qtyUpdates = [];
-            for (const item of items) {
-              if (remaining <= 0) break;
-              const ordered = item.requiredQty || item.orderedQty || 0;
-              const already = item.dispatchedQty || 0;
-              const maxForItem = Math.max(ordered - already, 0);
-              const add = Math.min(remaining, maxForItem);
-              if (add > 0) {
-                qtyUpdates.push({
-                  rowIndex: item.__rowIndex,
-                  values: { 'Dispatched Qty': already + add },
-                  expectedId: item.orderItemId,
-                });
-                remaining -= add;
-              }
-            }
-            if (qtyUpdates.length > 0) {
-              await updateRows(SHEET_NAMES.ORDER_ITEMS, qtyUpdates, { expectedIdColumn: 'Order Item ID' });
-            }
-          } catch (err) {
-            console.warn('[dispatch] Could not update Dispatched Qty:', err.message);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[dispatch] Lifecycle transition failed:', err.message);
-    }
-  }
 
   logActivity({
     type: 'Dispatch Updated',
@@ -540,34 +704,14 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
     return { success: false, error: 'Order ID is missing on this dispatch record' };
   }
 
-  // 1. Mark Dispatch Status as 'Completed' if it's currently Pending
   if ((dispatchObj.dispatchStatus || '').toLowerCase() !== 'completed') {
-    const updateRes = await updateDispatch(
+    await updateDispatch(
       dispatchObj.dispatchId,
       { 'Dispatch Status': 'Completed', 'Approved By': user },
       user
     );
-    if (!updateRes.success) {
-      console.warn('[dispatch] Could not set dispatch status to Completed:', updateRes.error);
-    }
   }
 
-  // 2. Advance Order lifecycle -> Delivery
-  try {
-    const orderRows = await getRows(SHEET_NAMES.ORDERS);
-    const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
-    const currentOrderStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status'])) : '';
-
-    if (currentOrderStatus !== LIFECYCLE.DELIVERY && currentOrderStatus !== LIFECYCLE.DELIVERED && currentOrderStatus !== LIFECYCLE.CLOSED) {
-      await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user, { force: true });
-    }
-  } catch (err) {
-    console.warn('[dispatch] Could not set order lifecycle to Delivery:', err.message);
-  }
-
-  invalidateAllSheetsCache();
-
-  // 3. Idempotently create Delivery record
   let deliveryId = '';
   try {
     const existingList = await getDeliveries({ dispatchId: dispatchObj.dispatchId });
@@ -575,8 +719,6 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
       const createRes = await createDelivery({ dispatchId: dispatchObj.dispatchId }, user);
       if (createRes && createRes.deliveryId) {
         deliveryId = createRes.deliveryId;
-      } else if (createRes && !createRes.success) {
-        console.warn('[dispatch] createDelivery returned errors:', createRes.errors);
       }
     } else {
       deliveryId = existingList[0].deliveryId;
@@ -586,13 +728,6 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
   }
 
   invalidateAllSheetsCache();
-
-  logActivity({
-    type: 'Order Moved to Delivery',
-    user,
-    message: `Order ${orderId} moved to Delivery stage from Dispatch ${dispatchObj.dispatchId}`,
-    meta: { entityType: 'Dispatch', department: 'Dispatch', entityId: dispatchObj.dispatchId, orderId, deliveryId },
-  });
 
   return {
     success: true,

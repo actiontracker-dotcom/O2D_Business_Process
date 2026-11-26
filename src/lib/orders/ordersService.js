@@ -340,11 +340,12 @@ export async function getOrders({ status } = {}) {
 }
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const [queryResult, allOrdersRows, invoiceRows, paymentRows] = await Promise.all([
+  const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums] = await Promise.all([
     queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
     getRows(SHEET_NAMES.INVOICES).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
+    getAllOrderItemsGrouped().catch(() => new Map()),
   ]);
   const { list: allOrdersList, totalShortFor } = queryResult;
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
@@ -363,12 +364,17 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
         const searchable = [
           parseText(row['Order ID']),
           parseText(row['Order Number']),
+          parseText(row['Customer PO No']),
           parseText(row['Customer Name']),
           parseText(row['Customer ID']),
           parseText(row['Sales Person']),
           parseText(row['Quotation No']),
           parseText(row['Division']),
           parseText(row['Order Remark']),
+          parseText(row['Order Status']),
+          parseNumber(row['Order Value']),
+          parseNumber(row['Total Order Amount']),
+          normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']),
         ]
           .join(' ')
           .toLowerCase();
@@ -465,9 +471,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
+      // Active Orders workflow stage view: returns orders currently in pre-invoice stage
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+        return ['processing', 'material required', 'material available', 'won'].includes(st);
       });
     } else if (wanted === 'all orders (history)' || wanted === 'history' || wanted === 'archive' || wanted === 'all_archive') {
       filtered = baseFiltered.filter((row) => {
@@ -475,7 +482,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
         return st === 'delivered' || st === 'closed' || st === 'cancelled';
       });
     } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'any' || wanted === 'unfiltered') {
-      // Keep all
+      // Permanent Master Register: Keep all orders across all lifecycle stages
     } else if (wanted === 'material required' || wanted === 'mr') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
@@ -496,10 +503,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       filtered = baseFiltered.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
   } else {
-    // Default active view: return active processing orders with full stock available
+    // Default Orders stage view: return orders currently in pre-invoice stage
     filtered = baseFiltered.filter((row) => {
       const st = parseText(row['Order Status']).trim().toLowerCase();
-      return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+      return ['processing', 'material required', 'material available', 'won'].includes(st);
     });
   }
 
@@ -539,10 +546,62 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       cancellationReason = parseText(row['Order Remark']) || 'Cancelled';
     }
 
+    const orderItems = itemSums.get(oid)?.items || [];
+    const totalItemsCount = orderItems.length;
+
+    let totalRequiredQty = 0;
+    let totalReservedQty = 0;
+    let totalShortQty = 0;
+    let shortItemsCount = 0;
+    let pendingItemsCount = 0;
+
+    for (const item of orderItems) {
+      const req = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
+      const res = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']) || parseNumberOrZero(item['Available Qty'] || item['available qty']);
+      const sh = parseNumberOrZero(item['Short Qty'] || item['short qty']);
+      const ft = parseText(item['Fulfillment Type'] || item['fulfillment type']).trim().toLowerCase();
+
+      totalRequiredQty += req;
+      totalReservedQty += res;
+      totalShortQty += sh;
+
+      if (sh > 0) {
+        shortItemsCount++;
+      }
+      if (ft === 'pending' || ft === '') {
+        pendingItemsCount++;
+      }
+    }
+
+    const hasShortage = totalShortQty > 0 || shortItemsCount > 0;
+
+    let materialAvailabilityStatus = 'Available';
+    let materialAvailabilityText = 'Available';
+    let materialAvailabilityBadgeClass = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+
+    if (hasShortage) {
+      materialAvailabilityStatus = 'Material Required';
+      materialAvailabilityText = `Material Required (${totalShortQty} Short)`;
+      materialAvailabilityBadgeClass = 'bg-rose-50 text-rose-700 ring-rose-200';
+    } else if (pendingItemsCount > 0) {
+      materialAvailabilityStatus = 'Pending Check';
+      materialAvailabilityText = 'Pending Check';
+      materialAvailabilityBadgeClass = 'bg-amber-50 text-amber-700 ring-amber-200';
+    }
+
     return {
       ...order,
-      totalShort,
-      hasShortage: totalShort > 0,
+      totalShort: totalShortQty,
+      hasShortage,
+      totalItemsCount,
+      shortItemsCount,
+      pendingItemsCount,
+      totalRequiredQty,
+      totalReservedQty,
+      totalShortQty,
+      materialAvailabilityText,
+      materialAvailabilityBadgeClass,
+      materialAvailabilityStatus,
       deliveryCompletedDate,
       cancellationDate,
       cancellationReason,
@@ -558,6 +617,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   const salesPersons = [...new Set(allOrdersList.map((row) => parseText(row['Sales Person'])).filter(Boolean))].sort();
   const priorities = [...new Set(allOrdersList.map((row) => parseText(row['Priority'])).filter(Boolean))].sort();
 
+  const totalOrdersCount = filtered.length;
+  const shortageCount = filtered.filter((r) => totalShortFor(r) > 0).length;
+  const activeOrdersCount = filtered.filter((r) => !isTerminal(parseText(r['Order Status']))).length;
+
   const deliveredCount = filtered.filter((r) =>
     ['delivered', 'closed', 'completed'].includes(parseText(r['Order Status']).trim().toLowerCase())
   ).length;
@@ -566,7 +629,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     parseText(r['Order Status']).trim().toLowerCase() === 'cancelled'
   ).length;
 
-  const totalArchivedValue = filtered.reduce((sum, r) =>
+  const totalOrdersValue = filtered.reduce((sum, r) =>
     sum + (parseNumber(r['Total Order Amount']) || parseNumber(r['Order Value']) || 0), 0
   );
 
@@ -575,10 +638,13 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     total,
     stageCounts,
     summary: {
-      totalCount: total,
+      totalCount: totalOrdersCount,
+      activeCount: activeOrdersCount,
+      shortageCount,
       deliveredCount,
       cancelledCount,
-      totalArchivedValue,
+      totalArchivedValue: totalOrdersValue,
+      totalValue: totalOrdersValue,
     },
     pagination: {
       page: safePage,
@@ -1357,6 +1423,14 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
   });
 
   if (currentStatus !== target) {
+    if (target === 'Cancelled' || target === LIFECYCLE.CANCELLED) {
+      try {
+        await recalculateAllStockReservations({ forceFresh: true, user });
+      } catch (err) {
+        console.warn(`[orders] Stock recalculation failed after cancelling order ${orderId}:`, err.message);
+      }
+    }
+
     const isModuleManaged = ['INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(target).trim().toUpperCase());
     if (!isModuleManaged) {
       triggerEmailNotification({
@@ -1530,14 +1604,74 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   // Independent reads: Order_Items / Invoices / Material_Requests / Payments / Dispatch / Delivery
   // sheets and none of them is derived from another. Failures stay isolated
   // per sheet.
-  const [items, invoiceRows, mrRows, paymentRows, dispatchRows, deliveryRows] = await Promise.all([
+  const [items, invoiceRows, mrRows, paymentRows, dispatchRows, deliveryRows, inventoryData, allItemRows, allOrdersRows] = await Promise.all([
     getOrderItems(orderId, { fresh }),
     getRows(SHEET_NAMES.INVOICES).catch(() => null),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => null),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => null),
     getRows(SHEET_NAMES.DISPATCH).catch(() => null),
     getRows(SHEET_NAMES.DELIVERY).catch(() => null),
+    loadInventory({ forceRefresh: false }).catch(() => ({ records: [] })),
+    getRows(SHEET_NAMES.ORDER_ITEMS).catch(() => []),
+    getRows(SHEET_NAMES.ORDERS).catch(() => []),
   ]);
+
+  // Compute physical stock and order-wise reserved stock maps for items
+  const physicalStockMap = new Map();
+  const inventoryRecords = inventoryData?.records || [];
+  for (const rec of inventoryRecords) {
+    if (rec.hasPartNo) {
+      physicalStockMap.set(rec.partNo.trim().toLowerCase(), parseNumberOrZero(rec.calc?.totalQty));
+    }
+  }
+
+  const activeOrderIds = new Set(
+    (allOrdersRows || [])
+      .filter((r) => !isTerminal(parseText(r['Order Status'] || r['order status'])))
+      .map((r) => parseText(r['Order ID'] || r['order id']))
+  );
+
+  const totalReservedMap = new Map();
+  for (const r of allItemRows || []) {
+    const oid = parseText(r['Order ID'] || r['order id']);
+    if (!activeOrderIds.has(oid)) continue;
+    const pKey = parseText(r['Part No'] || r['part no']).trim().toLowerCase();
+    const resQty = parseNumberOrZero(r['Reserved Qty'] || r['reserved qty']);
+    if (pKey && resQty > 0) {
+      totalReservedMap.set(pKey, (totalReservedMap.get(pKey) || 0) + resQty);
+    }
+  }
+
+  // Enrich items with physical stock, reserved for other orders, free stock, and stock availability status
+  if (items && items.length > 0) {
+    for (const item of items) {
+      const pKey = (item.partNo || '').trim().toLowerCase();
+      const physicalStock = physicalStockMap.get(pKey) || 0;
+      const totalReservedAll = totalReservedMap.get(pKey) || 0;
+      const currentReserved = item.reservedQty || 0;
+      const reservedOtherOrders = Math.max(0, totalReservedAll - currentReserved);
+      const freeStock = Math.max(0, physicalStock - totalReservedAll);
+      const shortQty = item.shortQty || 0;
+
+      let stockStatus = 'Full Stock';
+      if (shortQty > 0) {
+        if (item.fulfillmentType === 'Pending') {
+          stockStatus = 'Stock Check Pending';
+        } else if (physicalStock > 0 && reservedOtherOrders > 0) {
+          stockStatus = 'Stock Transfer Required';
+        } else if (physicalStock === 0) {
+          stockStatus = 'Stock Not Available';
+        } else {
+          stockStatus = 'Material Required';
+        }
+      }
+
+      item.physicalStock = physicalStock;
+      item.reservedOtherOrders = reservedOtherOrders;
+      item.freeStock = freeStock;
+      item.stockStatus = stockStatus;
+    }
+  }
 
   // Order value backfill from items (in-memory only, never writes on GET).
   // Computed from items already fetched — avoids a second full Order_Items read.
@@ -1613,6 +1747,9 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
 
   // Derive hasShortage from actual item-level data (any item not fully available = shortage)
   summary.hasShortage = summary.totalShort > 0;
+  summary.hasStockTransferRequired = items.some((i) => i.stockStatus === 'Stock Transfer Required');
+  summary.hasStockNotAvailable = items.some((i) => i.stockStatus === 'Stock Not Available');
+  summary.hasStockCheckPending = items.some((i) => i.stockStatus === 'Stock Check Pending');
 
   // Partial fulfillment quantities
   summary.totalPendingInvoice = Math.max(summary.totalRequired - summary.totalInvoiced, 0);
@@ -1815,9 +1952,8 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     }
   }
 
-  const allOrdersRows = await getRows(SHEET_NAMES.ORDERS).catch(() => []);
   const engine = await getFinancialSummaryEngine({
-    ordersRows: allOrdersRows,
+    ordersRows: allOrdersRows || [],
     invoiceRows: invoiceRows || [],
     paymentRows: paymentRows || [],
   });

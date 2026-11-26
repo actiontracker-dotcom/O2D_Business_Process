@@ -35,14 +35,10 @@ export async function POST(request) {
 
   try {
     const body = await request.json();
-    const { orderId, invoiceId, dispatchQty, dispatchDate, dispatchNumber, transporter, vehicleNumber, lrNumber, dispatchAddress, preparedBy, remark } = body;
+    const { orderId, invoiceId, dispatchQty, dispatchDate, dispatchNumber, transporter, vehicleNumber, lrNumber, dispatchAddress, preparedBy, remark, items } = body;
 
     if (!orderId) {
       return jsonError('orderId is required.', 400);
-    }
-
-    if (!dispatchQty || dispatchQty <= 0) {
-      return jsonError('dispatchQty must be greater than zero.', 400);
     }
 
     const result = await createDispatch({
@@ -57,6 +53,7 @@ export async function POST(request) {
       dispatchAddress,
       preparedBy,
       remark,
+      items,
     }, session.sub || 'Admin');
 
     if (!result.success) {

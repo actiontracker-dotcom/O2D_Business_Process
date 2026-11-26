@@ -19,7 +19,7 @@ import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 
 // Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['Active Orders', 'Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Cancelled', 'Closed', 'All Orders (History)'];
+const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Cancelled', 'Closed'];
 
 // ---------------------------------------------------------------------------
 // Date helpers (ISO YYYY-MM-DD <-> DD-MM-YYYY display)
@@ -109,7 +109,7 @@ export default function OrdersPageClient() {
   const [orders, setOrders] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('Active Orders');
+  const [activeTab, setActiveTab] = useState('All Orders');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
   const [stageCounts, setStageCounts] = useState(null);
@@ -127,7 +127,20 @@ export default function OrdersPageClient() {
   const [dateRange, setDateRange] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [quickFilter, setQuickFilter] = useState('all');
   const [filterOptions, setFilterOptions] = useState({ customers: [], divisions: [], salesPersons: [] });
+
+  const handleQuickFilterChange = (filterKey) => {
+    setQuickFilter(filterKey);
+    setPage(1);
+    if (filterKey === 'materialRequired') {
+      loadOrders(1, 'Material Required');
+    } else if (filterKey === 'available') {
+      loadOrders(1, 'Material Available');
+    } else {
+      loadOrders(1, 'All Orders');
+    }
+  };
 
   // Restore filter state from sessionStorage on mount
   useEffect(() => {
@@ -208,7 +221,7 @@ export default function OrdersPageClient() {
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const modalRef = useRef(null);
   const pageRef = useRef(1);
-  const tabRef = useRef('Active Orders');
+  const tabRef = useRef('All Orders');
   const reqSeqRef = useRef(0);
 
   const loadOrders = useCallback(async (pageNum, status) => {
@@ -222,9 +235,7 @@ export default function OrdersPageClient() {
     try {
       const { search: fSearch, customer: fCustomer, salesPerson: fSalesPerson, division: fDivision, orderStatus: fOrderStatus, priority: fPriority, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
-      if (nextStatus === 'Active Orders') {
-        params.set('status', 'active');
-      } else if (nextStatus === 'All Orders (History)') {
+      if (nextStatus === 'All Orders' || nextStatus === 'Active Orders' || nextStatus === 'All Orders (History)') {
         params.set('status', 'all');
       } else if (nextStatus) {
         params.set('status', nextStatus);
@@ -814,7 +825,8 @@ export default function OrdersPageClient() {
       )}
 
       <CommonFilterBar
-        stageTitle="Order Processing Stage"
+        quickFilter={quickFilter}
+        onQuickFilterChange={handleQuickFilterChange}
         search={search}
         onSearchChange={(val) => { setSearch(val); setPage(1); }}
         searchPlaceholder="Search Order ID, Customer, Sales Person..."
@@ -880,8 +892,7 @@ export default function OrdersPageClient() {
                   </th>
                   <th className="px-4 py-3.5 text-left">Order Value</th>
                   <th className="px-4 py-3.5 text-left">Pre Payment</th>
-                  <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5 text-left">Actions</th>
+                  <th className="px-4 py-3.5">Material Availability</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800/60 dark:bg-slate-900">
@@ -973,34 +984,41 @@ export default function OrdersPageClient() {
                         )}
                       </td>
 
-                      {/* Status */}
-                      <td className="px-4 py-3.5">
-                        <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset shadow-2xs', statusBadgeClass(order.orderStatus))}>
-                          {order.orderStatus}
-                        </span>
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-4 py-3.5 text-left">
-                        <button
-                          type="button"
-                          aria-label="Row actions"
-                          onClick={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            openContextMenu(
-                              {
-                                preventDefault: () => {},
-                                stopPropagation: () => {},
-                                clientX: rect.right,
-                                clientY: rect.bottom,
-                              },
-                              order.orderId
-                            );
-                          }}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                        >
-                          <MoreVertical size={16} />
-                        </button>
+                      {/* Material Availability */}
+                      <td
+                        style={
+                          order.hasShortage
+                            ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
+                            : order.materialAvailabilityStatus === 'Pending Check'
+                              ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
+                              : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
+                        }
+                        className={cn(
+                          "px-4 py-3.5 whitespace-nowrap text-xs text-center border-x",
+                          order.hasShortage
+                            ? "border-red-200 dark:border-red-900"
+                            : order.materialAvailabilityStatus === 'Pending Check'
+                              ? "border-amber-200 dark:border-amber-900"
+                              : "border-emerald-200 dark:border-emerald-900"
+                        )}
+                      >
+                        <div className="flex flex-col items-center justify-center gap-0.5">
+                          <div className="flex items-center gap-1.5 font-bold">
+                            {order.hasShortage ? (
+                              <AlertCircle size={14} className="text-red-700 shrink-0" />
+                            ) : order.materialAvailabilityStatus === 'Pending Check' ? (
+                              <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
+                            ) : (
+                              <CheckCircle size={14} className="text-emerald-700 shrink-0" />
+                            )}
+                            <span>{order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : 'Available')}</span>
+                          </div>
+                          {order.totalRequiredQty > 0 && (
+                            <div className="text-[10px] opacity-90 font-mono tracking-tight">
+                              Req: {order.totalRequiredQty} | Res: {order.totalReservedQty || 0} {order.hasShortage ? `| Short: ${order.totalShortQty || order.totalShort}` : ''}
+                            </div>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

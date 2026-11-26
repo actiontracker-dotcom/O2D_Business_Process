@@ -11,14 +11,14 @@
  */
 
 // Valid business module keys (canonical)
-export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd', 'materialRequest', 'allOrders'];
+export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'otd', 'materialRequest', 'allOrders', 'status'];
 
 // Legacy role to module keys mapping (for backward compatibility with existing sheet data)
 export const LEGACY_ROLE_TO_MODULES = {
-  'order': ['order', 'inventory', 'otd', 'allOrders'],
-  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders'],
-  'logistics': ['order', 'dispatch', 'delivery', 'inventory', 'otd', 'allOrders'],
-  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders'],
+  'order': ['order', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
+  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
+  'logistics': ['order', 'dispatch', 'delivery', 'partialDeliver', 'inventory', 'otd', 'allOrders', 'status'],
+  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
 };
 
 // Business module definitions
@@ -40,9 +40,18 @@ export const MODULES = {
   allOrders: {
     key: 'allOrders',
     label: 'All Orders',
-    routes: ['/orders/all', '/orders/all/*'],
+    href: '/all-orders',
+    routes: ['/all-orders', '/all-orders/*'],
     apis: ['/api/orders'],
-    description: 'All orders archive and history',
+    description: 'All orders listing and history',
+  },
+  status: {
+    key: 'status',
+    label: 'Status',
+    href: '/orders/status',
+    routes: ['/orders/status', '/orders/status/*', '/orders/all', '/orders/all/*'],
+    apis: ['/api/orders'],
+    description: 'Order status history and completed archive',
   },
   invoice: {
     key: 'invoice',
@@ -71,6 +80,13 @@ export const MODULES = {
     routes: ['/delivery', '/delivery/*'],
     apis: ['/api/delivery'],
     description: 'Delivery creation, completion and POD',
+  },
+  partialDeliver: {
+    key: 'partialDeliver',
+    label: 'Partial Deliver',
+    routes: ['/partial-deliver', '/partial-deliver/*'],
+    apis: ['/api/delivery', '/api/dispatch', '/api/orders'],
+    description: 'Partial delivery management and tracking',
   },
   inventory: {
     key: 'inventory',

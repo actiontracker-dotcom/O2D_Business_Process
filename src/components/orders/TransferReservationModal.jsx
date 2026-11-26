@@ -115,16 +115,23 @@ function SearchableOrderSelect({ label, orders, value, onChange, placeholder, di
   );
 }
 
-export default function TransferReservationModal({ isOpen, onClose, onSuccess }) {
+export default function TransferReservationModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  initialSourceId = '',
+  initialDestId = '',
+  initialPartNo = '',
+}) {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
   const [orders, setOrders] = useState([]);
-  const [selectedSourceId, setSelectedSourceId] = useState('');
-  const [selectedDestId, setSelectedDestId] = useState('');
-  const [selectedPartNo, setSelectedPartNo] = useState('');
+  const [selectedSourceId, setSelectedSourceId] = useState(initialSourceId || '');
+  const [selectedDestId, setSelectedDestId] = useState(initialDestId || '');
+  const [selectedPartNo, setSelectedPartNo] = useState(initialPartNo || '');
   const [transferQty, setTransferQty] = useState('');
   const [reason, setReason] = useState('');
 
@@ -137,9 +144,9 @@ export default function TransferReservationModal({ isOpen, onClose, onSuccess })
     if (!isOpen) return;
     setError('');
     setSuccessMsg('');
-    setSelectedSourceId('');
-    setSelectedDestId('');
-    setSelectedPartNo('');
+    setSelectedSourceId(initialSourceId || '');
+    setSelectedDestId(initialDestId || '');
+    setSelectedPartNo(initialPartNo || '');
     setTransferQty('');
     setReason('');
     setSourceDetail(null);
