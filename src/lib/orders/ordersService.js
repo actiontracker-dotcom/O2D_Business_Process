@@ -1604,7 +1604,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   // Independent reads: Order_Items / Invoices / Material_Requests / Payments / Dispatch / Delivery
   // sheets and none of them is derived from another. Failures stay isolated
   // per sheet.
-  const [items, invoiceRows, mrRows, paymentRows, dispatchRows, deliveryRows, inventoryData, allItemRows, allOrdersRows] = await Promise.all([
+  const [items, invoiceRows, mrRows, paymentRows, dispatchRows, deliveryRows, inventoryData, allItemRows, allOrdersRows, customerRows] = await Promise.all([
     getOrderItems(orderId, { fresh }),
     getRows(SHEET_NAMES.INVOICES).catch(() => null),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => null),
@@ -1614,6 +1614,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     loadInventory({ forceRefresh: false }).catch(() => ({ records: [] })),
     getRows(SHEET_NAMES.ORDER_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
+    getRows(SHEET_NAMES.CUSTOMERS).catch(() => []),
   ]);
 
   // Compute physical stock and order-wise reserved stock maps for items
@@ -1962,7 +1963,32 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
   order.customerOutstandingSummary = engine.getCustomerOutstandingSummary(order.orderId, order.customerId, order.customerName);
   order.previousOutstanding = order.customerOutstandingSummary;
 
-  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries };
+  let customer = null;
+  if (customerRows && customerRows.length > 0) {
+    const custRow = customerRows.find((r) =>
+      (order.customerId && parseText(r['Customer ID']) === order.customerId) ||
+      (order.customerName && parseText(r['Customer Name'])?.toLowerCase() === order.customerName?.toLowerCase())
+    );
+    if (custRow) {
+      customer = {
+        customerId: parseText(custRow['Customer ID']),
+        customerName: parseText(custRow['Customer Name']),
+        gstNo: parseText(custRow['GST NO']),
+        address: parseText(custRow['Full Address with GST']) || parseText(custRow['Full Address']),
+        stateName: parseText(custRow['State Name']),
+        stateCode: parseText(custRow['State Code']),
+        contactPerson: parseText(custRow['Contact Person']),
+        contactNumber: parseText(custRow['Contact Number']),
+        email: parseText(custRow['Email Id To']),
+        division: parseText(custRow['Division']),
+        paymentTerms: parseText(custRow['Payment Terms']),
+        termsOfDelivery: parseText(custRow['Terms Of Delivery']),
+        validity: parseText(custRow['Validity']) || parseText(custRow['Quotation Validity']),
+      };
+    }
+  }
+
+  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries, customer };
 }
 
 /**

@@ -4,9 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
-  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, X, ExternalLink, AlertTriangle, ArrowRightLeft
+  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
+import { generateQuotationPdf } from '@/lib/pdf/generateQuotationPdf';
 import { TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -363,6 +364,34 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     generateInvoicePdf(invoice, order || {}, items || []);
   };
 
+  const handleDownloadQuotationPdf = async () => {
+    if (!order) return;
+    try {
+      setActionLoading(true);
+      setActionError('');
+      await generateQuotationPdf(order, items || [], orderDetail?.customer || {});
+    } catch (err) {
+      console.error('Error generating quotation PDF:', err);
+      setActionError('Failed to generate quotation PDF: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handlePrintQuotationPdf = async () => {
+    if (!order) return;
+    try {
+      setActionLoading(true);
+      setActionError('');
+      await generateQuotationPdf(order, items || [], orderDetail?.customer || {}, { print: true });
+    } catch (err) {
+      console.error('Error printing quotation PDF:', err);
+      setActionError('Failed to print quotation PDF: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Populate modals on opening
   const openVerifyPaymentModal = () => {
     setVerifyPaymentForm({
@@ -437,12 +466,34 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
         </div>
 
         <div className="flex items-center gap-2">
+          {!loading && order && (
+            <>
+              <button
+                type="button"
+                onClick={handlePrintQuotationPdf}
+                disabled={actionLoading}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 hover:text-blue-600 transition-colors disabled:opacity-50 cursor-pointer dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
+                title="Print Quotation"
+              >
+                <Printer size={14} className="text-blue-600 dark:text-blue-400" /> Print Quotation
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadQuotationPdf}
+                disabled={actionLoading}
+                className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors disabled:opacity-50 cursor-pointer"
+                title="Download Quotation PDF"
+              >
+                <FileDown size={14} /> Download Quotation
+              </button>
+            </>
+          )}
           {!loading && !isCancelled && !isDelivered && (
             <button
               type="button"
               onClick={handleCancelOrder}
               disabled={actionLoading}
-              className="flex items-center gap-1.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-900/50"
+              className="flex items-center gap-1.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-900/50 cursor-pointer"
             >
               <XCircle size={14} /> Cancel Order
             </button>

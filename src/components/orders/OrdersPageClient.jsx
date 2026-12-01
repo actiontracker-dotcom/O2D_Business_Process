@@ -825,11 +825,12 @@ export default function OrdersPageClient() {
       )}
 
       <CommonFilterBar
+        showFilterButton={false}
         quickFilter={quickFilter}
         onQuickFilterChange={handleQuickFilterChange}
         search={search}
         onSearchChange={(val) => { setSearch(val); setPage(1); }}
-        searchPlaceholder="Search Order ID, Customer, Sales Person..."
+        searchPlaceholder="Advanced Search: Customer Name, Order ID/PO, Quotation No, Division, Value..."
         dateRange={dateRange}
         onDateRangeChange={handleDateRangeChange}
         dateFrom={dateFrom}

@@ -258,11 +258,12 @@ export default function AllOrdersPageClient() {
 
       {/* Filter Bar */}
       <CommonFilterBar
+        showFilterButton={false}
         quickFilter={quickFilter}
         onQuickFilterChange={handleQuickFilterChange}
         search={search}
         onSearchChange={(v) => { setSearch(v); setPage(1); }}
-        searchPlaceholder="Search by Order ID, Customer, PO, Sales Person..."
+        searchPlaceholder="Advanced Search: Customer Name, Order ID/PO, Quotation No, Division, Value..."
         customer={customer}
         onCustomerChange={(v) => { setCustomer(v); setPage(1); }}
         customerOptions={filterOptions.customers}
