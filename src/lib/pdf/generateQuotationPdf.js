@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { numberToWords } from './generateInvoicePdf.js';
+import { numberToWords } from './generateInvoicePdf';
 
 function formatNum(value) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';

@@ -2217,23 +2217,29 @@ export async function addOrderItem(orderId, partNo, requiredQty, user = 'System'
   const itemId = await generateId(SHEET_NAMES.ORDER_ITEMS, existingItemIds);
   const today = todaySheetDate();
 
+  const unitPrice = parseNumberOrZero(inventoryPart.unitPrice || inventoryPart.rate || inventoryPart.price || inventoryPart['Unit Price'] || inventoryPart['Rate']);
+  const gstRate = parseNumberOrZero(inventoryPart.gstRate || inventoryPart['GST Rate'] || 18);
+  const basicAmount = requiredQty * unitPrice;
+  const gstAmount = (basicAmount * gstRate) / 100;
+  const totalAmount = basicAmount + gstAmount;
+
   const itemRow = {
     'Order Item ID': itemId,
     'Order ID': orderId,
     'Customer ID': order.customerId || '',
     'Part No': partNo.trim(),
-    'Description': inventoryPart.description || '',
-    'HSN Code': inventoryPart.hsnCode || '',
-    'UOM': inventoryPart.uom || '',
+    'Description': inventoryPart.description || parseText(inventoryPart['Description']) || '',
+    'HSN Code': inventoryPart.hsnCode || parseText(inventoryPart['HSN Code']) || '',
+    'UOM': inventoryPart.uom || parseText(inventoryPart['UOM']) || 'NOS',
     'Ordered Qty': requiredQty,
-    'Unit Price': 0,
+    'Unit Price': unitPrice,
     'Discount': 0,
     'Other Rate': 0,
-    'GST Rate': 0,
-    'Basic Amount': 0,
-    'GST Amount': 0,
-    'Total Amount': 0,
-    'Availability': inventoryPart.calc?.stockStatus || '',
+    'GST Rate': gstRate,
+    'Basic Amount': basicAmount,
+    'GST Amount': gstAmount,
+    'Total Amount': totalAmount,
+    'Availability': inventoryPart.calc?.stockStatus || parseText(inventoryPart['Availability']) || '',
     'Required Qty': requiredQty,
     'Available Qty': 0,
     'Reserved Qty': 0,
@@ -2386,6 +2392,7 @@ export async function deleteOrderItem(orderId, orderItemId, user = 'System') {
 
   let rowIndex = -1;
   let deletedPartNo = '';
+  let currentItem = null;
   for (let i = 0; i < dataRows.length; i++) {
     const rowObj = {};
     headerIndex.forEach(({ colIndex, original }) => {
@@ -2395,12 +2402,26 @@ export async function deleteOrderItem(orderId, orderItemId, user = 'System') {
         parseText(rowObj['Order ID']) === orderId) {
       rowIndex = i;
       deletedPartNo = parseText(rowObj['Part No']);
+      currentItem = rowObj;
       break;
     }
   }
 
-  if (rowIndex === -1) {
+  if (rowIndex === -1 || !currentItem) {
     throw new Error('Order Item not found.');
+  }
+
+  // Transaction history restriction: Do not allow deletion if invoiced, dispatched, or delivered
+  const itemInvoiced = parseNumberOrZero(currentItem['Invoiced Qty']);
+  const itemDispatched = parseNumberOrZero(currentItem['Dispatched Qty']);
+  const itemDelivered = parseNumberOrZero(currentItem['Delivered Qty']);
+
+  if (itemInvoiced > 0 || itemDispatched > 0 || itemDelivered > 0) {
+    const reasons = [];
+    if (itemInvoiced > 0) reasons.push(`${itemInvoiced} invoiced`);
+    if (itemDispatched > 0) reasons.push(`${itemDispatched} dispatched`);
+    if (itemDelivered > 0) reasons.push(`${itemDelivered} delivered`);
+    throw new Error(`Cannot delete Part "${deletedPartNo}": ${reasons.join(', ')}. Existing transaction history must be preserved.`);
   }
 
   // Clear the row by writing empty values to all columns

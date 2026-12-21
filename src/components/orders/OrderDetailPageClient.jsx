@@ -59,6 +59,17 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const [showCompleteDispatchModal, setShowCompleteDispatchModal] = useState(false);
   const [showCompleteDeliveryModal, setShowCompleteDeliveryModal] = useState(false);
 
+  // Add & Remove Item States
+  const [showAddItemModal, setShowAddItemModal] = useState(false);
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchingInventory, setSearchingInventory] = useState(false);
+  const [selectedInventoryPart, setSelectedInventoryPart] = useState(null);
+  const [addItemQty, setAddItemQty] = useState('1');
+  const [addItemModalError, setAddItemModalError] = useState('');
+  const [addItemModalSubmitting, setAddItemModalSubmitting] = useState(false);
+  const [itemToDelete, setItemToDelete] = useState(null);
+
   // Modal Form Inputs
   const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
   const [verifyPaymentForm, setVerifyPaymentForm] = useState({ paymentMode: '', transactionReference: '', bank: '', remark: '' });
@@ -387,6 +398,119 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     } catch (err) {
       console.error('Error printing quotation PDF:', err);
       setActionError('Failed to print quotation PDF: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Add Item Inventory Search Handler
+  useEffect(() => {
+    if (!showAddItemModal || !inventorySearch || inventorySearch.trim().length < 2) {
+      setSearchResults([]);
+      setSearchingInventory(false);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearchingInventory(true);
+      try {
+        const res = await fetch(`/api/inventory?search=${encodeURIComponent(inventorySearch.trim())}&pageSize=15`);
+        const json = await res.json();
+        if (res.ok) {
+          setSearchResults(json.data || []);
+        } else {
+          setSearchResults([]);
+        }
+      } catch (err) {
+        console.error('Failed to search inventory:', err);
+        setSearchResults([]);
+      } finally {
+        setSearchingInventory(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [showAddItemModal, inventorySearch]);
+
+  const openAddItemModal = () => {
+    setInventorySearch('');
+    setSearchResults([]);
+    setSelectedInventoryPart(null);
+    setAddItemQty('1');
+    setAddItemModalError('');
+    setShowAddItemModal(true);
+  };
+
+  const handleAddItemSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedInventoryPart) {
+      setAddItemModalError('Please search and select a product from inventory.');
+      return;
+    }
+    const qty = Number(addItemQty);
+    if (!qty || qty <= 0) {
+      setAddItemModalError('Please enter a valid positive required quantity.');
+      return;
+    }
+    setAddItemModalSubmitting(true);
+    setAddItemModalError('');
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/orders/${orderId}/items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partNo: selectedInventoryPart.partNo, requiredQty: qty }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to add item');
+
+      setShowAddItemModal(false);
+      setActionMessage(`Part "${selectedInventoryPart.partNo}" added successfully to Order ${orderId}.`);
+      await loadAllData();
+    } catch (err) {
+      setAddItemModalError(err.message);
+    } finally {
+      setAddItemModalSubmitting(false);
+    }
+  };
+
+  const handleOpenDeleteItemModal = (item) => {
+    setActionError('');
+    setActionMessage('');
+    const invoiced = Number(item.invoicedQty || 0);
+    const dispatched = Number(item.dispatchedQty || 0);
+    const delivered = Number(item.deliveredQty || 0);
+
+    if (invoiced > 0 || dispatched > 0 || delivered > 0) {
+      const reasons = [];
+      if (invoiced > 0) reasons.push(`${invoiced} invoiced`);
+      if (dispatched > 0) reasons.push(`${dispatched} dispatched`);
+      if (delivered > 0) reasons.push(`${delivered} delivered`);
+      setActionError(`Cannot delete Part "${item.partNo}": ${reasons.join(', ')}. Existing transaction history must be preserved.`);
+      return;
+    }
+    setItemToDelete(item);
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!itemToDelete) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/orders/${orderId}/items/${itemToDelete.orderItemId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to remove item');
+
+      const deletedPart = itemToDelete.partNo;
+      setItemToDelete(null);
+      setActionMessage(`Part "${deletedPart}" removed successfully from Order ${orderId}.`);
+      await loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+      setItemToDelete(null);
     } finally {
       setActionLoading(false);
     }
@@ -745,8 +869,19 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
             {/* Order Items Table */}
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
-              <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Order Items ({items.length})</h2>
+              <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Order Items ({items.length})</h2>
+                  {!isCancelled && (
+                    <button
+                      type="button"
+                      onClick={openAddItemModal}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
+                    >
+                      <Plus size={14} /> Add Item
+                    </button>
+                  )}
+                </div>
                 {summary && (
                   <div className="flex items-center gap-3 text-xs">
                     <span className="text-slate-500 dark:text-slate-400">Req: <b className="text-slate-900 dark:text-slate-100">{summary.totalRequired}</b></span>
@@ -769,27 +904,59 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <th className="px-3 py-2.5 text-left">Delivered</th>
                       <th className="px-3 py-2.5">Fulfillment</th>
                       <th className="px-3 py-2.5 text-left">Total Amount</th>
+                      {!isCancelled && (
+                        <th className="px-3 py-2.5 text-center">Actions</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
-                    {items.map((item) => (
-                      <tr key={item.orderItemId || item.partNo}>
-                        <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
-                        <td className="px-3 py-2.5 max-w-[150px] truncate">{item.description || '—'}</td>
-                        <td className="px-3 py-2.5 text-left font-semibold">{item.requiredQty || item.orderedQty}</td>
-                        <td className="px-3 py-2.5 text-left font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
-                        <td className="px-3 py-2.5 text-left font-medium text-rose-700 dark:text-rose-400">{item.shortQty || 0}</td>
-                        <td className="px-3 py-2.5 text-left font-medium text-blue-700 dark:text-blue-400">{item.invoicedQty || 0}</td>
-                        <td className="px-3 py-2.5 text-left font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
-                        <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
-                            {item.fulfillmentType || 'Pending'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
-                      </tr>
-                    ))}
+                    {items.map((item) => {
+                      const hasHistory = (item.invoicedQty || 0) > 0 || (item.dispatchedQty || 0) > 0 || (item.deliveredQty || 0) > 0;
+                      return (
+                        <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
+                          <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
+                          <td className="px-3 py-2.5 max-w-[150px] truncate" title={item.description || ''}>{item.description || '—'}</td>
+                          <td className="px-3 py-2.5 text-left font-semibold">{item.requiredQty || item.orderedQty}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-emerald-700 dark:text-emerald-400">{item.availableQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-rose-700 dark:text-rose-400">{item.shortQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-blue-700 dark:text-blue-400">{item.invoicedQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
+                          <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
+                              {item.fulfillmentType || 'Pending'}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
+                          {!isCancelled && (
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteItemModal(item)}
+                                disabled={actionLoading || hasHistory}
+                                title={
+                                  hasHistory
+                                    ? `Cannot delete: ${[
+                                        item.invoicedQty > 0 ? `${item.invoicedQty} invoiced` : '',
+                                        item.dispatchedQty > 0 ? `${item.dispatchedQty} dispatched` : '',
+                                        item.deliveredQty > 0 ? `${item.deliveredQty} delivered` : ''
+                                      ].filter(Boolean).join(', ')}`
+                                    : "Remove Item"
+                                }
+                                className={cn(
+                                  "p-1.5 rounded transition-colors",
+                                  hasHistory
+                                    ? "text-slate-300 dark:text-slate-700 cursor-not-allowed"
+                                    : "text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                                )}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1819,6 +1986,281 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               >
                 <span>Continue & Generate Invoice</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Item Modal */}
+      {showAddItemModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-2xs p-4" onClick={() => setShowAddItemModal(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 dark:border-slate-800" onClick={(e) => e.stopPropagation()}>
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white dark:bg-slate-800">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Plus className="w-5 h-5 text-blue-400" />
+                Add Item to Order
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddItemModal(false)}
+                className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form */}
+            <form onSubmit={handleAddItemSubmit} className="p-6 space-y-4">
+              {/* Product Search Input */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Search Product (Part Number or Description) *
+                </label>
+                <div className="relative">
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={inventorySearch}
+                    onChange={(e) => setInventorySearch(e.target.value)}
+                    placeholder="Type Part No or Description to search..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-8 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100"
+                  />
+                  {inventorySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setInventorySearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Search Loading Indicator */}
+                {searchingInventory && (
+                  <p className="text-[11px] text-blue-600 dark:text-blue-400 flex items-center gap-1 mt-1">
+                    <RefreshCw size={12} className="animate-spin" /> Searching inventory...
+                  </p>
+                )}
+
+                {/* Search Results Dropdown List */}
+                {!selectedInventoryPart && searchResults.length > 0 && (
+                  <div className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:bg-slate-800 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-700/60 z-10">
+                    {searchResults.map((p) => {
+                      const avail = p.freeStock ?? p.calc?.totalQty ?? p.totalQty ?? 0;
+                      return (
+                        <div
+                          key={p.partNo}
+                          onClick={() => {
+                            setSelectedInventoryPart(p);
+                            setSearchResults([]);
+                          }}
+                          className="p-2.5 hover:bg-blue-50 dark:hover:bg-slate-700/60 cursor-pointer transition flex items-center justify-between text-xs"
+                        >
+                          <div>
+                            <span className="font-mono font-bold text-blue-600 dark:text-blue-400 block">{p.partNo}</span>
+                            <span className="text-slate-600 dark:text-slate-300 text-[11px] truncate max-w-[260px] block">{p.description || '—'}</span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-slate-500 dark:text-slate-400 text-[10px] block">Stock: <b className={avail > 0 ? "text-emerald-600 font-bold" : "text-rose-600 font-bold"}>{avail}</b></span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-200 block">{formatCurrency(p.unitPrice || p.rate || 0)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Selected Product Card */}
+              {selectedInventoryPart ? (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3.5 space-y-2 dark:bg-slate-800/80 dark:border-blue-900/60">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400 tracking-wider">Selected Product</span>
+                      <h4 className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">{selectedInventoryPart.partNo}</h4>
+                      <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">{selectedInventoryPart.description || '—'}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInventoryPart(null)}
+                      className="text-xs text-rose-600 hover:text-rose-800 underline font-medium cursor-pointer"
+                    >
+                      Change
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-blue-100 dark:border-slate-700 text-xs">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Physical Stock</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedInventoryPart.freeStock ?? selectedInventoryPart.calc?.totalQty ?? selectedInventoryPart.totalQty ?? 0} {selectedInventoryPart.uom || 'NOS'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Unit Price</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{formatCurrency(selectedInventoryPart.unitPrice || selectedInventoryPart.rate || 0)}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block text-[10px]">GST Rate</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{selectedInventoryPart.gstRate || 18}%</span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                inventorySearch.trim().length >= 2 && !searchingInventory && searchResults.length === 0 && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400 font-medium">No matching products found in inventory.</p>
+                )
+              )}
+
+              {/* Quantity Input & Calculation */}
+              {selectedInventoryPart && (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Required Quantity *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={addItemQty}
+                      onChange={(e) => setAddItemQty(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100"
+                    />
+                  </div>
+
+                  {/* Amount Breakdown Preview */}
+                  {(() => {
+                    const price = selectedInventoryPart.unitPrice || selectedInventoryPart.rate || 0;
+                    const gst = selectedInventoryPart.gstRate || 18;
+                    const qty = Number(addItemQty) || 0;
+                    const basic = qty * price;
+                    const gstAmt = (basic * gst) / 100;
+                    const total = basic + gstAmt;
+
+                    return (
+                      <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block text-[10px]">Calculated Line Total</span>
+                          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                            Basic: {formatCurrency(basic)} + GST ({gst}%): {formatCurrency(gstAmt)}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-base font-bold text-blue-700 dark:text-blue-400 font-mono block">
+                            {formatCurrency(total)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Error Alert inside Modal */}
+              {addItemModalError && (
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 p-2.5 rounded-lg border border-rose-200 dark:bg-rose-950/40 dark:border-rose-900">
+                  {addItemModalError}
+                </p>
+              )}
+
+              {/* Modal Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddItemModal(false)}
+                  disabled={addItemModalSubmitting}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addItemModalSubmitting || !selectedInventoryPart || Number(addItemQty) <= 0}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {addItemModalSubmitting && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Add Item to Order</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Item Confirmation Modal */}
+      {itemToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-2xs p-4" onClick={() => setItemToDelete(null)}>
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-rose-200 dark:border-rose-900/50" onClick={(e) => e.stopPropagation()}>
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 bg-rose-700 text-white">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Trash2 className="w-5 h-5 text-rose-200" />
+                Remove Order Item
+              </h3>
+              <button
+                type="button"
+                onClick={() => setItemToDelete(null)}
+                className="p-1 text-rose-200 hover:text-white rounded-lg hover:bg-rose-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6 space-y-4 text-xs">
+              <p className="text-slate-700 dark:text-slate-300">
+                Are you sure you want to remove this item from Order <strong className="font-mono text-slate-900 dark:text-slate-100">{orderId}</strong>?
+              </p>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2 dark:bg-slate-800 dark:border-slate-700">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-slate-500 block">Part Number</span>
+                  <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">{itemToDelete.partNo}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-slate-500 block">Description</span>
+                  <span className="font-medium text-slate-800 dark:text-slate-200">{itemToDelete.description || '—'}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">Required Quantity</span>
+                    <span className="font-bold text-slate-900 dark:text-slate-100">{itemToDelete.requiredQty || itemToDelete.orderedQty} {itemToDelete.uom || 'NOS'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[10px]">Line Total Amount</span>
+                    <span className="font-bold text-blue-700 dark:text-blue-400 font-mono">{formatCurrency(itemToDelete.totalAmount)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg text-amber-800 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  Removing this item will release its reserved stock and recalculate all order quantity and amount summaries.
+                </span>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setItemToDelete(null)}
+                  disabled={actionLoading}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteItem}
+                  disabled={actionLoading}
+                  className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {actionLoading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Remove Item</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
