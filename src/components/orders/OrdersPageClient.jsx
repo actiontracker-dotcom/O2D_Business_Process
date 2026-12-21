@@ -879,12 +879,7 @@ export default function OrdersPageClient() {
                       Quotation No
                     </span>
                   </th>
-                  <th className="px-4 py-3.5">
-                    <span className="flex items-center gap-1.5">
-                      <Package className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                      Order Number
-                    </span>
-                  </th>
+
                   <th className="px-4 py-3.5">
                     <span className="flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
@@ -933,12 +928,7 @@ export default function OrdersPageClient() {
                         )}
                       </td>
 
-                      {/* Order Number */}
-                      <td className="px-4 py-3.5">
-                        <span className="inline-flex items-center rounded-md bg-indigo-50/60 dark:bg-indigo-950/40 px-2 py-0.5 text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/40">
-                          {order.orderNumber || order.customerPoNo || order.orderId}
-                        </span>
-                      </td>
+
 
                       {/* Order Date */}
                       <td className="whitespace-nowrap px-4 py-3.5 text-xs font-medium text-slate-600 dark:text-slate-400">
