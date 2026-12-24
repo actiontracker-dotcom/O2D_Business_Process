@@ -27,6 +27,7 @@
 import { hasModuleAccess } from '../permissions.js';
 
 export const LIFECYCLE = {
+  AVAILABLE: 'Available',
   PROCESSING: 'Processing',
   MATERIAL_REQUIRED: 'Material Required',
   MATERIAL_AVAILABLE: 'Material Available',
@@ -64,6 +65,7 @@ export const MASTER_STATUS_VALUES = Object.values(LIFECYCLE);
 
 /** Canonical tab/filter list — identical on every module page. */
 export const LIFECYCLE_TABS = [
+  LIFECYCLE.AVAILABLE,
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.MATERIAL_AVAILABLE,
@@ -79,8 +81,9 @@ export const LIFECYCLE_TABS = [
 
 /** Single badge palette for the master status across all pages. */
 export const LIFECYCLE_BADGE_CLASS = {
-  [LIFECYCLE.PROCESSING]: 'bg-amber-50 text-amber-700 ring-amber-200',
-  [LIFECYCLE.WON]: 'bg-amber-50 text-amber-700 ring-amber-200',
+  [LIFECYCLE.AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  [LIFECYCLE.PROCESSING]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  [LIFECYCLE.WON]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.MATERIAL_REQUIRED]: 'bg-violet-50 text-violet-700 ring-violet-200',
   [LIFECYCLE.MATERIAL_AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.INVOICE]: 'bg-blue-50 text-blue-700 ring-blue-200',

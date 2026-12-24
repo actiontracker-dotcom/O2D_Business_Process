@@ -18,8 +18,8 @@ import TransferReservationModal from './TransferReservationModal';
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { computePresetDates } from '@/lib/utils/datePresets';
 
-// Single master Order Lifecycle Status — identical on every module page.
-const STATUS_TABS = ['All Orders', 'Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Cancelled', 'Closed'];
+// Single master Order Lifecycle Status for initial order intake & stock checking stage
+const STATUS_TABS = ['All Active', 'Available', 'Material Required', 'Cancelled'];
 
 // ---------------------------------------------------------------------------
 // Date helpers (ISO YYYY-MM-DD <-> DD-MM-YYYY display)
@@ -235,8 +235,12 @@ export default function OrdersPageClient() {
     try {
       const { search: fSearch, customer: fCustomer, salesPerson: fSalesPerson, division: fDivision, orderStatus: fOrderStatus, priority: fPriority, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
-      if (nextStatus === 'All Orders' || nextStatus === 'Active Orders' || nextStatus === 'All Orders (History)') {
-        params.set('status', 'all');
+      if (nextStatus === 'All Active' || nextStatus === 'All Orders' || nextStatus === 'Active Orders') {
+        params.set('status', 'active');
+      } else if (nextStatus === 'Available') {
+        params.set('status', 'available');
+      } else if (nextStatus === 'Material Required') {
+        params.set('status', 'material required');
       } else if (nextStatus) {
         params.set('status', nextStatus);
       }

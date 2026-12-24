@@ -18,12 +18,13 @@ import { LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 const STATUS_OPTIONS = [
   'All Status',
-  'Processing',
+  'Available',
   'Material Required',
   'Invoice',
   'Payment',
   'Dispatch',
   'Delivery',
+  'Partially Delivered',
   'Delivered',
   'Cancelled',
   'Closed',
@@ -436,7 +437,7 @@ export default function StatusPageClient() {
                         {/* MANDATORY CURRENT STATUS COLUMN */}
                         <td className="px-4 py-3.5 text-center whitespace-nowrap">
                           <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset shadow-2xs', statusBadgeClass(row.orderStatus))}>
-                            {row.orderStatus}
+                            {(row.orderStatus === 'Processing' || row.orderStatus === 'Won' || row.orderStatus === 'Material Available') ? 'Available' : row.orderStatus}
                           </span>
                         </td>
 

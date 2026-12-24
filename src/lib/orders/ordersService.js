@@ -433,11 +433,14 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     'Closed': 0,
   };
 
+  const isPreInvoiceStatus = (st) => ['processing', 'material required', 'material available', 'won', 'new', 'mr'].includes(st);
+  const isDownstreamStatus = (st) => ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+
   for (const row of baseFiltered) {
     const st = parseText(row['Order Status']).trim().toLowerCase();
     const shortQty = totalShortFor(row);
 
-    if ((st === 'processing' || st === 'material available' || st === 'won') && shortQty === 0) {
+    if ((isPreInvoiceStatus(st) || shortQty > 0) && !isDownstreamStatus(st) && st !== 'cancelled') {
       stageCounts['Active Orders']++;
     }
 
@@ -445,11 +448,11 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       stageCounts['All Orders (History)']++;
     }
 
-    if (st === 'processing' || (st === 'won' && shortQty === 0)) {
+    if (st === 'processing' || st === 'new' || (st === 'won' && shortQty === 0)) {
       stageCounts['Processing']++;
     }
 
-    if ((st === 'material required' || shortQty > 0) && !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st)) {
+    if ((st === 'material required' || st === 'mr' || shortQty > 0) && !isDownstreamStatus(st) && st !== 'cancelled') {
       stageCounts['Material Required']++;
     }
 
@@ -466,15 +469,15 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     if (st === 'closed') stageCounts['Closed']++;
   }
 
-  // Filter by requested status
+  // Filter by requested status (Tab or explicit Order Status dropdown filter)
   let filtered = baseFiltered;
-  if (status) {
+  if (status && !orderStatus) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
       // Active Orders workflow stage view: returns orders currently in pre-invoice stage
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return ['processing', 'material required', 'material available', 'won'].includes(st);
+        return (isPreInvoiceStatus(st) || totalShortFor(row) > 0) && !isDownstreamStatus(st) && st !== 'cancelled';
       });
     } else if (wanted === 'all orders (history)' || wanted === 'history' || wanted === 'archive' || wanted === 'all_archive') {
       filtered = baseFiltered.filter((row) => {
@@ -486,27 +489,26 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     } else if (wanted === 'material required' || wanted === 'mr') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'material required' || totalShortFor(row) > 0) &&
-          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st);
+        return totalShortFor(row) > 0 && !isDownstreamStatus(st) && st !== 'cancelled';
       });
     } else if (wanted === 'material available' || wanted === 'available') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'material available' || st === 'processing' || st === 'won') && totalShortFor(row) === 0;
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 && !isDownstreamStatus(st) && st !== 'cancelled';
       });
     } else if (wanted === 'processing') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'processing' || st === 'won');
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 && !isDownstreamStatus(st) && st !== 'cancelled';
       });
     } else {
       filtered = baseFiltered.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
-  } else {
+  } else if (!status && !orderStatus) {
     // Default Orders stage view: return orders currently in pre-invoice stage
     filtered = baseFiltered.filter((row) => {
       const st = parseText(row['Order Status']).trim().toLowerCase();
-      return ['processing', 'material required', 'material available', 'won'].includes(st);
+      return (isPreInvoiceStatus(st) || totalShortFor(row) > 0) && !isDownstreamStatus(st) && st !== 'cancelled';
     });
   }
 
@@ -684,52 +686,53 @@ async function queryOrders({ status } = {}) {
 
   if (status) {
     const wanted = parseText(status).trim().toLowerCase();
-    if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders' || wanted === 'processing') {
+    if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+        const isDownstream = ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+        if (isDownstream || st === 'cancelled') return false;
+        return true;
       });
-    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'history' || wanted === 'archive' || wanted === 'all_archive' || wanted === 'all-orders' || wanted === 'all_orders') {
+    } else if (wanted === 'all' || wanted === 'all orders' || wanted === 'any' || wanted === 'unfiltered') {
+      // Return all orders without status filtering
+    } else if (wanted === 'history' || wanted === 'archive' || wanted === 'all_archive' || wanted === 'all-orders' || wanted === 'all_orders') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st === 'delivered' || st === 'closed' || st === 'cancelled';
       });
-    } else if (wanted === 'any' || wanted === 'unfiltered') {
-      // Return all orders without status filtering
     } else if (wanted === 'material required' || wanted === 'mr') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'material required' || totalShortFor(row) > 0) &&
-          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery'].includes(st);
+        return totalShortFor(row) > 0 &&
+          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
-    } else if (wanted === 'material available' || wanted === 'available') {
+    } else if (wanted === 'material available' || wanted === 'available' || wanted === 'ready') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'material available' || st === 'processing' || st === 'won') && totalShortFor(row) === 0;
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
+          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
-    } else if (wanted === 'ready') {
+    } else if (wanted === 'processing') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
+          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'completed') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st === 'delivered' || st === 'closed' || st === 'completed';
       });
-    } else if (wanted === 'archive' || wanted === 'all_archive' || wanted === 'all-orders' || wanted === 'all_orders') {
-      list = list.filter((row) => {
-        const st = parseText(row['Order Status']).trim().toLowerCase();
-        return st === 'delivered' || st === 'closed' || st === 'cancelled';
-      });
     } else {
       list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
     }
   } else {
-    // Default active view: return active processing orders with full stock available
+    // Default active view: return active processing and material required orders
     list = list.filter((row) => {
       const st = parseText(row['Order Status']).trim().toLowerCase();
-      return (st === 'processing' || st === 'material available' || st === 'won') && totalShortFor(row) === 0;
+      const isDownstream = ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+      if (isDownstream || st === 'cancelled') return false;
+      return true;
     });
   }
 

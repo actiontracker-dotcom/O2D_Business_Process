@@ -11,14 +11,14 @@
  */
 
 // Valid business module keys (canonical)
-export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'otd', 'materialRequest', 'allOrders', 'status'];
+export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'otd', 'materialRequest', 'status'];
 
 // Legacy role to module keys mapping (for backward compatibility with existing sheet data)
 export const LEGACY_ROLE_TO_MODULES = {
-  'order': ['order', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
-  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
-  'logistics': ['order', 'dispatch', 'delivery', 'partialDeliver', 'inventory', 'otd', 'allOrders', 'status'],
-  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'allOrders', 'status', 'partialDeliver'],
+  'order': ['order', 'inventory', 'otd', 'status', 'partialDeliver'],
+  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'status', 'partialDeliver'],
+  'logistics': ['order', 'dispatch', 'delivery', 'partialDeliver', 'inventory', 'otd', 'status'],
+  'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'status', 'partialDeliver'],
 };
 
 // Business module definitions
@@ -26,7 +26,7 @@ export const MODULES = {
   order: {
     key: 'order',
     label: 'Orders',
-    routes: ['/orders', '/orders/all', '/orders/*'],
+    routes: ['/orders', '/orders/*'],
     apis: ['/api/orders'],
     description: 'Order management',
   },
@@ -37,19 +37,11 @@ export const MODULES = {
     apis: ['/api/material-requests'],
     description: 'Material request management',
   },
-  allOrders: {
-    key: 'allOrders',
-    label: 'All Orders',
-    href: '/all-orders',
-    routes: ['/all-orders', '/all-orders/*'],
-    apis: ['/api/orders'],
-    description: 'All orders listing and history',
-  },
   status: {
     key: 'status',
     label: 'Status',
     href: '/orders/status',
-    routes: ['/orders/status', '/orders/status/*', '/orders/all', '/orders/all/*'],
+    routes: ['/orders/status', '/orders/status/*', '/orders/all', '/orders/all/*', '/all-orders'],
     apis: ['/api/orders'],
     description: 'Order status history and completed archive',
   },

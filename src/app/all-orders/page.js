@@ -1,10 +1,5 @@
-import AppShell from '@/components/layout/AppShell';
-import OrdersPageClient from '@/components/orders/OrdersPageClient';
+import { redirect } from 'next/navigation';
 
 export default function AllOrdersRoute() {
-  return (
-    <AppShell title="All Orders">
-      <OrdersPageClient />
-    </AppShell>
-  );
+  redirect('/orders');
 }

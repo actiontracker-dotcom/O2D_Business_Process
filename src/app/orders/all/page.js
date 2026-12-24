@@ -1,10 +1,5 @@
-import AppShell from '@/components/layout/AppShell';
-import AllOrdersPageClient from '@/components/orders/AllOrdersPageClient';
+import { redirect } from 'next/navigation';
 
 export default function AllOrdersPage() {
-  return (
-    <AppShell title="All Orders (Archive & History)">
-      <AllOrdersPageClient />
-    </AppShell>
-  );
+  redirect('/orders/status');
 }
