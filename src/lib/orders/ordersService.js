@@ -9,7 +9,7 @@ import { loadInventory, findByPartNo } from '../inventory/inventoryService.js';
 import { triggerEmailNotification, EMAIL_EVENTS } from '../email/emailService.js';
 import {
   LIFECYCLE, normalizeLifecycle, isTerminal, isStockCheckProtected,
-  assertTransition, lifecycleAfterDelivery, stageForStatus,
+  assertTransition, lifecycleAfterDelivery, stageForStatus, PRE_INVOICE_STATUSES,
 } from './orderLifecycle.js';
 import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '../materialRequests/materialRequestsService.js';
@@ -1989,6 +1989,10 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
         validity: parseText(custRow['Validity']) || parseText(custRow['Quotation Validity']),
       };
     }
+  }
+
+  if (PRE_INVOICE_STATUSES.has(order.orderStatus) && !summary.hasShortage) {
+    order.orderStatus = 'Available';
   }
 
   return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries, customer };

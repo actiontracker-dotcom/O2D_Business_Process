@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { useAppShell } from '@/components/layout/AppShell';
 import {
-  LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES
+  LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES
 } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
 import TransferReservationModal from './TransferReservationModal';
@@ -572,7 +572,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   </h1>
                   {order && (
                     <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
-                      {order.orderStatus}
+                      {(PRE_INVOICE_STATUSES.has(currentStatus) && !summary?.hasShortage) ? 'Available' : order.orderStatus}
                     </span>
                   )}
                 </>
