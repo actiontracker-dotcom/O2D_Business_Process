@@ -146,6 +146,7 @@ export const STOCK_CHECK_PROTECTED_STATUSES = new Set([
 
 /** Statuses in which an invoice may still be created (first/partial batch). */
 export const INVOICEABLE_STATUSES = new Set([
+  LIFECYCLE.AVAILABLE,
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.MATERIAL_AVAILABLE,
@@ -154,6 +155,7 @@ export const INVOICEABLE_STATUSES = new Set([
 
 /** Statuses still on the Order/MR (pre-invoice) side of the workflow. */
 export const PRE_INVOICE_STATUSES = new Set([
+  LIFECYCLE.AVAILABLE,
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.MATERIAL_AVAILABLE,
@@ -165,6 +167,13 @@ export const PRE_INVOICE_STATUSES = new Set([
  * Cancellation is handled separately (any non-terminal → Cancelled).
  */
 const FORWARD_TRANSITIONS = {
+  [LIFECYCLE.AVAILABLE]: new Set([
+    LIFECYCLE.PROCESSING,
+    LIFECYCLE.MATERIAL_REQUIRED,
+    LIFECYCLE.MATERIAL_AVAILABLE,
+    LIFECYCLE.INVOICE,
+    LIFECYCLE.CANCELLED,
+  ]),
   [LIFECYCLE.PROCESSING]: new Set([
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
@@ -311,6 +320,7 @@ export function lifecycleAfterDelivery({ totalOrdered, totalDelivered, hasRemain
 export function nextActionForStatus(status) {
   const s = normalizeLifecycle(status);
   switch (s) {
+    case LIFECYCLE.AVAILABLE:
     case LIFECYCLE.PROCESSING:
     case LIFECYCLE.WON:
       return 'Create Invoice or Create MR';

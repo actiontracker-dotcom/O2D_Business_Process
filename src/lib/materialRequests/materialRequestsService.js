@@ -659,6 +659,7 @@ export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
     mrId,
     {
       Status: 'Completed',
+      'Short Qty': 0,
       'Admin Remark': 'Auto-resolved: all required materials are now available in inventory.',
       'Details Completed': 'Yes',
       'Completed Date': todaySheetDate(),

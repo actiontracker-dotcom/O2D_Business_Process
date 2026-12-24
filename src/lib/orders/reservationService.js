@@ -265,6 +265,12 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       targetStatus = LIFECYCLE.PROCESSING;
     }
 
+    if (!orderHasShortage) {
+      try {
+        await resolveMaterialRequestForOrder(ord.orderId, user);
+      } catch (_) {}
+    }
+
     const statusChanged = ord.status !== targetStatus;
     if (statusChanged) {
       const check = assertTransition(ord.status, targetStatus);
@@ -276,7 +282,7 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
           newStatus: targetStatus,
           newStage: stageForStatus(targetStatus),
         });
-        if (targetStatus === LIFECYCLE.PROCESSING || targetStatus === LIFECYCLE.MATERIAL_AVAILABLE) {
+        if (targetStatus === LIFECYCLE.PROCESSING || targetStatus === LIFECYCLE.MATERIAL_AVAILABLE || targetStatus === LIFECYCLE.AVAILABLE) {
           movedToProcessing.push(ord.orderId);
         }
         if (targetStatus === LIFECYCLE.MATERIAL_REQUIRED) movedToMR.push(ord.orderId);
@@ -309,10 +315,12 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
 
     // Sync Material Request records idempotently
     try {
-      if (
-        (update.newStatus === LIFECYCLE.PROCESSING || update.newStatus === LIFECYCLE.MATERIAL_AVAILABLE) &&
-        update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED
-      ) {
+      const isResolvedTarget = (
+        update.newStatus === LIFECYCLE.PROCESSING ||
+        update.newStatus === LIFECYCLE.MATERIAL_AVAILABLE ||
+        update.newStatus === LIFECYCLE.AVAILABLE
+      );
+      if (isResolvedTarget || update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED) {
         await resolveMaterialRequestForOrder(update.orderId, user);
       }
     } catch (mrErr) {

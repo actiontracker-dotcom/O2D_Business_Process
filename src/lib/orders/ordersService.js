@@ -433,7 +433,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     'Closed': 0,
   };
 
-  const isPreInvoiceStatus = (st) => ['processing', 'material required', 'material available', 'won', 'new', 'mr'].includes(st);
+  const isPreInvoiceStatus = (st) => ['available', 'processing', 'material required', 'material available', 'won', 'new', 'mr'].includes(st);
   const isDownstreamStatus = (st) => ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
 
   for (const row of baseFiltered) {
@@ -1804,11 +1804,22 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
         if (rawItemArrangementData) itemArrangementData = JSON.parse(rawItemArrangementData);
       } catch (_) {}
 
+      const rawStatus = parseText(row['Status']) || 'Pending';
+      const isCompleted = rawStatus.toLowerCase() === 'completed';
+      const effectiveStatus = (!summary.hasShortage && rawStatus === 'Pending') ? 'Completed' : rawStatus;
+      const effectiveShortQty = (isCompleted || !summary.hasShortage) ? 0 : (parseNumber(row['Short Qty']) || 0);
+
+      if (!summary.hasShortage && rawStatus === 'Pending') {
+        resolveMaterialRequestForOrder(orderId, 'System').catch((err) => {
+          console.warn('[orders] Auto-resolve MR failed:', err.message);
+        });
+      }
+
       materialRequest = {
         mrId: parseText(row['Material Request ID']),
         orderId,
-        status: parseText(row['Status']) || 'Pending',
-        shortQty: parseNumber(row['Short Qty']) || 0,
+        status: effectiveStatus,
+        shortQty: effectiveShortQty,
         requiredQty: parseNumber(row['Required Qty']) || 0,
         availableQty: parseNumber(row['Available Qty']) || 0,
         requestDate: normalizeExcelDate(row['Request Date']) || parseText(row['Request Date']) || '',

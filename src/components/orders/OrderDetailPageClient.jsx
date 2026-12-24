@@ -996,7 +996,8 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <button
                         type="button"
                         onClick={() => handleCreateInvoice(false)}
-                        disabled={actionLoading}
+                        disabled={actionLoading || (summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0)}
+                        title={summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0 ? 'Stock shortage exists. Resolve shortage or create Material Request first.' : 'Generate Invoice'}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
                       >
                         <FileText size={14} /> Create Invoice
@@ -2279,10 +2280,12 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 }
 
 function PRE_INVOICE_STAGE(status) {
+  const s = normalizeLifecycle(status);
   return [
+    LIFECYCLE.AVAILABLE,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.WON,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
-  ].includes(status);
+  ].includes(s);
 }
