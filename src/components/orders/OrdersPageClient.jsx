@@ -133,13 +133,13 @@ export default function OrdersPageClient() {
   const handleQuickFilterChange = (filterKey) => {
     setQuickFilter(filterKey);
     setPage(1);
+    let targetTab = 'All Orders';
     if (filterKey === 'materialRequired') {
-      loadOrders(1, 'Material Required');
+      targetTab = 'Material Required';
     } else if (filterKey === 'available') {
-      loadOrders(1, 'Material Available');
-    } else {
-      loadOrders(1, 'All Orders');
+      targetTab = 'Material Available';
     }
+    setActiveTab(targetTab);
   };
 
   // Restore filter state from sessionStorage on mount
@@ -157,6 +157,13 @@ export default function OrdersPageClient() {
         if (parsed.dateRange !== undefined) setDateRange(parsed.dateRange);
         if (parsed.dateFrom !== undefined) setDateFrom(parsed.dateFrom);
         if (parsed.dateTo !== undefined) setDateTo(parsed.dateTo);
+        if (parsed.quickFilter !== undefined) {
+          setQuickFilter(parsed.quickFilter);
+        } else if (parsed.activeTab) {
+          if (parsed.activeTab === 'Material Required') setQuickFilter('materialRequired');
+          else if (parsed.activeTab === 'Material Available' || parsed.activeTab === 'Available') setQuickFilter('available');
+          else setQuickFilter('all');
+        }
         if (parsed.activeTab !== undefined) setActiveTab(parsed.activeTab);
         if (parsed.page !== undefined) setPage(parsed.page);
       }
@@ -168,6 +175,7 @@ export default function OrdersPageClient() {
       sessionStorage.setItem('O2D_STATE_orders', JSON.stringify({
         page,
         activeTab,
+        quickFilter,
         search,
         customer,
         salesPerson,
@@ -237,7 +245,7 @@ export default function OrdersPageClient() {
       const params = new URLSearchParams({ page: String(nextPage), limit: '20' });
       if (nextStatus === 'All Active' || nextStatus === 'All Orders' || nextStatus === 'Active Orders') {
         params.set('status', 'active');
-      } else if (nextStatus === 'Available') {
+      } else if (nextStatus === 'Available' || nextStatus === 'Material Available') {
         params.set('status', 'available');
       } else if (nextStatus === 'Material Required') {
         params.set('status', 'material required');
@@ -336,6 +344,8 @@ export default function OrdersPageClient() {
     setDateRange('All');
     setDateFrom('');
     setDateTo('');
+    setQuickFilter('all');
+    setActiveTab('All Orders');
     setPage(1);
   };
 

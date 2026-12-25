@@ -69,6 +69,13 @@ export default function AllOrdersPageClient() {
         if (parsed.dateRange !== undefined) setDateRange(parsed.dateRange);
         if (parsed.dateFrom !== undefined) setDateFrom(parsed.dateFrom);
         if (parsed.dateTo !== undefined) setDateTo(parsed.dateTo);
+        if (parsed.quickFilter !== undefined) {
+          setQuickFilter(parsed.quickFilter);
+        } else if (parsed.activeTab) {
+          if (parsed.activeTab === 'Material Required') setQuickFilter('materialRequired');
+          else if (parsed.activeTab === 'Material Available' || parsed.activeTab === 'Available') setQuickFilter('available');
+          else setQuickFilter('all');
+        }
         if (parsed.activeTab !== undefined) setActiveTab(parsed.activeTab);
         if (parsed.page !== undefined) setPage(parsed.page);
       }
@@ -80,6 +87,7 @@ export default function AllOrdersPageClient() {
       sessionStorage.setItem('O2D_STATE_allOrders', JSON.stringify({
         page,
         activeTab,
+        quickFilter,
         search,
         customer,
         division,
@@ -108,6 +116,10 @@ export default function AllOrdersPageClient() {
       // If activeTab is 'All Orders', pass status=all to fetch ALL orders across ALL stages.
       if (tab === 'All Orders') {
         params.set('status', 'all');
+      } else if (tab === 'Available' || tab === 'Material Available') {
+        params.set('status', 'available');
+      } else if (tab === 'Material Required') {
+        params.set('status', 'material required');
       } else {
         params.set('status', tab);
       }
@@ -218,13 +230,13 @@ export default function AllOrdersPageClient() {
   const handleQuickFilterChange = (filterKey) => {
     setQuickFilter(filterKey);
     setPage(1);
+    let targetTab = 'All Orders';
     if (filterKey === 'materialRequired') {
-      loadAllOrders(1, 'Material Required');
+      targetTab = 'Material Required';
     } else if (filterKey === 'available') {
-      loadAllOrders(1, 'Material Available');
-    } else {
-      loadAllOrders(1, 'All Orders');
+      targetTab = 'Material Available';
     }
+    setActiveTab(targetTab);
   };
 
   const handleClearFilters = () => {
@@ -236,6 +248,7 @@ export default function AllOrdersPageClient() {
     setDateFrom('');
     setDateTo('');
     setQuickFilter('all');
+    setActiveTab('All Orders');
     setPage(1);
   };
 
