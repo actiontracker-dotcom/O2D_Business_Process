@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Search, RefreshCw, X, Filter, Calendar, AlertCircle, Layers, CheckCircle2, RotateCcw } from 'lucide-react';
+import { Search, RefreshCw, X, Filter, Calendar, AlertCircle, Layers, CheckCircle2, RotateCcw, Building2 } from 'lucide-react';
 import { DATE_PRESET_OPTIONS } from '@/lib/utils/datePresets';
 import { cn } from '@/lib/utils/cn';
 
@@ -160,6 +160,22 @@ export default function CommonFilterBar({
               >
                 <AlertCircle size={14} className={quickFilter === 'materialRequired' ? 'text-white' : 'text-rose-600 dark:text-rose-400'} />
                 <span>Material Required</span>
+              </button>
+
+              {/* Order to Company Button */}
+              <button
+                type="button"
+                onClick={() => onQuickFilterChange('orderToCompany')}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold shadow-sm transition-all duration-150 cursor-pointer',
+                  quickFilter === 'orderToCompany'
+                    ? 'bg-amber-500 text-white ring-2 ring-amber-500/30 font-bold'
+                    : 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                )}
+                title="View orders containing items submitted to Company"
+              >
+                <Building2 size={14} className={quickFilter === 'orderToCompany' ? 'text-white' : 'text-amber-600 dark:text-amber-400'} />
+                <span>Order to Company</span>
               </button>
             </div>
           )}

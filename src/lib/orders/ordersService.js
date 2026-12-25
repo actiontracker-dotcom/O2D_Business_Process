@@ -340,15 +340,28 @@ export async function getOrders({ status } = {}) {
 }
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums] = await Promise.all([
+  const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums, mrRows] = await Promise.all([
     queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
     getRows(SHEET_NAMES.INVOICES).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
     getAllOrderItemsGrouped().catch(() => new Map()),
+    getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => []),
   ]);
   const { list: allOrdersList, totalShortFor } = queryResult;
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+
+  const mrMap = new Map();
+  if (mrRows && Array.isArray(mrRows)) {
+    for (const mrRow of mrRows) {
+      const mrOrderId = parseText(mrRow['Order ID']);
+      const mrId = parseText(mrRow['Material Request ID']);
+      const mrStatus = parseText(mrRow['Status']);
+      if (mrOrderId && mrId && mrStatus.toLowerCase() !== 'cancelled') {
+        mrMap.set(mrOrderId, { mrId, status: mrStatus, row: mrRow });
+      }
+    }
+  }
 
   const getCustomerOutstanding = await buildCustomerOutstandingCalculator({
     ordersRows: allOrdersRows,
@@ -424,6 +437,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     'Processing': 0,
     'Material Required': 0,
     'Material Available': 0,
+    'Order to Company': 0,
     'Invoice': 0,
     'Payment': 0,
     'Dispatch': 0,
@@ -438,7 +452,18 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
 
   for (const row of baseFiltered) {
     const st = parseText(row['Order Status']).trim().toLowerCase();
+    const oid = parseText(row['Order ID']);
     const shortQty = totalShortFor(row);
+    const itemGroup = itemSums.get(oid);
+    if (itemGroup && itemGroup.items) {
+      const hasOrderToCompany = itemGroup.items.some((i) => {
+        const itemSt = (parseText(i['Item Status']) || parseText(i['Order to Company Status']) || '').trim().toLowerCase();
+        return itemSt === 'order to company' || itemSt === 'arranged' || itemSt === 'partially arranged';
+      });
+      if (hasOrderToCompany) {
+        stageCounts['Order to Company']++;
+      }
+    }
 
     if ((isPreInvoiceStatus(st) || shortQty > 0) && !isDownstreamStatus(st) && st !== 'cancelled') {
       stageCounts['Active Orders']++;
@@ -489,12 +514,33 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     } else if (wanted === 'material required' || wanted === 'mr') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return totalShortFor(row) > 0 && !isDownstreamStatus(st) && st !== 'cancelled';
+        if (isDownstreamStatus(st) || st === 'cancelled') return false;
+        const oid = parseText(row['Order ID']);
+        const group = itemSums.get(oid);
+        if (!group || !group.items) return totalShortFor(row) > 0;
+        return group.items.some((i) => {
+          const sh = parseNumberOrZero(i['Short Qty'] || i['short qty']);
+          const itemSt = (parseText(i['Item Status']) || parseText(i['Order to Company Status']) || '').trim().toLowerCase();
+          return sh > 0 && itemSt !== 'order to company' && itemSt !== 'arranged' && itemSt !== 'partially arranged';
+        });
       });
     } else if (wanted === 'material available' || wanted === 'available') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 && !isDownstreamStatus(st) && st !== 'cancelled';
+      });
+    } else if (wanted === 'order to company' || wanted === 'order_to_company' || wanted === 'ordertocompany') {
+      filtered = baseFiltered.filter((row) => {
+        const st = parseText(row['Order Status']).trim().toLowerCase();
+        if (isDownstreamStatus(st) || st === 'cancelled') return false;
+        if (totalShortFor(row) === 0) return false;
+        const oid = parseText(row['Order ID']);
+        const group = itemSums.get(oid);
+        if (!group || !group.items) return false;
+        return group.items.some((item) => {
+          const itemSt = (parseText(item['Item Status']) || parseText(item['Order to Company Status']) || '').trim().toLowerCase();
+          return itemSt === 'order to company' || itemSt === 'arranged' || itemSt === 'partially arranged';
+        });
       });
     } else if (wanted === 'processing') {
       filtered = baseFiltered.filter((row) => {
@@ -556,12 +602,14 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     let totalShortQty = 0;
     let shortItemsCount = 0;
     let pendingItemsCount = 0;
+    let orderToCompanyItemsCount = 0;
 
     for (const item of orderItems) {
       const req = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
       const res = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']) || parseNumberOrZero(item['Available Qty'] || item['available qty']);
       const sh = parseNumberOrZero(item['Short Qty'] || item['short qty']);
       const ft = parseText(item['Fulfillment Type'] || item['fulfillment type']).trim().toLowerCase();
+      const itemSt = (parseText(item['Item Status']) || parseText(item['Order to Company Status']) || '').trim().toLowerCase();
 
       totalRequiredQty += req;
       totalReservedQty += res;
@@ -573,18 +621,30 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       if (ft === 'pending' || ft === '') {
         pendingItemsCount++;
       }
+      if (itemSt === 'order to company' || itemSt === 'arranged' || itemSt === 'partially arranged') {
+        orderToCompanyItemsCount++;
+      }
     }
 
     const hasShortage = totalShortQty > 0 || shortItemsCount > 0;
+    const hasOrderToCompanyItems = orderToCompanyItemsCount > 0;
+    const linkedMr = mrMap.get(oid);
+    const mrId = linkedMr?.mrId || '';
 
     let materialAvailabilityStatus = 'Available';
     let materialAvailabilityText = 'Available';
     let materialAvailabilityBadgeClass = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
 
     if (hasShortage) {
-      materialAvailabilityStatus = 'Material Required';
-      materialAvailabilityText = `Material Required (${totalShortQty} Short)`;
-      materialAvailabilityBadgeClass = 'bg-rose-50 text-rose-700 ring-rose-200';
+      if (orderToCompanyItemsCount > 0) {
+        materialAvailabilityStatus = 'Order to Company';
+        materialAvailabilityText = `Order to Company (${orderToCompanyItemsCount} item${orderToCompanyItemsCount > 1 ? 's' : ''})`;
+        materialAvailabilityBadgeClass = 'bg-amber-50 text-amber-800 ring-amber-200 border border-amber-300';
+      } else {
+        materialAvailabilityStatus = 'Material Required';
+        materialAvailabilityText = `Material Required (${totalShortQty} Short)`;
+        materialAvailabilityBadgeClass = 'bg-rose-50 text-rose-700 ring-rose-200';
+      }
     } else if (pendingItemsCount > 0) {
       materialAvailabilityStatus = 'Pending Check';
       materialAvailabilityText = 'Pending Check';
@@ -593,11 +653,14 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
 
     return {
       ...order,
+      mrId,
       totalShort: totalShortQty,
       hasShortage,
       totalItemsCount,
       shortItemsCount,
       pendingItemsCount,
+      orderToCompanyItemsCount,
+      hasOrderToCompanyItems,
       totalRequiredQty,
       totalReservedQty,
       totalShortQty,
@@ -1305,6 +1368,8 @@ function serializeOrderItem(row) {
     shortQty: parseNumber(row['Short Qty']),
     fulfillmentType: parseText(row['Fulfillment Type']),
     itemStatus: parseText(row['Item Status']),
+    orderToCompanyStatus: parseText(row['Order to Company Status']) || (parseText(row['Item Status']) === 'Order to Company' ? 'Order to Company' : ''),
+    orderToCompanyDate: parseText(row['Order to Company Date']) || '',
     expectedDate: parseText(row['Expected Date']),
     remark: parseText(row['Remark']),
     invoicedQty: parseNumber(row['Invoiced Qty']) || 0,
@@ -2471,4 +2536,67 @@ export async function deleteOrderItem(orderId, orderItemId, user = 'System') {
   });
 
   return { success: true, deleted: 1, orderItemId, partNo: deletedPartNo };
+}
+
+/**
+ * Submits selected items of an order to the "Order to Company" workflow.
+ * Updates item-level status in Order_Items sheet without changing the parent order's lifecycle status.
+ */
+export async function submitOrderItemsToCompany({ orderId, itemIds = [], user = 'System' } = {}) {
+  if (!orderId) throw new Error('Order ID is required');
+  if (!Array.isArray(itemIds) || itemIds.length === 0) throw new Error('At least one item ID is required');
+
+  await ensureColumns(SHEET_NAMES.ORDER_ITEMS, ['Order to Company Status', 'Order to Company Date']);
+
+  const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
+
+  const idCol = headerIndex['Order Item ID'] ?? 0;
+  const orderIdCol = headerIndex['Order ID'];
+
+  const nowIso = new Date().toISOString();
+  const dateStr = formatDisplayDate(nowIso) || nowIso;
+
+  const itemTargets = [];
+  const updatedIds = [];
+
+  for (const row of dataRows) {
+    const itemId = parseText(row[idCol]);
+    const rowOrderId = orderIdCol !== undefined ? parseText(row[orderIdCol]) : '';
+
+    if (itemId && itemIds.includes(itemId) && (!rowOrderId || rowOrderId === orderId)) {
+      itemTargets.push({
+        'Order Item ID': itemId,
+        'Item Status': 'Order to Company',
+        'Order to Company Status': 'Order to Company',
+        'Order to Company Date': dateStr,
+      });
+      updatedIds.push(itemId);
+    }
+  }
+
+  if (itemTargets.length === 0) {
+    throw new Error('No matching order items found to submit to Company.');
+  }
+
+  await updateRows(SHEET_NAMES.ORDER_ITEMS, itemTargets, { expectedIdColumn: 'Order Item ID' });
+
+  // Log activity
+  try {
+    await logActivity({
+      type: 'Order to Company Submitted',
+      user,
+      message: `Submitted ${itemTargets.length} item(s) to Company for Order ${orderId}: ${updatedIds.join(', ')}`,
+      meta: { entityType: 'Order Items', department: 'Orders', entityId: orderId, itemIds: updatedIds },
+    });
+  } catch (err) {
+    console.warn('[ordersService] Failed to log activity for ORDER_TO_COMPANY:', err.message);
+  }
+
+  return {
+    success: true,
+    orderId,
+    submittedCount: itemTargets.length,
+    updatedItemIds: updatedIds,
+    message: `${itemTargets.length} item(s) submitted to Company successfully.`,
+  };
 }

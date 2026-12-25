@@ -65,18 +65,50 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
   const tReads = performance.now();
 
   const existingMRsMap = new Map();
+  const mrProcurementMap = new Map();
   if (mrHeaderRead && mrHeaderRead.dataRows) {
     for (let idx = 0; idx < mrHeaderRead.dataRows.length; idx++) {
       const r = mrHeaderRead.dataRows[idx];
       const rowObj = {};
-      mrHeaderRead.headerIndex.forEach(({ colIndex, original }) => {
+      mrHeaderRead.headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
         if (original) rowObj[original] = r[colIndex];
+        if (baseNormalized) rowObj[baseNormalized] = r[colIndex];
       });
-      const oid = parseText(rowObj['Order ID']);
-      const mrId = parseText(rowObj['Material Request ID']);
-      const status = parseText(rowObj['Status']).toLowerCase();
+      const oid = parseText(rowObj['Order ID'] || rowObj['order id']);
+      const mrId = parseText(rowObj['Material Request ID'] || rowObj['material request id']);
+      const status = parseText(rowObj['Status'] || rowObj['status']).toLowerCase();
       if (oid && mrId) {
         existingMRsMap.set(oid, { mrId, rowIndex: idx, status });
+        if (status !== 'cancelled') {
+          const arrangingFrom = parseText(rowObj['Arranging From'] || rowObj['arranging from']);
+          const poNumber = parseText(rowObj['Arrangement Order Number'] || rowObj['arrangement order number']);
+          const poDate = parseText(rowObj['Arrangement Order Date'] || rowObj['arrangement order date']);
+          const trackingId = parseText(rowObj['Tracking ID'] || rowObj['tracking id']);
+          const itemArrangementDataRaw = parseText(rowObj['Item Arrangement Data'] || rowObj['item arrangement data']);
+
+          let itemArrangementData = {};
+          try {
+            if (itemArrangementDataRaw) itemArrangementData = JSON.parse(itemArrangementDataRaw);
+          } catch (_) {}
+
+          const hasProcurementDetails = Boolean(
+            poNumber !== '' ||
+            arrangingFrom !== '' ||
+            poDate !== '' ||
+            trackingId !== '' ||
+            Object.values(itemArrangementData).some((a) => parseNumberOrZero(a?.arrangedQty) > 0 || a?.arranged === true)
+          );
+
+          if (!mrProcurementMap.has(oid)) mrProcurementMap.set(oid, []);
+          mrProcurementMap.get(oid).push({
+            mrId,
+            status,
+            arrangingFrom,
+            poNumber,
+            hasProcurementDetails,
+            itemArrangementData,
+          });
+        }
       }
     }
   }
@@ -210,11 +242,38 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
         remainingStockMap.set(partNo, Math.max(0, currentUnreserved - fifoAllocated));
       }
 
+      const existingStatus = parseText(item['Item Status'] || item['item status']);
+      const existingOtcStatus = parseText(item['Order to Company Status'] || item['order to company status']);
+
+      const linkedMrs = mrProcurementMap.get(ord.orderId) || [];
+      const isItemCoveredByProcurement = linkedMrs.some((mr) => {
+        if (!mr.hasProcurementDetails) return false;
+        const itemKey = itemId || partNo;
+        const arr = mr.itemArrangementData[itemKey] || mr.itemArrangementData[partNo];
+        if (arr) {
+          return parseNumberOrZero(arr.arrangedQty) > 0 || arr.arranged === true;
+        }
+        return true;
+      });
+
+      const isOrderToCompanyItem =
+        existingStatus === 'Order to Company' ||
+        existingOtcStatus === 'Order to Company' ||
+        isItemCoveredByProcurement;
+
       let fulfillmentType = '';
       let itemStatus = '';
+      let otcStatus = existingOtcStatus;
+
       if (shortQty === 0) {
         fulfillmentType = 'Full Stock';
         itemStatus = 'Ready';
+        otcStatus = '';
+      } else if (isOrderToCompanyItem) {
+        fulfillmentType = reservedQty > 0 ? 'Partial Stock' : 'Material Required';
+        itemStatus = 'Order to Company';
+        otcStatus = 'Order to Company';
+        orderHasShortage = true;
       } else if (reservedQty > 0) {
         fulfillmentType = 'Partial Stock';
         itemStatus = 'Material Required';
@@ -230,7 +289,6 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       const existingReserved = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']);
       const existingShort = parseNumberOrZero(item['Short Qty'] || item['short qty']);
       const existingFulfillment = parseText(item['Fulfillment Type'] || item['fulfillment type']);
-      const existingStatus = parseText(item['Item Status'] || item['item status']);
       const existingManual = parseNumberOrZero(item['Manual Reserved Qty'] || item['manual reserved qty']);
 
       const changed =
@@ -238,6 +296,7 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
         existingShort !== shortQty ||
         existingFulfillment !== fulfillmentType ||
         existingStatus !== itemStatus ||
+        existingOtcStatus !== otcStatus ||
         existingManual !== manualLock;
 
       if (changed) {
@@ -250,6 +309,7 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
             'Short Qty': shortQty,
             'Fulfillment Type': fulfillmentType,
             'Item Status': itemStatus,
+            'Order to Company Status': otcStatus,
             'Manual Reserved Qty': manualLock > 0 ? manualLock : '',
           },
         });
@@ -260,16 +320,24 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
 
     let targetStatus = ord.status;
     if (orderHasShortage) {
-      targetStatus = LIFECYCLE.MATERIAL_REQUIRED;
-      mrSyncQueue.push({ type: 'create', order: ord, items });
+      const linkedMrs = mrProcurementMap.get(ord.orderId) || [];
+      const hasProcurementOnOrder = linkedMrs.some((mr) => mr.hasProcurementDetails);
+
+      if (hasProcurementOnOrder) {
+        targetStatus = 'Order to Company';
+      } else {
+        targetStatus = LIFECYCLE.MATERIAL_REQUIRED;
+        mrSyncQueue.push({ type: 'create', order: ord, items });
+      }
     } else if (
       ord.status === LIFECYCLE.MATERIAL_REQUIRED ||
+      ord.status === 'Order to Company' ||
       ord.status === LIFECYCLE.PROCESSING ||
       ord.status === LIFECYCLE.WON ||
       ord.status === LIFECYCLE.MATERIAL_AVAILABLE
     ) {
       targetStatus = LIFECYCLE.PROCESSING;
-      if (ord.status === LIFECYCLE.MATERIAL_REQUIRED) {
+      if (ord.status === LIFECYCLE.MATERIAL_REQUIRED || ord.status === 'Order to Company') {
         mrSyncQueue.push({ type: 'resolve', orderId: ord.orderId });
       }
     }

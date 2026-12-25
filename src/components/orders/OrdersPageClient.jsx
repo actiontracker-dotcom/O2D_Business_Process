@@ -138,6 +138,8 @@ export default function OrdersPageClient() {
       targetTab = 'Material Required';
     } else if (filterKey === 'available') {
       targetTab = 'Material Available';
+    } else if (filterKey === 'orderToCompany') {
+      targetTab = 'Order to Company';
     }
     setActiveTab(targetTab);
   };
@@ -162,6 +164,7 @@ export default function OrdersPageClient() {
         } else if (parsed.activeTab) {
           if (parsed.activeTab === 'Material Required') setQuickFilter('materialRequired');
           else if (parsed.activeTab === 'Material Available' || parsed.activeTab === 'Available') setQuickFilter('available');
+          else if (parsed.activeTab === 'Order to Company') setQuickFilter('orderToCompany');
           else setQuickFilter('all');
         }
         if (parsed.activeTab !== undefined) setActiveTab(parsed.activeTab);
@@ -249,6 +252,8 @@ export default function OrdersPageClient() {
         params.set('status', 'available');
       } else if (nextStatus === 'Material Required') {
         params.set('status', 'material required');
+      } else if (nextStatus === 'Order to Company' || nextStatus === 'order to company') {
+        params.set('status', 'order to company');
       } else if (nextStatus) {
         params.set('status', nextStatus);
       }
@@ -501,7 +506,7 @@ export default function OrdersPageClient() {
       }
 
       // Open the order-level MR detail.
-      window.location.assign(`/orders/material-requests?mr=${encodeURIComponent(targetMrId)}`);
+      window.location.assign(`/orders/material-requests/${encodeURIComponent(targetMrId)}`);
     } catch (err) {
       setMrActionMessage(`Error: ${err.message}`);
     } finally {
@@ -1039,39 +1044,51 @@ export default function OrdersPageClient() {
                       {/* Material Availability */}
                       {(() => {
                         const isEvaluating = !!checkingStockMap[order.orderId];
-                        const isPending = isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage);
+                        const isOtc = order.materialAvailabilityStatus === 'Order to Company' || order.orderToCompanyItemsCount > 0;
+                        const isPending = !isOtc && (isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage));
                         return (
                           <td
                             style={
-                              order.hasShortage
-                                ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
-                                : isPending
-                                  ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
-                                  : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
+                              isOtc
+                                ? { backgroundColor: '#EDE9FE', color: '#5B21B6', fontWeight: '700' }
+                                : order.hasShortage
+                                  ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
+                                  : isPending
+                                    ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
+                                    : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
                             }
                             className={cn(
                               "px-4 py-3.5 whitespace-nowrap text-xs text-center border-x",
-                              order.hasShortage
-                                ? "border-red-200 dark:border-red-900"
-                                : isPending
-                                  ? "border-amber-200 dark:border-amber-900"
-                                  : "border-emerald-200 dark:border-emerald-900"
+                              isOtc
+                                ? "border-purple-200 dark:border-purple-900"
+                                : order.hasShortage
+                                  ? "border-red-200 dark:border-red-900"
+                                  : isPending
+                                    ? "border-amber-200 dark:border-amber-900"
+                                    : "border-emerald-200 dark:border-emerald-900"
                             )}
                           >
                             <div className="flex flex-col items-center justify-center gap-0.5">
                               <div className="flex items-center gap-1.5 font-bold">
-                                {order.hasShortage ? (
+                                {isOtc ? (
+                                  <Building2 size={14} className="text-purple-700 shrink-0" />
+                                ) : order.hasShortage ? (
                                   <AlertCircle size={14} className="text-red-700 shrink-0" />
                                 ) : isPending ? (
                                   <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
                                 ) : (
                                   <CheckCircle size={14} className="text-emerald-700 shrink-0" />
                                 )}
-                                <span>{isEvaluating ? 'Evaluating Stock...' : (order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available'))}</span>
+                                <span>{isEvaluating ? 'Evaluating Stock...' : (isOtc ? 'Order to Company' : (order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available')))}</span>
                               </div>
                               {order.totalRequiredQty > 0 && (
                                 <div className="text-[10px] opacity-90 font-mono tracking-tight">
                                   Req: {order.totalRequiredQty} | Res: {order.totalReservedQty || 0} {order.hasShortage ? `| Short: ${order.totalShortQty || order.totalShort}` : ''}
+                                </div>
+                              )}
+                              {order.mrId && (
+                                <div className="text-[10px] opacity-90 font-mono font-bold text-purple-800 dark:text-purple-300">
+                                  MR: {order.mrId}
                                 </div>
                               )}
                             </div>

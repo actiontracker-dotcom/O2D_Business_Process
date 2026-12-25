@@ -3,7 +3,8 @@ import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
 import { generateId } from '../ids.js';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
 import { logActivity } from '../activityLog.js';
-import { getOrderWithItems } from '../orders/ordersService.js';
+import { getOrderWithItems, submitOrderItemsToCompany } from '../orders/ordersService.js';
+import { recalculateAllStockReservations } from '../orders/reservationService.js';
 import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
 import { triggerEmailNotification, EMAIL_EVENTS } from '../email/emailService.js';
 
@@ -950,6 +951,61 @@ export async function updateMaterialRequest(targetMrId, updates, user = 'System'
     safeUpdates,
     { expectedIdColumn: 'Material Request ID', expectedId: realMrId }
   );
+
+  // Requirement 1 & 3: Update ONLY explicitly submitted/arranged items in this MR to 'Order to Company' status
+  if (existingOrder) {
+    try {
+      const orderData = await getOrderWithItems(existingOrder, { fresh: true });
+      const items = orderData?.items || [];
+      const submittedArrangements = updates.itemArrangements || currentArrangements || {};
+
+      const hasProcurementDetails = Boolean(
+        parseText(safeUpdates['Arranging From']) ||
+        parseText(safeUpdates['Arrangement Order Number']) ||
+        parseText(safeUpdates['Arrangement Order Date']) ||
+        parseText(safeUpdates['Tracking ID']) ||
+        safeUpdates['Details Completed'] === 'Yes'
+      );
+
+      const itemIdsToUpdate = items
+        .filter((item) => {
+          const itemKey = item.orderItemId || item.partNo;
+          const arrData = submittedArrangements[itemKey] || submittedArrangements[item.orderItemId] || submittedArrangements[item.partNo];
+
+          // Explicit item arrangement submitted in form
+          if (arrData) {
+            const arrQty = parseNumberOrZero(arrData.arrangedQty);
+            if (arrQty > 0 || arrData.arranged === true || (parseText(arrData.remark) !== '' && parseText(arrData.remark) !== '—')) {
+              return true;
+            }
+          }
+
+          // If PO Number / Vendor Name / Procurement details submitted and item has shortage
+          if (hasProcurementDetails && (item.shortQty > 0 || item.itemStatus === 'Material Required')) {
+            if (!updates.itemArrangements || Object.keys(updates.itemArrangements).length === 0) {
+              return true;
+            }
+          }
+
+          return false;
+        })
+        .map((item) => item.orderItemId)
+        .filter(Boolean);
+
+      if (itemIdsToUpdate.length > 0) {
+        await submitOrderItemsToCompany({
+          orderId: existingOrder,
+          itemIds: itemIdsToUpdate,
+          user,
+        });
+      }
+
+      // Recalculate stock reservations to preserve FIFO & keep stock statuses in sync
+      await recalculateAllStockReservations({ forceFresh: true, user });
+    } catch (err) {
+      console.warn(`[updateMaterialRequest] Auto-submit items to Order to Company failed for order ${existingOrder}:`, err.message);
+    }
+  }
 
   const newStatus = safeUpdates['Status'] || oldStatus || '';
   logActivity({

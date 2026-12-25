@@ -31,6 +31,7 @@ export const LIFECYCLE = {
   PROCESSING: 'Processing',
   MATERIAL_REQUIRED: 'Material Required',
   MATERIAL_AVAILABLE: 'Material Available',
+  ORDER_TO_COMPANY: 'Order to Company',
   INVOICE: 'Invoice',
   PAYMENT: 'Payment',
   DISPATCH: 'Dispatch',
@@ -84,7 +85,7 @@ export const LIFECYCLE_BADGE_CLASS = {
   [LIFECYCLE.AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.PROCESSING]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.WON]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  [LIFECYCLE.MATERIAL_REQUIRED]: 'bg-violet-50 text-violet-700 ring-violet-200',
+  [LIFECYCLE.MATERIAL_REQUIRED]: 'bg-rose-50 text-rose-700 ring-rose-200',
   [LIFECYCLE.MATERIAL_AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.INVOICE]: 'bg-blue-50 text-blue-700 ring-blue-200',
   [LIFECYCLE.PAYMENT]: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
@@ -94,6 +95,7 @@ export const LIFECYCLE_BADGE_CLASS = {
   [LIFECYCLE.DELIVERED]: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
   [LIFECYCLE.CANCELLED]: 'bg-rose-50 text-rose-700 ring-rose-200',
   [LIFECYCLE.CLOSED]: 'bg-slate-100 text-slate-600 ring-slate-300',
+  'Order to Company': 'bg-amber-50 text-amber-800 ring-amber-200 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
 };
 
 /**
@@ -159,6 +161,7 @@ export const PRE_INVOICE_STATUSES = new Set([
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.MATERIAL_AVAILABLE,
+  LIFECYCLE.ORDER_TO_COMPANY,
   LIFECYCLE.WON,
 ]);
 
@@ -171,12 +174,14 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
+    LIFECYCLE.ORDER_TO_COMPANY,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.PROCESSING]: new Set([
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
+    LIFECYCLE.ORDER_TO_COMPANY,
     LIFECYCLE.INVOICE,
     LIFECYCLE.PAYMENT, // only via controlled action when already Invoice-stage legacy
     LIFECYCLE.CANCELLED,
@@ -185,11 +190,20 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
+    LIFECYCLE.ORDER_TO_COMPANY,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.MATERIAL_REQUIRED]: new Set([
     LIFECYCLE.PROCESSING,
+    LIFECYCLE.MATERIAL_AVAILABLE,
+    LIFECYCLE.ORDER_TO_COMPANY,
+    LIFECYCLE.INVOICE,
+    LIFECYCLE.CANCELLED,
+  ]),
+  [LIFECYCLE.ORDER_TO_COMPANY]: new Set([
+    LIFECYCLE.PROCESSING,
+    LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
@@ -197,6 +211,7 @@ const FORWARD_TRANSITIONS = {
   [LIFECYCLE.MATERIAL_AVAILABLE]: new Set([
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
+    LIFECYCLE.ORDER_TO_COMPANY,
     LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),

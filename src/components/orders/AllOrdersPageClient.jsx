@@ -120,6 +120,8 @@ export default function AllOrdersPageClient() {
         params.set('status', 'available');
       } else if (tab === 'Material Required') {
         params.set('status', 'material required');
+      } else if (tab === 'Order to Company' || tab === 'order to company') {
+        params.set('status', 'order to company');
       } else {
         params.set('status', tab);
       }
@@ -235,6 +237,8 @@ export default function AllOrdersPageClient() {
       targetTab = 'Material Required';
     } else if (filterKey === 'available') {
       targetTab = 'Material Available';
+    } else if (filterKey === 'orderToCompany') {
+      targetTab = 'Order to Company';
     }
     setActiveTab(targetTab);
   };

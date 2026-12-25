@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
-  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft
+  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft, Building2
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
 import { generateQuotationPdf } from '@/lib/pdf/generateQuotationPdf';
@@ -191,6 +191,55 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     }
   };
 
+  // Order to Company Selection & Submit Handlers
+  const [selectedItemIds, setSelectedItemIds] = useState(new Set());
+
+  const handleToggleSelectItem = (orderItemId) => {
+    setSelectedItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderItemId)) {
+        next.delete(orderItemId);
+      } else {
+        next.add(orderItemId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllItems = () => {
+    if (!items || items.length === 0) return;
+    const allIds = items.map((i) => i.orderItemId).filter(Boolean);
+    if (selectedItemIds.size >= allIds.length) {
+      setSelectedItemIds(new Set());
+    } else {
+      setSelectedItemIds(new Set(allIds));
+    }
+  };
+
+  const handleOrderToCompanySubmit = async () => {
+    if (selectedItemIds.size === 0) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const itemIdsArray = Array.from(selectedItemIds);
+      const res = await fetch(`/api/orders/${orderId}/order-to-company`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemIds: itemIdsArray }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to submit items to Company');
+      setActionMessage(json.message || `${json.submittedCount || itemIdsArray.length} item(s) submitted to Company successfully.`);
+      setSelectedItemIds(new Set());
+      loadAllData();
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Workflow Transition Handlers
   const handleSendToPaymentSubmit = async (e) => {
     e.preventDefault();
@@ -352,6 +401,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const currentStatus = normalizeLifecycle(order?.orderStatus || '');
   const isCancelled = currentStatus === LIFECYCLE.CANCELLED;
   const isDelivered = currentStatus === LIFECYCLE.DELIVERED || currentStatus === LIFECYCLE.CLOSED;
+
+  const hasMaterialShortage =
+    Boolean(summary?.hasShortage) ||
+    Boolean(order?.hasShortage) ||
+    currentStatus === LIFECYCLE.MATERIAL_REQUIRED ||
+    order?.orderStatus === 'Material Required' ||
+    items.some((i) => (i.shortQty && i.shortQty > 0) || i.stockStatus === 'Stock Not Available');
 
   // Permissions check
   const canSendToPayment = moduleCanAct('sendToPayment', sessionUser);
@@ -834,16 +890,35 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
               if (stockNotAvailableItems.length > 0) {
                 return (
-                  <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 shadow-sm dark:border-rose-900 dark:bg-rose-950/40 text-xs flex items-center gap-3">
-                    <div className="p-2 bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 rounded-lg shrink-0">
-                      <XCircle className="w-5 h-5" />
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 shadow-sm dark:border-rose-900 dark:bg-rose-950/40 text-xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200 rounded-lg shrink-0">
+                        <XCircle className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-rose-900 dark:text-rose-200">Stock Not Available</h3>
+                        <p className="text-rose-700 dark:text-rose-300 mt-0.5">
+                          Required inventory quantity for {stockNotAvailableItems.length} product(s) is physically unavailable in the warehouse. Material Request required for procurement.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="font-bold text-rose-900 dark:text-rose-200">Stock Not Available</h3>
-                      <p className="text-rose-700 dark:text-rose-300 mt-0.5">
-                        Required inventory quantity for {stockNotAvailableItems.length} product(s) is physically unavailable in the warehouse. Material Request required for procurement.
-                      </p>
-                    </div>
+                    {!materialRequest ? (
+                      <button
+                        type="button"
+                        onClick={handleCreateMR}
+                        disabled={actionLoading}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <ClipboardList size={14} /> Create Material Request (Order Material)
+                      </button>
+                    ) : (
+                      <a
+                        href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 transition-colors cursor-pointer"
+                      >
+                        <ClipboardList size={14} /> View Material Request ({materialRequest.mrId})
+                      </a>
+                    )}
                   </div>
                 );
               }
@@ -870,7 +945,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
             {/* Order Items Table */}
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
               <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Order Items ({items.length})</h2>
                   {!isCancelled && (
                     <button
@@ -879,6 +954,16 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
                     >
                       <Plus size={14} /> Add Item
+                    </button>
+                  )}
+                  {selectedItemIds.size > 0 && !isCancelled && (
+                    <button
+                      type="button"
+                      onClick={handleOrderToCompanySubmit}
+                      disabled={actionLoading}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <Building2 size={14} /> Order to Company ({selectedItemIds.size} selected)
                     </button>
                   )}
                 </div>
@@ -894,6 +979,17 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
+                      {!isCancelled && (
+                        <th className="px-2.5 py-2.5 text-center w-8">
+                          <input
+                            type="checkbox"
+                            checked={items.length > 0 && selectedItemIds.size >= items.length}
+                            onChange={handleToggleSelectAllItems}
+                            className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
+                            title="Select all items"
+                          />
+                        </th>
+                      )}
                       <th className="px-3 py-2.5">Part No</th>
                       <th className="px-3 py-2.5">Description</th>
                       <th className="px-3 py-2.5 text-left">Req Qty</th>
@@ -912,8 +1008,19 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
                     {items.map((item) => {
                       const hasHistory = (item.invoicedQty || 0) > 0 || (item.dispatchedQty || 0) > 0 || (item.deliveredQty || 0) > 0;
+                      const isOrderToCompany = item.itemStatus === 'Order to Company' || item.orderToCompanyStatus === 'Order to Company';
                       return (
                         <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
+                          {!isCancelled && (
+                            <td className="px-2.5 py-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                checked={selectedItemIds.has(item.orderItemId)}
+                                onChange={() => handleToggleSelectItem(item.orderItemId)}
+                                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
+                              />
+                            </td>
+                          )}
                           <td className="px-3 py-2.5 font-mono font-medium text-slate-900 dark:text-slate-100">{item.partNo}</td>
                           <td className="px-3 py-2.5 max-w-[150px] truncate" title={item.description || ''}>{item.description || '—'}</td>
                           <td className="px-3 py-2.5 text-left font-semibold">{item.requiredQty || item.orderedQty}</td>
@@ -923,9 +1030,24 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                           <td className="px-3 py-2.5 text-left font-medium text-indigo-700 dark:text-indigo-400">{item.dispatchedQty || 0}</td>
                           <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
                           <td className="px-3 py-2.5 whitespace-nowrap">
-                            <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', fulfillmentBadgeClass(item.fulfillmentType))}>
-                              {item.fulfillmentType || 'Pending'}
-                            </span>
+                            <div className="flex flex-col gap-1">
+                              {isOrderToCompany ? (
+                                <span
+                                  title={item.orderToCompanyDate ? `Submitted: ${item.orderToCompanyDate}` : 'Submitted to Company'}
+                                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950 dark:text-amber-300"
+                                >
+                                  <Building2 size={10} /> Order to Company
+                                </span>
+                              ) : (item.shortQty || 0) > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-950 dark:text-rose-300">
+                                  <AlertCircle size={10} /> Material Required
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300">
+                                  <CheckCircle2 size={10} /> Material Available
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(item.totalAmount)}</td>
                           {!isCancelled && (
@@ -962,6 +1084,140 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               </div>
             </div>
 
+            {/* Dedicated Submitted Order to Company & Procurement History Section */}
+            {(() => {
+              const submittedItems = items.filter(
+                (i) => i.itemStatus === 'Order to Company' || i.orderToCompanyStatus === 'Order to Company' || i.itemStatus === 'Arranged' || i.itemStatus === 'Partially Arranged'
+              );
+              if (submittedItems.length === 0 && !materialRequest) return null;
+
+              return (
+                <div className="rounded-xl border border-amber-200 bg-white p-5 shadow-sm space-y-4 dark:border-amber-900/50 dark:bg-slate-900">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 dark:border-amber-900/50 pb-3">
+                    <div className="flex items-center gap-2">
+                      <Building2 size={18} className="text-amber-600 dark:text-amber-400" />
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        Order to Company & Procurement Details {materialRequest ? `(${materialRequest.mrId})` : ''}
+                      </h2>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                        Order to Company
+                      </span>
+                      {materialRequest && (
+                        <a
+                          href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 transition-colors"
+                        >
+                          <ClipboardList size={14} /> Open MR Form
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Order Overview Metadata */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs bg-amber-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-amber-100 dark:border-amber-900/40">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Original Order ID</span>
+                      <span className="font-bold text-amber-900 dark:text-amber-300 font-mono">{order?.orderId}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Customer Name</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{order?.customerName || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Order Date</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(order?.orderDate) || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Company / Division</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{order?.division || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Sales Person</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">{order?.salesPerson || '—'}</span>
+                    </div>
+                  </div>
+
+                  {/* Procurement & Vendor Arrangement Details */}
+                  {materialRequest && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 dark:bg-slate-800/40 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Material Request ID</span>
+                        <span className="font-bold text-purple-700 dark:text-purple-300 font-mono">{materialRequest.mrId}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Vendor / Company Name</span>
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">{materialRequest.arrangingFrom || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Arrangement Order / PO No</span>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{materialRequest.arrangementOrderNumber || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Arrangement Order Date</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(materialRequest.arrangementOrderDate) || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Transporter / Delivery Under</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{materialRequest.deliveryUnder || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Tracking ID / Waybill</span>
+                        <span className="font-mono font-medium text-slate-800 dark:text-slate-200">{materialRequest.trackingId || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">ETA (Estimated Arrival)</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">{formatDisplayDate(materialRequest.estimatedTimeArrival) || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Approval & Admin Status</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{materialRequest.adminStatus || materialRequest.status || 'Pending'}</span>
+                      </div>
+                      {materialRequest.adminRemark && (
+                        <div className="sm:col-span-4 border-t border-slate-200 dark:border-slate-800 pt-2 mt-1">
+                          <span className="text-slate-500 dark:text-slate-400 block">Procurement Remarks</span>
+                          <p className="text-slate-700 dark:text-slate-300 italic">{materialRequest.adminRemark}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Selected Submitted Material Details Table */}
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2">Part No</th>
+                          <th className="px-3 py-2">Description</th>
+                          <th className="px-3 py-2 text-left">Requested Qty</th>
+                          <th className="px-3 py-2 text-left">Arranged Qty</th>
+                          <th className="px-3 py-2 text-left">Status</th>
+                          <th className="px-3 py-2 text-left">Submission Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {(submittedItems.length > 0 ? submittedItems : items).map((sItem) => (
+                          <tr key={sItem.orderItemId || sItem.partNo}>
+                            <td className="px-3 py-2 font-mono font-medium text-slate-900 dark:text-slate-100">{sItem.partNo}</td>
+                            <td className="px-3 py-2">{sItem.description || '—'}</td>
+                            <td className="px-3 py-2 font-semibold text-slate-800 dark:text-slate-200">{sItem.requiredQty || sItem.orderedQty}</td>
+                            <td className="px-3 py-2 font-semibold text-emerald-700 dark:text-emerald-400">{sItem.arrangedQty || sItem.reservedQty || 0}</td>
+                            <td className="px-3 py-2">
+                              <span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-950 dark:text-amber-300">
+                                Order to Company
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 font-medium text-slate-700 dark:text-slate-300">{sItem.orderToCompanyDate || materialRequest?.requestDate || 'Recorded'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Dynamic Workflow Actions Section */}
             <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-5 shadow-sm space-y-3 dark:border-blue-900/50 dark:bg-blue-950/30">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 pb-3 dark:border-blue-900/50">
@@ -982,15 +1238,24 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 {/* Pre-Invoice Actions */}
                 {PRE_INVOICE_STAGE(currentStatus) && (
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {summary?.hasShortage && !materialRequest && (
-                      <button
-                        type="button"
-                        onClick={handleCreateMR}
-                        disabled={actionLoading}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50 transition-colors"
-                      >
-                        <ClipboardList size={14} /> Create Material Request
-                      </button>
+                    {hasMaterialShortage && (
+                      !materialRequest ? (
+                        <button
+                          type="button"
+                          onClick={handleCreateMR}
+                          disabled={actionLoading}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Building2 size={14} /> Order to Company
+                        </button>
+                      ) : (
+                        <a
+                          href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
+                        >
+                          <Building2 size={14} /> Order to Company ({materialRequest.mrId})
+                        </a>
+                      )
                     )}
                     {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
                       <button
