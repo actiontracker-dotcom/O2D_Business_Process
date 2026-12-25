@@ -1216,22 +1216,24 @@ async function runWonCustomerSync() {
     await appendRows(SHEET_NAMES.ORDER_ITEMS, itemRows);
   }
 
-  // 6. Auto stock check each new order → goes directly to Processing (no New phase)
-  for (const orderId of createdOrderIds) {
+  // 6. Auto stock recalculation for all newly created orders in a single pass (atomic & high performance)
+  if (createdOrderIds.length > 0) {
     try {
-      await checkOrderStock(orderId, 'System Sync');
+      await recalculateAllStockReservations({ forceFresh: true, user: 'System Sync' });
     } catch (err) {
-      console.warn(`[orders] Auto stock check failed for ${orderId}:`, err.message);
+      console.warn('[orders] Auto stock recalculation failed for synced orders:', err.message);
     }
 
-    triggerEmailNotification({
-      event: EMAIL_EVENTS.ORDER_WON,
-      orderId,
-      previousStage: 'New',
-      newStage: 'Processing',
-      recordData: { orderStatus: 'Processing' },
-      extraDetails: { user: 'System Sync' },
-    });
+    for (const orderId of createdOrderIds) {
+      triggerEmailNotification({
+        event: EMAIL_EVENTS.ORDER_WON,
+        orderId,
+        previousStage: 'New',
+        newStage: 'Processing',
+        recordData: { orderStatus: 'Processing' },
+        extraDetails: { user: 'System Sync' },
+      });
+    }
   }
 
   logActivity({
@@ -1320,17 +1322,22 @@ function serializeOrderItem(row) {
  */
 export async function checkOrderStock(orderId, user = 'System') {
   const result = await recalculateAllStockReservations({ forceFresh: true, user });
-  const orderObj = await getOrderById(orderId);
-  const orderItems = await getOrderItems(orderId);
+
+  const newStatus = result.orderStatusesMap?.[orderId] || (result.movedToMR.includes(orderId) ? LIFECYCLE.MATERIAL_REQUIRED : LIFECYCLE.PROCESSING);
+  const newStage = result.orderStagesMap?.[orderId] || stageForStatus(newStatus);
+  const hasShortage = result.orderShortagesMap?.get(orderId) ?? (newStatus === LIFECYCLE.MATERIAL_REQUIRED);
 
   return {
     orderId,
-    itemsChecked: orderItems.length,
+    itemsChecked: result.orderItemsCountMap?.[orderId] || 0,
     itemsUpdated: result.itemsUpdated,
     orderUpdated: result.ordersUpdated > 0,
     stageChanged: result.movedToProcessing.includes(orderId) || result.movedToMR.includes(orderId),
-    newStage: orderObj ? stageForStatus(orderObj.orderStatus) : '',
-    newStatus: orderObj ? orderObj.orderStatus : '',
+    newStage,
+    newStatus,
+    hasShortage,
+    materialAvailabilityStatus: hasShortage ? 'Material Required' : 'Available',
+    timingMs: result.timingMs || null,
     errors: [],
   };
 }

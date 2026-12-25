@@ -10,6 +10,16 @@ export class GoogleSheetsError extends Error {
 
 let cachedAuth = null;
 
+// Global timeout and fail-fast retry config for Google API requests (prevents 10-min exponential backoff hangs on 429 quota limits)
+google.options({
+  timeout: 10000,
+  retryConfig: {
+    retry: 1,
+    retryDelay: 500,
+    statusCodesToRetry: [[100, 199], [408, 408], [500, 599]],
+  },
+});
+
 function normalizePrivateKey(value) {
   // The service-account private key is multiline. Depending on how the env var
   // was written it may contain literal newlines or escaped "\n" sequences.

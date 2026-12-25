@@ -146,6 +146,54 @@ export default function AllOrdersPageClient() {
     loadAllOrders(page, activeTab);
   }, [loadAllOrders, page, activeTab, debouncedSearch, customer, division, orderStatus, dateRange, dateFrom, dateTo]);
 
+  const [checkingStockMap, setCheckingStockMap] = useState({});
+  const autoCheckAttemptedRef = useRef(new Set());
+
+  // Automatically trigger background stock evaluation for any orders with "Pending Check" status
+  useEffect(() => {
+    if (!orders || orders.length === 0) return;
+
+    const pendingOrders = orders.filter((ord) => {
+      const isPending =
+        ord.materialAvailabilityStatus === 'Pending Check' ||
+        ord.materialAvailabilityStatus === 'Stock Check Pending' ||
+        (ord.pendingItemsCount && ord.pendingItemsCount > 0 && !ord.hasShortage);
+      return isPending && !autoCheckAttemptedRef.current.has(ord.orderId) && !checkingStockMap[ord.orderId];
+    });
+
+    if (pendingOrders.length === 0) return;
+
+    pendingOrders.forEach(async (ord) => {
+      const oid = ord.orderId;
+      autoCheckAttemptedRef.current.add(oid);
+      setCheckingStockMap((prev) => ({ ...prev, [oid]: true }));
+
+      try {
+        const res = await fetch(`/api/orders/${oid}/check-stock`, { method: 'POST' });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.orderId === oid
+                ? {
+                    ...o,
+                    hasShortage: json.hasShortage,
+                    materialAvailabilityStatus: json.materialAvailabilityStatus || (json.hasShortage ? 'Material Required' : 'Available'),
+                    orderStatus: json.newStatus || o.orderStatus,
+                    pendingItemsCount: 0,
+                  }
+                : o
+            )
+          );
+        }
+      } catch (err) {
+        console.warn(`[AllOrdersPage] Auto background stock check failed for ${oid}:`, err);
+      } finally {
+        setCheckingStockMap((prev) => ({ ...prev, [oid]: false }));
+      }
+    });
+  }, [orders, checkingStockMap, loadAllOrders, page, activeTab]);
+
   const handleTabChange = (tab) => {
     setActiveTab(tab);
     setPage(1);
@@ -310,7 +358,8 @@ export default function AllOrdersPageClient() {
                 <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
                   {orders.map((row) => {
                     const hasShortage = row.hasShortage === true || (row.shortItemsCount && row.shortItemsCount > 0);
-                    const isPending = row.materialAvailabilityStatus === 'Stock Check Pending';
+                    const isEvaluating = !!checkingStockMap[row.orderId];
+                    const isPending = isEvaluating || row.materialAvailabilityStatus === 'Pending Check' || row.materialAvailabilityStatus === 'Stock Check Pending' || (row.pendingItemsCount > 0 && !hasShortage);
                     const availabilityText = row.materialAvailabilityText || (hasShortage ? `${row.shortItemsCount || 1} Item Short` : 'Material Available');
 
                     return (
@@ -379,7 +428,7 @@ export default function AllOrdersPageClient() {
                               ) : (
                                 <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
                               )}
-                              <span>{row.materialAvailabilityStatus || (hasShortage ? 'Material Required' : 'Available')}</span>
+                              <span>{isEvaluating ? 'Evaluating Stock...' : (row.materialAvailabilityStatus || (hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available'))}</span>
                             </div>
                             {row.totalRequiredQty > 0 && (
                               <div className="text-[10px] opacity-90 font-mono tracking-tight">

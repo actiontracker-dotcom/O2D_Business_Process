@@ -731,6 +731,53 @@ export default function OrdersPageClient() {
     loadOrders(page, activeTab);
   }, [page, activeTab, loadOrders, debouncedSearch, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom, dateTo]);
 
+  const autoCheckAttemptedRef = useRef(new Set());
+
+  // Automatically trigger near real-time stock checking for any visible orders in "Pending Check" state
+  useEffect(() => {
+    if (!orders || orders.length === 0) return;
+
+    const pendingOrders = orders.filter((ord) => {
+      const isPending =
+        ord.materialAvailabilityStatus === 'Pending Check' ||
+        ord.materialAvailabilityStatus === 'Stock Check Pending' ||
+        (ord.pendingItemsCount && ord.pendingItemsCount > 0 && !ord.hasShortage);
+      return isPending && !autoCheckAttemptedRef.current.has(ord.orderId) && !checkingStockMap[ord.orderId];
+    });
+
+    if (pendingOrders.length === 0) return;
+
+    pendingOrders.forEach(async (ord) => {
+      const oid = ord.orderId;
+      autoCheckAttemptedRef.current.add(oid);
+      setCheckingStockMap((prev) => ({ ...prev, [oid]: true }));
+
+      try {
+        const res = await fetch(`/api/orders/${oid}/check-stock`, { method: 'POST' });
+        const json = await res.json();
+        if (res.ok && json.success) {
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.orderId === oid
+                ? {
+                    ...o,
+                    hasShortage: json.hasShortage,
+                    materialAvailabilityStatus: json.materialAvailabilityStatus || (json.hasShortage ? 'Material Required' : 'Available'),
+                    orderStatus: json.newStatus || o.orderStatus,
+                    pendingItemsCount: 0,
+                  }
+                : o
+            )
+          );
+        }
+      } catch (err) {
+        console.warn(`[OrdersPage] Auto background stock check failed for ${oid}:`, err);
+      } finally {
+        setCheckingStockMap((prev) => ({ ...prev, [oid]: false }));
+      }
+    });
+  }, [orders, checkingStockMap, loadOrders]);
+
   // Fix K: ESC key close modal
   useEffect(() => {
     if (!selectedOrder) return;
@@ -980,41 +1027,47 @@ export default function OrdersPageClient() {
                       </td>
 
                       {/* Material Availability */}
-                      <td
-                        style={
-                          order.hasShortage
-                            ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
-                            : order.materialAvailabilityStatus === 'Pending Check'
-                              ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
-                              : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
-                        }
-                        className={cn(
-                          "px-4 py-3.5 whitespace-nowrap text-xs text-center border-x",
-                          order.hasShortage
-                            ? "border-red-200 dark:border-red-900"
-                            : order.materialAvailabilityStatus === 'Pending Check'
-                              ? "border-amber-200 dark:border-amber-900"
-                              : "border-emerald-200 dark:border-emerald-900"
-                        )}
-                      >
-                        <div className="flex flex-col items-center justify-center gap-0.5">
-                          <div className="flex items-center gap-1.5 font-bold">
-                            {order.hasShortage ? (
-                              <AlertCircle size={14} className="text-red-700 shrink-0" />
-                            ) : order.materialAvailabilityStatus === 'Pending Check' ? (
-                              <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
-                            ) : (
-                              <CheckCircle size={14} className="text-emerald-700 shrink-0" />
+                      {(() => {
+                        const isEvaluating = !!checkingStockMap[order.orderId];
+                        const isPending = isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage);
+                        return (
+                          <td
+                            style={
+                              order.hasShortage
+                                ? { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' }
+                                : isPending
+                                  ? { backgroundColor: '#FEF3C7', color: '#92400E', fontWeight: '600' }
+                                  : { backgroundColor: '#ECFDF5', color: '#065F46', fontWeight: '600' }
+                            }
+                            className={cn(
+                              "px-4 py-3.5 whitespace-nowrap text-xs text-center border-x",
+                              order.hasShortage
+                                ? "border-red-200 dark:border-red-900"
+                                : isPending
+                                  ? "border-amber-200 dark:border-amber-900"
+                                  : "border-emerald-200 dark:border-emerald-900"
                             )}
-                            <span>{order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : 'Available')}</span>
-                          </div>
-                          {order.totalRequiredQty > 0 && (
-                            <div className="text-[10px] opacity-90 font-mono tracking-tight">
-                              Req: {order.totalRequiredQty} | Res: {order.totalReservedQty || 0} {order.hasShortage ? `| Short: ${order.totalShortQty || order.totalShort}` : ''}
+                          >
+                            <div className="flex flex-col items-center justify-center gap-0.5">
+                              <div className="flex items-center gap-1.5 font-bold">
+                                {order.hasShortage ? (
+                                  <AlertCircle size={14} className="text-red-700 shrink-0" />
+                                ) : isPending ? (
+                                  <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
+                                ) : (
+                                  <CheckCircle size={14} className="text-emerald-700 shrink-0" />
+                                )}
+                                <span>{isEvaluating ? 'Evaluating Stock...' : (order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available'))}</span>
+                              </div>
+                              {order.totalRequiredQty > 0 && (
+                                <div className="text-[10px] opacity-90 font-mono tracking-tight">
+                                  Req: {order.totalRequiredQty} | Res: {order.totalReservedQty || 0} {order.hasShortage ? `| Short: ${order.totalShortQty || order.totalShort}` : ''}
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      </td>
+                          </td>
+                        );
+                      })()}
                     </tr>
                   );
                 })}

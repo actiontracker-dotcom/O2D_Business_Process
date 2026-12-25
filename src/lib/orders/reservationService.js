@@ -51,11 +51,36 @@ function parseDateForSort(dateStr, fallbackId = '') {
  * Internal un-mutexed stock recalculation logic.
  */
 async function _executeStockRecalculation({ forceRefresh = false, user = 'System' } = {}) {
+  const tStart = performance.now();
   await ensureReservationColumns();
   const today = todaySheetDate();
 
-  // 1. Load physical inventory (fresh or cached)
-  const { records: inventoryRecords } = await loadInventory({ forceRefresh });
+  // 1 & 2. Load physical inventory, Orders, Order Items, and Material Requests concurrently in parallel
+  const [{ records: inventoryRecords }, orderHeaderRead, itemHeaderRead, mrHeaderRead] = await Promise.all([
+    loadInventory({ forceRefresh }),
+    readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true }),
+    readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true }),
+    readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true }).catch(() => ({ dataRows: [], headerIndex: [] })),
+  ]);
+  const tReads = performance.now();
+
+  const existingMRsMap = new Map();
+  if (mrHeaderRead && mrHeaderRead.dataRows) {
+    for (let idx = 0; idx < mrHeaderRead.dataRows.length; idx++) {
+      const r = mrHeaderRead.dataRows[idx];
+      const rowObj = {};
+      mrHeaderRead.headerIndex.forEach(({ colIndex, original }) => {
+        if (original) rowObj[original] = r[colIndex];
+      });
+      const oid = parseText(rowObj['Order ID']);
+      const mrId = parseText(rowObj['Material Request ID']);
+      const status = parseText(rowObj['Status']).toLowerCase();
+      if (oid && mrId) {
+        existingMRsMap.set(oid, { mrId, rowIndex: idx, status });
+      }
+    }
+  }
+
   const physicalStockMap = new Map();
   for (const record of inventoryRecords) {
     if (record.hasPartNo) {
@@ -65,12 +90,6 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       }
     }
   }
-
-  // 2. Load Orders and Order Items
-  const [orderHeaderRead, itemHeaderRead] = await Promise.all([
-    readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true }),
-    readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true }),
-  ]);
 
   const orderRows = orderHeaderRead.dataRows.map((r, idx) => {
     const obj = {};
@@ -92,11 +111,13 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
 
   // Map items by Order ID
   const itemsByOrder = new Map();
+  const orderItemsCountMap = {};
   for (const irow of itemRows) {
     const oid = parseText(irow['Order ID'] || irow['order id']);
     if (!oid) continue;
     if (!itemsByOrder.has(oid)) itemsByOrder.set(oid, []);
     itemsByOrder.get(oid).push(irow);
+    orderItemsCountMap[oid] = (orderItemsCountMap[oid] || 0) + 1;
   }
 
   // 3. Separate Active Orders vs Terminal Orders
@@ -162,6 +183,10 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
   const orderUpdates = [];
   const movedToProcessing = [];
   const movedToMR = [];
+  const orderStatusesMap = {};
+  const orderStagesMap = {};
+  const orderShortagesMap = new Map();
+  const mrSyncQueue = [];
 
   for (const ord of preInvoiceOrders) {
     const items = itemsByOrder.get(ord.orderId) || [];
@@ -231,31 +256,12 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       }
     }
 
+    orderShortagesMap.set(ord.orderId, orderHasShortage);
+
     let targetStatus = ord.status;
     if (orderHasShortage) {
       targetStatus = LIFECYCLE.MATERIAL_REQUIRED;
-      try {
-        const shortageItems = items.filter((i) => (parseNumberOrZero(i['Short Qty'] || i['short qty']) || 0) > 0);
-        const targetItems = shortageItems.length > 0 ? shortageItems : items;
-        const summary = {
-          totalRequired: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Required Qty'] || i['required qty']) || parseNumberOrZero(i['Ordered Qty'] || i['ordered qty'])), 0),
-          totalAvailable: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Reserved Qty'] || i['reserved qty'])), 0),
-          totalShort: targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Short Qty'] || i['short qty'])), 0),
-          hasShortage: true,
-        };
-        const mappedItems = items.map((i) => ({
-          orderItemId: parseText(i['Order Item ID'] || i['order item id']),
-          partNo: parseText(i['Part No'] || i['part no']),
-          description: parseText(i['Description'] || i['description']),
-          requiredQty: parseNumberOrZero(i['Required Qty'] || i['required qty']) || parseNumberOrZero(i['Ordered Qty'] || i['ordered qty']),
-          reservedQty: parseNumberOrZero(i['Reserved Qty'] || i['reserved qty']),
-          availableQty: parseNumberOrZero(i['Available Qty'] || i['available qty']),
-          shortQty: parseNumberOrZero(i['Short Qty'] || i['short qty']),
-        }));
-        await createMaterialRequest(ord.orderId, user, { order: ord, items: mappedItems, summary });
-      } catch (mrErr) {
-        console.warn(`[reservation] MR sync failed for ${ord.orderId}:`, mrErr.message);
-      }
+      mrSyncQueue.push({ type: 'create', order: ord, items });
     } else if (
       ord.status === LIFECYCLE.MATERIAL_REQUIRED ||
       ord.status === LIFECYCLE.PROCESSING ||
@@ -263,13 +269,13 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       ord.status === LIFECYCLE.MATERIAL_AVAILABLE
     ) {
       targetStatus = LIFECYCLE.PROCESSING;
+      if (ord.status === LIFECYCLE.MATERIAL_REQUIRED) {
+        mrSyncQueue.push({ type: 'resolve', orderId: ord.orderId });
+      }
     }
 
-    if (!orderHasShortage) {
-      try {
-        await resolveMaterialRequestForOrder(ord.orderId, user);
-      } catch (_) {}
-    }
+    orderStatusesMap[ord.orderId] = targetStatus;
+    orderStagesMap[ord.orderId] = stageForStatus(targetStatus);
 
     const statusChanged = ord.status !== targetStatus;
     if (statusChanged) {
@@ -289,55 +295,181 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
       }
     }
   }
+  const tFifo = performance.now();
 
-  // 7. Write Item Updates to Order_Items Sheet
+  // 7. Write Item Updates to Order_Items Sheet in a single batch
   let itemsUpdatedCount = 0;
   if (itemUpdates.length > 0) {
-    const verifiedUpdates = itemUpdates.map((u) => ({
-      rowIndex: u.rowIndex,
-      values: u.values,
-      expectedId: u.expectedId,
-    }));
+    const itemUpdatesMap = new Map();
+    for (const u of itemUpdates) {
+      itemUpdatesMap.set(u.rowIndex, {
+        rowIndex: u.rowIndex,
+        values: u.values,
+        expectedId: u.expectedId,
+      });
+    }
+    const verifiedUpdates = Array.from(itemUpdatesMap.values());
     const res = await updateRows(SHEET_NAMES.ORDER_ITEMS, verifiedUpdates, { expectedIdColumn: 'Order Item ID' });
     itemsUpdatedCount = res.rowsUpdated;
   }
+  const tItemWrites = performance.now();
 
-  // 8. Write Order Updates to Orders Sheet & Sync Material Requests
+  // 8. Write Order Updates to Orders Sheet in a single batch
   let ordersUpdatedCount = 0;
-  for (const update of orderUpdates) {
-    await updateRow(SHEET_NAMES.ORDERS, update.rowIndex, {
-      'Order Status': update.newStatus,
-      'Current Stage': update.newStage,
-      'Updated By': user,
-      'Updated Date': today,
-    });
-    ordersUpdatedCount++;
+  if (orderUpdates.length > 0) {
+    const orderUpdatesMap = new Map();
+    for (const u of orderUpdates) {
+      orderUpdatesMap.set(u.rowIndex, {
+        rowIndex: u.rowIndex,
+        expectedId: u.orderId,
+        values: {
+          'Order Status': u.newStatus,
+          'Current Stage': u.newStage,
+          'Updated By': user,
+          'Updated Date': today,
+        },
+      });
+    }
+    const verifiedOrderUpdates = Array.from(orderUpdatesMap.values());
+    const res = await updateRows(SHEET_NAMES.ORDERS, verifiedOrderUpdates, { expectedIdColumn: 'Order ID' });
+    ordersUpdatedCount = res.rowsUpdated;
+  }
+  const tOrderWrites = performance.now();
 
-    // Sync Material Request records idempotently
-    try {
-      const isResolvedTarget = (
-        update.newStatus === LIFECYCLE.PROCESSING ||
-        update.newStatus === LIFECYCLE.MATERIAL_AVAILABLE ||
-        update.newStatus === LIFECYCLE.AVAILABLE
-      );
-      if (isResolvedTarget || update.oldStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-        await resolveMaterialRequestForOrder(update.orderId, user);
-      }
-    } catch (mrErr) {
-      console.warn(`[reservation] MR sync failed for ${update.orderId}:`, mrErr.message);
+  // 9. Batched MR Sync: collect all MR appends and updates in memory, then execute in batch
+  const mrRowsToAppend = [];
+  const mrUpdatesBatchMap = new Map();
+  const existingMRIds = [];
+  if (mrHeaderRead && mrHeaderRead.dataRows) {
+    for (const r of mrHeaderRead.dataRows) {
+      const rowObj = {};
+      mrHeaderRead.headerIndex.forEach(({ colIndex, original }) => {
+        if (original) rowObj[original] = r[colIndex];
+      });
+      const mrId = parseText(rowObj['Material Request ID']);
+      if (mrId) existingMRIds.push(mrId);
     }
   }
+
+  const generatedMRIds = [...existingMRIds];
+
+  for (const item of mrSyncQueue) {
+    try {
+      if (item.type === 'create') {
+        const shortageItems = item.items.filter((i) => (parseNumberOrZero(i['Short Qty'] || i['short qty']) || 0) > 0);
+        const targetItems = shortageItems.length > 0 ? shortageItems : item.items;
+        const totalRequired = targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Required Qty'] || i['required qty']) || parseNumberOrZero(i['Ordered Qty'] || i['ordered qty'])), 0);
+        const totalAvailable = targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Reserved Qty'] || i['reserved qty'])), 0);
+        const totalShort = targetItems.reduce((sum, i) => sum + (parseNumberOrZero(i['Short Qty'] || i['short qty'])), 0);
+        const partNoStr = shortageItems.map((i) => parseText(i['Part No'] || i['part no'])).filter(Boolean).join(', ');
+        const descriptionStr = shortageItems.map((i) => parseText(i['Description'] || i['description']) || parseText(i['Part No'] || i['part no'])).filter(Boolean).join(', ');
+
+        const existingMR = existingMRsMap.get(item.order.orderId);
+        if (existingMR && existingMR.status !== 'completed' && existingMR.status !== 'cancelled') {
+          mrUpdatesBatchMap.set(existingMR.rowIndex, {
+            rowIndex: existingMR.rowIndex,
+            expectedId: existingMR.mrId,
+            values: {
+              'Required Qty': totalRequired,
+              'Available Qty': totalAvailable,
+              'Short Qty': totalShort,
+              'Part No': partNoStr,
+              'Description': descriptionStr,
+            },
+          });
+        } else {
+          const mrId = await generateId(SHEET_NAMES.MATERIAL_REQUESTS, generatedMRIds);
+          generatedMRIds.push(mrId);
+
+          mrRowsToAppend.push({
+            'Material Request ID': mrId,
+            'Order ID': item.order.orderId,
+            'Order Item ID': '',
+            'Part No': partNoStr,
+            'Description': descriptionStr,
+            'Required Qty': totalRequired,
+            'Available Qty': totalAvailable,
+            'Short Qty': totalShort,
+            'Required By Date': normalizeExcelDate(item.order.expectedDeliveryDate) || parseText(item.order.expectedDeliveryDate) || '',
+            'Request Date': today,
+            'Requested By': user,
+            'Department': item.order.division || 'Orders',
+            'Request Type': 'Purchase',
+            'Priority': item.order.priority || 'Normal',
+            'Admin Status': 'Pending',
+            'Admin Remark': '',
+            'Approval Date': '',
+            'Status': 'Pending',
+            'Arranging From': '',
+            'Arrangement Order Number': '',
+            'Arrangement Order Date': '',
+            'Delivery Under': '',
+            'Tracking ID': '',
+            'Estimated Time Arrival': '',
+            'Details Completed': 'No',
+            'Item Arrangement Data': '{}',
+          });
+        }
+      } else if (item.type === 'resolve') {
+        const existingMR = existingMRsMap.get(item.orderId);
+        if (existingMR && existingMR.status !== 'completed' && existingMR.status !== 'cancelled') {
+          mrUpdatesBatchMap.set(existingMR.rowIndex, {
+            rowIndex: existingMR.rowIndex,
+            expectedId: existingMR.mrId,
+            values: {
+              'Status': 'Completed',
+              'Short Qty': 0,
+              'Admin Remark': 'Auto-resolved: all required materials are now available in inventory.',
+              'Details Completed': 'Yes',
+              'Completed Date': today,
+              'Completed By': user,
+            },
+          });
+        }
+      }
+    } catch (mrErr) {
+      console.warn(`[reservation] MR prep error for ${item.orderId}:`, mrErr.message);
+    }
+  }
+
+  const mrUpdatesBatch = Array.from(mrUpdatesBatchMap.values());
+  if (mrUpdatesBatch.length > 0) {
+    try {
+      await updateRows(SHEET_NAMES.MATERIAL_REQUESTS, mrUpdatesBatch, { expectedIdColumn: 'Material Request ID' });
+    } catch (err) {
+      console.warn('[reservation] Batch MR updates failed:', err.message);
+    }
+  }
+
+  if (mrRowsToAppend.length > 0) {
+    try {
+      await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, mrRowsToAppend);
+    } catch (err) {
+      console.warn('[reservation] Batch MR appends failed:', err.message);
+    }
+  }
+  const tEnd = performance.now();
+
+  const totalMs = (tEnd - tStart).toFixed(1);
+  const readsMs = (tReads - tStart).toFixed(1);
+  const fifoMs = (tFifo - tReads).toFixed(1);
+  const itemWriteMs = (tItemWrites - tFifo).toFixed(1);
+  const orderWriteMs = (tOrderWrites - tItemWrites).toFixed(1);
+  const mrSyncMs = (tEnd - tOrderWrites).toFixed(1);
+
+  console.log(`[StockRecalc Metrics] Total: ${totalMs}ms | Reads(Parallel): ${readsMs}ms | FIFO: ${fifoMs}ms | ItemWrites: ${itemWriteMs}ms | OrderWrites: ${orderWriteMs}ms | MRSync: ${mrSyncMs}ms`);
 
   if (itemsUpdatedCount > 0 || ordersUpdatedCount > 0) {
     logActivity({
       type: 'Stock Reservations Recalculated',
       user,
-      message: `FIFO Stock recalculation complete: ${activeOrders.length} active order(s) checked, ${itemsUpdatedCount} item(s) updated, ${ordersUpdatedCount} order status(es) changed.`,
+      message: `FIFO Stock recalculation complete: ${activeOrders.length} active order(s) checked in ${totalMs}ms, ${itemsUpdatedCount} item(s) updated, ${ordersUpdatedCount} order status(es) changed.`,
       meta: {
         entityType: 'Orders',
         department: 'Orders',
         movedToProcessing,
         movedToMR,
+        timingMs: { totalMs, readsMs, fifoMs, itemWriteMs, orderWriteMs, mrSyncMs },
       },
     });
   }
@@ -348,6 +480,11 @@ async function _executeStockRecalculation({ forceRefresh = false, user = 'System
     ordersUpdated: ordersUpdatedCount,
     movedToProcessing,
     movedToMR,
+    orderStatusesMap,
+    orderStagesMap,
+    orderShortagesMap,
+    orderItemsCountMap,
+    timingMs: { totalMs, readsMs, fifoMs, itemWriteMs, orderWriteMs, mrSyncMs },
   };
 }
 

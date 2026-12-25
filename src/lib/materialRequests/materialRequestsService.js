@@ -615,7 +615,10 @@ export async function getMaterialRequest(mrId) {
 /**
  * Finds any non-cancelled Material Request for the given Order ID.
  */
-export async function findMRByOrder(orderId) {
+export async function findMRByOrder(orderId, existingMRsMap = null) {
+  if (existingMRsMap && existingMRsMap.has(orderId)) {
+    return existingMRsMap.get(orderId).mrId;
+  }
   const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS);
   for (const rowArray of dataRows) {
     const rowObj = rowToObject(rowArray, headerIndex);
@@ -633,7 +636,13 @@ export async function findMRByOrder(orderId) {
 /**
  * Finds an active (non-cancelled, non-completed) Material Request for the given Order ID.
  */
-async function findActiveMRByOrder(orderId) {
+async function findActiveMRByOrder(orderId, existingMRsMap = null) {
+  if (existingMRsMap && existingMRsMap.has(orderId)) {
+    const entry = existingMRsMap.get(orderId);
+    if (entry.status !== 'completed' && entry.status !== 'cancelled') {
+      return entry.mrId;
+    }
+  }
   const { dataRows, headerIndex } = await readSheet(SHEET_NAMES.MATERIAL_REQUESTS);
   for (const rowArray of dataRows) {
     const rowObj = rowToObject(rowArray, headerIndex);
@@ -652,8 +661,8 @@ async function findActiveMRByOrder(orderId) {
 /**
  * Resolves/completes active Material Request for an order when all materials become available.
  */
-export async function resolveMaterialRequestForOrder(orderId, user = 'System') {
-  const mrId = await findMRByOrder(orderId);
+export async function resolveMaterialRequestForOrder(orderId, user = 'System', options = {}) {
+  const mrId = await findMRByOrder(orderId, options.existingMRsMap);
   if (!mrId) return { success: true, resolved: false };
   return await updateMaterialRequest(
     mrId,
@@ -725,7 +734,7 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
   const partNoStr = shortageItems.map((i) => i.partNo).filter(Boolean).join(', ');
   const descriptionStr = shortageItems.map((i) => i.description || i.partNo).filter(Boolean).join(', ');
 
-  const duplicateMRId = await findActiveMRByOrder(normalizedOrderId);
+  const duplicateMRId = await findActiveMRByOrder(normalizedOrderId, options.existingMRsMap);
   if (duplicateMRId) {
     await updateMaterialRequest(
       duplicateMRId,
@@ -796,19 +805,22 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
     },
   });
 
-  triggerEmailNotification({
-    event: EMAIL_EVENTS.MATERIAL_REQUIRED,
-    orderId: normalizedOrderId,
-    previousStage: 'Processing',
-    newStage: 'Material Required',
-    recordData: {
-      id: mrId,
-      customerName: order.customerName || '—',
-      orderDate: order.orderDate || '',
-      totalOrderAmount: order.totalOrderAmount || 0,
-      orderStatus: 'Material Required',
-    },
-    extraDetails: { user, recordId: mrId },
+  // Trigger email notification in background (non-blocking for fast response)
+  Promise.resolve().then(() => {
+    triggerEmailNotification({
+      event: EMAIL_EVENTS.MATERIAL_REQUIRED,
+      orderId: normalizedOrderId,
+      previousStage: 'Processing',
+      newStage: 'Material Required',
+      recordData: {
+        id: mrId,
+        customerName: order.customerName || '—',
+        orderDate: order.orderDate || '',
+        totalOrderAmount: order.totalOrderAmount || 0,
+        orderStatus: 'Material Required',
+      },
+      extraDetails: { user, recordId: mrId },
+    }).catch((e) => console.warn('[MR] Background email error:', e.message));
   });
 
   return {
