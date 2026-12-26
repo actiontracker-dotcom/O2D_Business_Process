@@ -941,6 +941,12 @@ export default function OrdersPageClient() {
                   </th>
                   <th className="px-4 py-3.5">
                     <span className="flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                      Division
+                    </span>
+                  </th>
+                  <th className="px-4 py-3.5">
+                    <span className="flex items-center gap-1.5">
                       <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                       Quotation No
                     </span>
@@ -981,6 +987,17 @@ export default function OrdersPageClient() {
                             {custName}
                           </span>
                         </div>
+                      </td>
+
+                      {/* Division */}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {order.division ? (
+                          <span className="inline-flex items-center rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:ring-blue-800">
+                            {order.division}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       {/* Quotation No */}

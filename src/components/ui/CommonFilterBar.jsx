@@ -182,8 +182,28 @@ export default function CommonFilterBar({
         </div>
 
         {/* Right Controls Group: Date Range & Clear Filters when Filter button is hidden */}
-        {!showFilterButton && (onDateRangeChange || activeCount > 0) && (
+        {!showFilterButton && (onDateRangeChange || (dropdowns && dropdowns.length > 0) || activeCount > 0) && (
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {dropdowns && dropdowns.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {dropdowns.map((dd) => (
+                  <select
+                    key={dd.key}
+                    value={dd.value || ''}
+                    onChange={(e) => dd.onChange && dd.onChange(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 cursor-pointer shadow-2xs"
+                  >
+                    <option value="">{`All ${dd.label}s`}</option>
+                    {(dd.options || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ))}
+              </div>
+            )}
+
             {onDateRangeChange && (
               <div className="flex items-center gap-1.5">
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Date:</label>
