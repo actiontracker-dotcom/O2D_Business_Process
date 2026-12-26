@@ -151,7 +151,7 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to complete dispatch');
 
-      setActionMessage(`Dispatch ${dispatch?.dispatchNumber || dispatchId} completed successfully by ${verifier}. Order moved to Delivery.`);
+      setActionMessage(`Dispatch ${dispatch?.dispatchNumber || dispatchId} completed successfully by ${verifier}. Click Move to Delivery to advance the order.`);
       setShowCompleteDispatchModal(false);
       loadData();
     } catch (err) {

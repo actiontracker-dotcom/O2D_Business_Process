@@ -15,7 +15,8 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 const MR_NEW_COLUMNS = [
   'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
   'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
-  'Details Completed', 'Item Arrangement Data', 'Completed Date', 'Completed By',
+  'Details Completed', 'Item Arrangement Data', 'Item Availability Data',
+  'Completed Date', 'Completed By',
 ];
 const MR_ARRANGEMENT_FIELDS = MR_NEW_COLUMNS;
 const MR_DATE_FIELDS = ['Required By Date', 'Arrangement Order Date', 'Approval Date', 'Completed Date'];
@@ -58,15 +59,23 @@ function parseItemArrangementData(raw) {
 }
 
 /**
- * Calculates item-level arrangement metrics for each requested item in an MR.
+ * Calculates item-level arrangement AND warehouse stock availability metrics
+ * for each item in an MR. `arrangedQty` stays strictly procurement-only and
+ * is never treated as physical warehouse stock.
  */
-export function calculateItemArrangements(items = [], itemArrangementData = {}) {
+export function calculateItemArrangements(items = [], itemArrangementData = {}, itemAvailabilityData = {}) {
   return items.map((item) => {
     const key = parseText(item.orderItemId || item.partNo || '');
     const data = itemArrangementData[key] || itemArrangementData[item.partNo] || {};
+    const availData = itemAvailabilityData[key] || itemAvailabilityData[item.partNo] || null;
 
     const requiredQty = parseNumberOrZero(item.requiredQty || item.orderedQty);
-    const shortQty = parseNumberOrZero(item.shortQty);
+    const reservedQty = availData && availData.availableQty !== undefined
+      ? parseNumberOrZero(availData.availableQty)
+      : parseNumberOrZero(item.reservedQty);
+    const shortQty = availData && availData.shortQty !== undefined
+      ? parseNumberOrZero(availData.shortQty)
+      : parseNumberOrZero(item.shortQty);
 
     // Shortage quantity is the arrangement target. Items with 0 shortage are already in stock (0 needed).
     const isShort = shortQty > 0;
@@ -87,6 +96,10 @@ export function calculateItemArrangements(items = [], itemArrangementData = {}) 
       }
     }
 
+    const itemAvailabilityStatus = shortQty === 0
+      ? 'Available'
+      : (reservedQty > 0 ? 'Partially Available' : 'Pending');
+
     return {
       ...item,
       orderItemId: item.orderItemId || '',
@@ -94,19 +107,23 @@ export function calculateItemArrangements(items = [], itemArrangementData = {}) 
       description: item.description || '',
       requiredQty,
       availableQty: parseNumberOrZero(item.availableQty),
-      reservedQty: parseNumberOrZero(item.reservedQty),
+      reservedQty,
+      allocatedAvailableQty: reservedQty,
       shortQty,
       targetQty,
       arrangedQty,
       remainingQty,
       itemArrangementStatus,
+      itemAvailabilityStatus,
       arrangementRemark: parseText(data.remark || ''),
     };
   });
 }
 
 /**
- * Computes overall MR progress and status from item arrangement calculations.
+ * Computes overall MR progress and status. Preserves reconciled warehouse stock
+ * availability statuses ('Available', 'Partially Available') as well as terminal
+ * statuses ('Completed', 'Cancelled').
  */
 export function calculateOverallMRProgress(enrichedItems = [], physicalStatus = 'Pending', orderLifecycle = '') {
   const totalItems = enrichedItems.length;
@@ -125,8 +142,14 @@ export function calculateOverallMRProgress(enrichedItems = [], physicalStatus = 
   let computedStatus = physicalStatus || 'Pending';
   if (physLower === 'completed' || physLower === 'cancelled') {
     computedStatus = physicalStatus;
+  } else if (physLower === 'available') {
+    computedStatus = 'Available';
+  } else if (physLower === 'partially available') {
+    computedStatus = 'Partially Available';
   } else if (lcLower === 'delivered' || lcLower === 'closed') {
     computedStatus = 'Completed';
+  } else if (totalItems > 0 && shortItemsCount === 0) {
+    computedStatus = 'Available';
   } else if (totalItems > 0 && arrangedItems === totalItems) {
     computedStatus = 'Arranged';
   } else if (partiallyArrangedItems > 0 || (shortItemsCount > 0 && arrangedItems > (totalItems - shortItemsCount))) {
@@ -158,6 +181,7 @@ function serializeMaterialRequest(row, orderCustomerMap, lifecycleMap) {
   const orderItemId = parseText(row['Order Item ID']);
   const partNo = parseText(row['Part No']);
   const rawItemArrangement = parseItemArrangementData(row['Item Arrangement Data']);
+  const rawItemAvailability = parseItemArrangementData(row['Item Availability Data']);
 
   return {
     mrId: parseText(row['Material Request ID']),
@@ -189,6 +213,7 @@ function serializeMaterialRequest(row, orderCustomerMap, lifecycleMap) {
     completedDate: normalizeExcelDate(row['Completed Date']) || parseText(row['Completed Date']) || '',
     completedBy: parseText(row['Completed By']),
     itemArrangementData: rawItemArrangement,
+    itemAvailabilityData: rawItemAvailability,
     detailsCompleted: isDetailsCompleted(row),
     orderLifecycle: (lifecycleMap && orderId) ? (lifecycleMap.get(orderId) || undefined) : undefined,
     isOrderLevel: !orderItemId && !partNo,
@@ -376,7 +401,7 @@ export async function getMaterialRequests({ status, orderId } = {}) {
 
   const physicalEnriched = physicalList.map(({ serialized }) => {
     const items = serialized.orderId ? (itemsByOrder.get(serialized.orderId) || []) : [];
-    const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
+    const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData, serialized.itemAvailabilityData);
     const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
 
     return {
@@ -594,7 +619,7 @@ export async function getMaterialRequest(mrId) {
     new Map(orderId && order ? [[orderId, order.orderStatus]] : [])
   );
 
-  const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData);
+  const enrichedItems = calculateItemArrangements(items, serialized.itemArrangementData, serialized.itemAvailabilityData);
   const progress = calculateOverallMRProgress(enrichedItems, serialized.status, serialized.orderLifecycle);
 
   return {
@@ -746,7 +771,8 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
         'Part No': partNoStr,
         'Description': descriptionStr,
       },
-      user
+      user,
+      { skipOrderToCompanySync: true, markDetailsCompleted: false }
     );
     return {
       success: true,
@@ -837,7 +863,7 @@ export async function createMaterialRequest(orderId, user = 'System', options = 
  * Updates a Material Request record and saves item-level arrangements.
  * Converts synthesized MR-STAGE- IDs to permanent physical MR rows on first save.
  */
-export async function updateMaterialRequest(targetMrId, updates, user = 'System') {
+export async function updateMaterialRequest(targetMrId, updates, user = 'System', options = {}) {
   if (!updates || typeof updates !== 'object') {
     return { success: false, error: 'Request must include an "updates" object.' };
   }
@@ -905,8 +931,19 @@ export async function updateMaterialRequest(targetMrId, updates, user = 'System'
     safeUpdates['Item Arrangement Data'] = JSON.stringify(currentArrangements);
   }
 
-  // Auto-calculate completion flag & overall status if not explicitly overridden
-  safeUpdates['Details Completed'] = 'Yes';
+  if (options.markDetailsCompleted === true) {
+    safeUpdates['Details Completed'] = 'Yes';
+  } else if (options.markDetailsCompleted !== false && updates['Details Completed'] === undefined) {
+    const hasProcurement = Boolean(
+      parseText(safeUpdates['Arranging From']) ||
+      parseText(safeUpdates['Arrangement Order Number']) ||
+      parseText(safeUpdates['Arrangement Order Date']) ||
+      parseText(safeUpdates['Tracking ID'])
+    );
+    if (hasProcurement) {
+      safeUpdates['Details Completed'] = 'Yes';
+    }
+  }
 
   // Validate dates
   for (const field of MR_DATE_FIELDS) {
@@ -952,8 +989,8 @@ export async function updateMaterialRequest(targetMrId, updates, user = 'System'
     { expectedIdColumn: 'Material Request ID', expectedId: realMrId }
   );
 
-  // Requirement 1 & 3: Update ONLY explicitly submitted/arranged items in this MR to 'Order to Company' status
-  if (existingOrder) {
+  // Update ONLY explicitly submitted/arranged items in this MR to 'Order to Company' status when requested
+  if (existingOrder && !options.skipOrderToCompanySync) {
     try {
       const orderData = await getOrderWithItems(existingOrder, { fresh: true });
       const items = orderData?.items || [];

@@ -107,7 +107,7 @@ export function orderReadyForBilling(ord, items = []) {
   if (['invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed', 'cancelled'].includes(st)) {
     return false;
   }
-  return st === 'processing' || st === 'won' || st === 'new' || st === 'material available' || st === 'ready for billing';
+  return st === 'available' || st === 'processing' || st === 'won' || st === 'new' || st === 'material available' || st === 'ready for billing';
 }
 
 export function orderReadyForDispatch(ord, dispatches = []) {

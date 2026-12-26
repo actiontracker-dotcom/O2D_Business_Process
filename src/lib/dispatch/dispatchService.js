@@ -459,6 +459,8 @@ export async function createDispatch(dispatchData, user = 'System') {
 
   const orderId = dispatchData.orderId;
   const invoiceId = dispatchData.invoiceId || '';
+  const requestedStatus = parseText(dispatchData.dispatchStatus) || 'Completed';
+  const isPending = requestedStatus.toLowerCase() === 'pending';
 
   const eligibility = await checkDispatchEligibility(orderId, invoiceId);
   if (!eligibility.eligible) {
@@ -515,26 +517,28 @@ export async function createDispatch(dispatchData, user = 'System') {
       dispatchQty: itemQty,
     });
 
-    const existingItems = await getOrderItems(orderId);
-    const existingItem = existingItems.find((i) => i.orderItemId === matchedItem.orderItemId);
-    if (existingItem) {
-      itemUpdates.push({
-        rowIndex: existingItem.__rowIndex,
-        values: { 'Dispatched Qty': (existingItem.dispatchedQty || 0) + itemQty },
-        expectedId: existingItem.orderItemId,
-      });
-    }
+    if (!isPending) {
+      const existingItems = await getOrderItems(orderId);
+      const existingItem = existingItems.find((i) => i.orderItemId === matchedItem.orderItemId);
+      if (existingItem) {
+        itemUpdates.push({
+          rowIndex: existingItem.__rowIndex,
+          values: { 'Dispatched Qty': (existingItem.dispatchedQty || 0) + itemQty },
+          expectedId: existingItem.orderItemId,
+        });
+      }
 
-    // Deduct stock from physical inventory
-    await deductInventoryStock(matchedItem.partNo, itemQty);
+      // Deduct stock from physical inventory only when actually dispatched/completed
+      await deductInventoryStock(matchedItem.partNo, itemQty);
+    }
   }
 
   if (totalDispatchQty <= 0) {
     return { success: false, errors: ['Total dispatch quantity must be greater than zero'] };
   }
 
-  // Update Order_Items sheet
-  if (itemUpdates.length > 0) {
+  // Update Order_Items sheet only for completed dispatches
+  if (!isPending && itemUpdates.length > 0) {
     await updateRows(SHEET_NAMES.ORDER_ITEMS, itemUpdates, { expectedIdColumn: 'Order Item ID' });
   }
 
@@ -554,10 +558,10 @@ export async function createDispatch(dispatchData, user = 'System') {
     'Vehicle Number': dispatchData.vehicleNumber || '',
     'LR Number': dispatchData.lrNumber || '',
     'Dispatch Qty': totalDispatchQty,
-    'Dispatch Status': 'Completed',
+    'Dispatch Status': isPending ? 'Pending' : 'Completed',
     'Dispatch Address': dispatchData.dispatchAddress || '',
     'Prepared By': dispatchData.preparedBy || user,
-    'Approved By': user,
+    'Approved By': isPending ? '' : user,
     'Remark': dispatchData.remark || '',
     'Items Detail': JSON.stringify(itemsDetailJSON),
   };
@@ -565,20 +569,24 @@ export async function createDispatch(dispatchData, user = 'System') {
   await appendRows(SHEET_NAMES.DISPATCH, [dispatchRow]);
   invalidateAllSheetsCache();
 
-  // Create linked Delivery record
-  try {
-    await createDelivery({ dispatchId }, user);
-  } catch (delErr) {
-    console.warn('[dispatch] Linked Delivery creation error:', delErr.message);
+  // Create linked Delivery record only once dispatch is completed
+  if (!isPending) {
+    try {
+      await createDelivery({ dispatchId }, user);
+    } catch (delErr) {
+      console.warn('[dispatch] Linked Delivery creation error:', delErr.message);
+    }
   }
 
   // Update Order Lifecycle status
-  const updatedSummary = await getOrderDispatchSummary(orderId);
-  const isFullyDispatched = updatedSummary.totalPendingDispatch === 0;
-
+  let isFullyDispatched = false;
   let nextStage = LIFECYCLE.DISPATCH;
-  if (isFullyDispatched) {
-    nextStage = LIFECYCLE.DELIVERY;
+  if (!isPending) {
+    const updatedSummary = await getOrderDispatchSummary(orderId);
+    isFullyDispatched = updatedSummary.totalPendingDispatch === 0;
+    if (isFullyDispatched) {
+      nextStage = LIFECYCLE.DELIVERY;
+    }
   }
 
   try {
@@ -635,6 +643,7 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
   const target = String(dispatchId || '').trim().toLowerCase();
   let rowIndex = -1;
   let oldStatus = '';
+  let matchedRowObj = null;
   for (let i = 0; i < dataRows.length; i++) {
     const rowObj = {};
     headerIndex.forEach(({ colIndex, original }) => {
@@ -645,11 +654,12 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
     if (id === target || num === target) {
       rowIndex = i;
       oldStatus = parseText(rowObj['Dispatch Status'] || rowObj['dispatch status']) || '';
+      matchedRowObj = rowObj;
       break;
     }
   }
 
-  if (rowIndex === -1) {
+  if (rowIndex === -1 || !matchedRowObj) {
     return { success: false, error: 'Dispatch not found' };
   }
 
@@ -667,10 +677,62 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
   }
 
   const newStatus = safeUpdates['Dispatch Status'] || '';
+  const completingNow =
+    newStatus.toLowerCase() === 'completed' && oldStatus.toLowerCase() !== 'completed';
 
   if (newStatus && newStatus.toLowerCase() === 'completed') {
     if (!safeUpdates['Approved By'] || !safeUpdates['Approved By'].trim()) {
       safeUpdates['Approved By'] = user || 'Admin';
+    }
+  }
+
+  if (completingNow) {
+    const orderId = parseText(matchedRowObj['Order ID'] || matchedRowObj['order id']);
+    if (orderId) {
+      try {
+        const rawItems = parseText(matchedRowObj['Items Detail'] || matchedRowObj['items detail']);
+        let plannedItems = [];
+        if (rawItems) {
+          try {
+            const parsed = JSON.parse(rawItems);
+            if (Array.isArray(parsed)) plannedItems = parsed;
+          } catch { /* fallback below */ }
+        }
+        const existingItems = await getOrderItems(orderId);
+        const itemUpdates = [];
+        const candidates = plannedItems.length > 0
+          ? plannedItems
+          : existingItems.map((item) => ({
+              orderItemId: item.orderItemId,
+              partNo: item.partNo,
+              dispatchQty: Math.max((item.requiredQty || item.orderedQty || 0) - (item.dispatchedQty || 0), 0),
+            }));
+
+        for (const planned of candidates) {
+          const existingItem = existingItems.find(
+            (i) => i.orderItemId === planned.orderItemId || (planned.partNo && i.partNo === planned.partNo)
+          );
+          if (!existingItem) continue;
+          const ordered = existingItem.requiredQty || existingItem.orderedQty || 0;
+          const alreadyDispatched = existingItem.dispatchedQty || 0;
+          const remaining = Math.max(ordered - alreadyDispatched, 0);
+          const qtyToApply = Math.min(parseNumberOrZero(planned.dispatchQty), remaining);
+          if (qtyToApply <= 0) continue;
+
+          itemUpdates.push({
+            rowIndex: existingItem.__rowIndex,
+            values: { 'Dispatched Qty': alreadyDispatched + qtyToApply },
+            expectedId: existingItem.orderItemId,
+          });
+          await deductInventoryStock(existingItem.partNo, qtyToApply);
+        }
+
+        if (itemUpdates.length > 0) {
+          await updateRows(SHEET_NAMES.ORDER_ITEMS, itemUpdates, { expectedIdColumn: 'Order Item ID' });
+        }
+      } catch (err) {
+        console.warn('[dispatch] Error applying dispatch stock/item updates on complete:', err.message);
+      }
     }
   }
 
@@ -725,6 +787,19 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
     }
   } catch (err) {
     console.warn('[dispatch] Could not create Delivery record:', err.message);
+  }
+
+  if (orderId) {
+    try {
+      const orderRows = await getRows(SHEET_NAMES.ORDERS);
+      const orderRow = orderRows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
+      const currentStatus = orderRow ? normalizeLifecycle(parseText(orderRow['Order Status'] || orderRow['order status'])) : '';
+      if (currentStatus !== LIFECYCLE.DELIVERED && currentStatus !== LIFECYCLE.PARTIALLY_DELIVERED && currentStatus !== LIFECYCLE.CLOSED) {
+        await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user, { force: true });
+      }
+    } catch (err) {
+      console.warn('[dispatch] Could not advance order lifecycle to Delivery:', err.message);
+    }
   }
 
   invalidateAllSheetsCache();

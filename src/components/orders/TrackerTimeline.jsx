@@ -8,7 +8,7 @@ import { STAGE_STATE } from '@/lib/orders/orderTracker';
  * Individual vertical stage node for the SaaS Order History Timeline
  */
 function VerticalTimelineStage({ stage, isLast }) {
-  const { state, label, date, elapsedFromPrevious } = stage;
+  const { state, label, date, detail, elapsedFromPrevious } = stage;
 
   const isCompleted = state === STAGE_STATE.COMPLETED;
   const isCurrent = state === STAGE_STATE.CURRENT;
@@ -104,6 +104,12 @@ function VerticalTimelineStage({ stage, isLast }) {
               <span className="text-slate-400 dark:text-slate-500 font-medium">· {elapsedFromPrevious.label}</span>
             )}
           </div>
+        )}
+
+        {detail && (
+          <p className="mt-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+            {detail}
+          </p>
         )}
       </div>
     </div>

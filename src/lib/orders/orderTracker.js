@@ -13,7 +13,7 @@ import {
   normalizeLifecycle,
   isTerminal,
   lifecycleAfterDelivery,
-} from './orderLifecycle';
+} from './orderLifecycle.js';
 
 /**
  * Tracker stage definitions.
@@ -38,23 +38,31 @@ export const TRACKER_STAGES = [
     label: 'Stock Check',
     shortLabel: 'Stock Check',
     // Stock Check: when stock has been checked (Fulfillment Type populated)
-    // Maps to: Processing, Material Required, Material Available
-    statuses: [LIFECYCLE.PROCESSING, LIFECYCLE.MATERIAL_REQUIRED, LIFECYCLE.MATERIAL_AVAILABLE],
+    // Maps to: Processing, Material Required, Order to Company, Material Available
+    statuses: [LIFECYCLE.PROCESSING, LIFECYCLE.MATERIAL_REQUIRED, LIFECYCLE.ORDER_TO_COMPANY, LIFECYCLE.MATERIAL_AVAILABLE],
     // Date source: Activity_Log 'Stock Checked' / 'Stock Re-checked' entry
     // (real persisted event timestamp — the sheets store no dedicated column)
     dateSource: 'stockChecked',
     order: 2,
   },
   {
+    key: 'orderToCompany',
+    label: 'Order to Company',
+    shortLabel: 'Order to Co.',
+    statuses: [LIFECYCLE.ORDER_TO_COMPANY],
+    dateSource: 'orderToCompanyDate',
+    order: 2.5,
+  },
+  {
     key: 'materialReady',
     label: 'Material Ready',
     shortLabel: 'Material Ready',
     // Material Ready: all items have full stock available
-    // Maps to: Material Available (and Processing with full stock)
-    statuses: [LIFECYCLE.MATERIAL_AVAILABLE],
+    // Maps to: Available, Material Available (and Processing with full stock)
+    statuses: [LIFECYCLE.AVAILABLE, LIFECYCLE.MATERIAL_AVAILABLE],
     // Also completed if Processing + all items Full Stock
     altStatuses: [LIFECYCLE.PROCESSING],
-    // Date source: Activity_Log entry where the order moved to Material Available
+    // Date source: Order.reconciledAt or Activity_Log entry where the order moved to Available
     dateSource: 'materialReady',
     order: 3,
   },
@@ -193,14 +201,14 @@ export function getStageState(order, moduleData, stage, currentStageIndex, stage
 /**
  * Determines the current tracker stage index based on Order Status and module data.
  */
-export function getCurrentStageIndex(order, moduleData) {
+export function getCurrentStageIndex(order, moduleData, activeStages = TRACKER_STAGES) {
   const orderStatus = normalizeLifecycle(order?.orderStatus || '');
 
   // Cancelled is a special case - show cancellation at the stage where it happened
   if (orderStatus === LIFECYCLE.CANCELLED) {
     // Find the last completed stage before cancellation
     // For simplicity, show at the last meaningful stage
-    return TRACKER_STAGES.findIndex((s) => s.key === 'materialReady'); // approximate
+    return activeStages.findIndex((s) => s.key === 'materialReady'); // approximate
   }
 
   // Map Order Status to tracker stage
@@ -214,36 +222,41 @@ export function getCurrentStageIndex(order, moduleData) {
         (item) => item.fulfillmentType === 'Full Stock'
       );
       if (allFullStock) {
-        return TRACKER_STAGES.findIndex((s) => s.key === 'materialReady');
+        return activeStages.findIndex((s) => s.key === 'materialReady');
       }
-      return TRACKER_STAGES.findIndex((s) => s.key === 'stockCheck');
+      return activeStages.findIndex((s) => s.key === 'stockCheck');
     }
     // No stock check yet — the order is placed and Stock Check is the active step
-    return TRACKER_STAGES.findIndex((s) => s.key === 'stockCheck');
+    return activeStages.findIndex((s) => s.key === 'stockCheck');
   }
 
   if (orderStatus === LIFECYCLE.MATERIAL_REQUIRED) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'stockCheck');
+    return activeStages.findIndex((s) => s.key === 'stockCheck');
   }
 
-  if (orderStatus === LIFECYCLE.MATERIAL_AVAILABLE) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'materialReady');
+  if (orderStatus === LIFECYCLE.ORDER_TO_COMPANY) {
+    const otcIndex = activeStages.findIndex((s) => s.key === 'orderToCompany');
+    return otcIndex >= 0 ? otcIndex : activeStages.findIndex((s) => s.key === 'stockCheck');
+  }
+
+  if (orderStatus === LIFECYCLE.AVAILABLE || orderStatus === LIFECYCLE.MATERIAL_AVAILABLE) {
+    return activeStages.findIndex((s) => s.key === 'materialReady');
   }
 
   if (orderStatus === LIFECYCLE.INVOICE) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'invoice');
+    return activeStages.findIndex((s) => s.key === 'invoice');
   }
 
   if (orderStatus === LIFECYCLE.PAYMENT) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'payment');
+    return activeStages.findIndex((s) => s.key === 'payment');
   }
 
   if (orderStatus === LIFECYCLE.DISPATCH) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'dispatch');
+    return activeStages.findIndex((s) => s.key === 'dispatch');
   }
 
   if (orderStatus === LIFECYCLE.DELIVERY) {
-    return TRACKER_STAGES.findIndex((s) => s.key === 'delivery');
+    return activeStages.findIndex((s) => s.key === 'delivery');
   }
 
   if (orderStatus === LIFECYCLE.DELIVERED || orderStatus === LIFECYCLE.CLOSED) {
@@ -253,9 +266,9 @@ export function getCurrentStageIndex(order, moduleData) {
       (d) => ['completed', 'verified'].includes((d.deliveryStatus || '').toLowerCase()) && d.verificationDate
     );
     if (podVerified) {
-      return TRACKER_STAGES.findIndex((s) => s.key === 'pod');
+      return activeStages.findIndex((s) => s.key === 'pod');
     }
-    return TRACKER_STAGES.findIndex((s) => s.key === 'delivery');
+    return activeStages.findIndex((s) => s.key === 'delivery');
   }
 
   // Default to first stage
@@ -286,13 +299,30 @@ export function getStageDate(order, moduleData, stage) {
         )
       );
 
-    case 'materialReady':
+    case 'materialReady': {
+      if (order?.reconciledAt && [LIFECYCLE.AVAILABLE, LIFECYCLE.MATERIAL_AVAILABLE].includes(normalizeLifecycle(order?.orderStatus || ''))) {
+        return order.reconciledAt;
+      }
       // Real event timestamp from the Activity_Log: the first time the order
-      // actually moved to Material Available (logged by stock check / lifecycle).
-      return earliestTimestamp(
+      // actually moved to Available / Material Available.
+      const actStamp = earliestTimestamp(
         activityEntries(moduleData).filter(
-          (e) => e.meta?.newStatus === LIFECYCLE.MATERIAL_AVAILABLE
+          (e) => e.meta?.newStatus === LIFECYCLE.AVAILABLE || e.meta?.newStatus === LIFECYCLE.MATERIAL_AVAILABLE
         )
+      );
+      if (actStamp) return actStamp;
+      if ([LIFECYCLE.AVAILABLE, LIFECYCLE.MATERIAL_AVAILABLE].includes(normalizeLifecycle(order?.orderStatus || ''))) {
+        return order?.updatedDate || null;
+      }
+      return null;
+    }
+
+    case 'orderToCompanyDate':
+      return (
+        moduleData?.materialRequest?.arrangementOrderDate ||
+        moduleData?.materialRequest?.requestDate ||
+        order?.updatedDate ||
+        null
       );
 
     case 'invoiceDate':
@@ -409,12 +439,23 @@ export function buildOrderTimeline(order, items, moduleData) {
   // Stage detection for pre-invoice statuses inspects item fulfillment — the
   // order items are merged into moduleData for the duration of the call.
   const stageData = { ...moduleData, items };
-  const currentStageIndex = getCurrentStageIndex(order, stageData);
-  const isCancelled = normalizeLifecycle(order?.orderStatus || '') === LIFECYCLE.CANCELLED;
+  const orderStatus = normalizeLifecycle(order?.orderStatus || '');
+  const includeOrderToCompanyStage =
+    orderStatus === LIFECYCLE.ORDER_TO_COMPANY ||
+    Boolean(moduleData?.materialRequest?.arrangingFrom) ||
+    Boolean(moduleData?.materialRequest?.arrangementOrderNumber) ||
+    (Array.isArray(items) && items.some((i) => i.itemStatus === LIFECYCLE.ORDER_TO_COMPANY || i.orderToCompanyStatus === LIFECYCLE.ORDER_TO_COMPANY));
+
+  const activeStages = includeOrderToCompanyStage
+    ? TRACKER_STAGES
+    : TRACKER_STAGES.filter((s) => s.key !== 'orderToCompany');
+
+  const currentStageIndex = getCurrentStageIndex(order, stageData, activeStages);
+  const isCancelled = orderStatus === LIFECYCLE.CANCELLED;
   const hasPartial = hasPartialFulfillment(order, items);
   const fulfillment = getFulfillmentProgress(items);
 
-  const stages = TRACKER_STAGES.map((stage, index) => {
+  const stages = activeStages.map((stage, index) => {
     const { state, date, isCancelled: stageCancelled } = getStageState(
       order,
       stageData,
@@ -423,6 +464,15 @@ export function buildOrderTimeline(order, items, moduleData) {
       index
     );
 
+    let detail = null;
+    if (stage.key === 'materialReady' && (state === STAGE_STATE.COMPLETED || state === STAGE_STATE.CURRENT)) {
+      if (order?.previousStatus && order?.reconciledBy) {
+        detail = `${order.previousStatus} → ${orderStatus} · ${order.reconciledBy}`;
+      } else if (order?.reconciledBy) {
+        detail = `Source: ${order.reconciledBy}`;
+      }
+    }
+
     return {
       key: stage.key,
       label: stage.label,
@@ -430,6 +480,7 @@ export function buildOrderTimeline(order, items, moduleData) {
       state,
       date: date ? formatDateForDisplay(date) : null,
       isoDate: date,
+      detail,
       isCancelled: stageCancelled,
       elapsedFromPrevious: null,
       order: stage.order,
@@ -452,7 +503,7 @@ export function buildOrderTimeline(order, items, moduleData) {
   return {
     orderId: order?.orderId,
     orderStatus: normalizeLifecycle(order?.orderStatus || ''),
-    currentStageKey: TRACKER_STAGES[currentStageIndex]?.key || 'placed',
+    currentStageKey: activeStages[currentStageIndex]?.key || 'placed',
     currentStageIndex,
     isCancelled,
     hasPartialFulfillment: hasPartial,

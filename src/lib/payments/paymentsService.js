@@ -846,6 +846,7 @@ async function ensureDispatchAfterPaymentVerify({ orderId, invoiceId, paymentId,
       orderId,
       invoiceId: invoiceId || '',
       dispatchQty,
+      dispatchStatus: 'Pending',
       remark: paymentId ? `Auto-created on payment verification (${paymentId})` : 'Auto-created on payment verification',
     }, user);
 

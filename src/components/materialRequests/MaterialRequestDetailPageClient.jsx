@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft, AlertCircle, Save, CheckCircle2, Clock,
+  ArrowLeft, AlertCircle, CheckCircle2, Clock,
   Truck, ShieldCheck, ClipboardList, Package, Layers, Info,
-  ArrowRightCircle, AlertTriangle
+  AlertTriangle, Building2
 } from 'lucide-react';
 import { TableSkeleton } from '@/components/ui/States';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -25,12 +25,12 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
   }, [mrDetail?.customerName, titlePrefix, setTitle]);
   const [timeline, setTimeline] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [movingToProcessing, setMovingToProcessing] = useState(false);
+  const [submittingOtc, setSubmittingOtc] = useState(false);
   const [error, setError] = useState(null);
+  const [submitError, setSubmitError] = useState('');
   const [shortageError, setShortageError] = useState(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [successMsg, setSuccessMsg] = useState('Material Request saved successfully!');
+  const [successMsg, setSuccessMsg] = useState('Order status updated to Order to Company successfully!');
 
   // Form State
   const [form, setForm] = useState({
@@ -66,12 +66,16 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
       const data = json.data;
       setMrDetail(data);
 
-      // Populate Form State
+      const isPrefill =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('prefill') === '1';
+
+      // Populate Form State (prefill relevant order details)
       setForm({
-        requiredByDate: data.requiredByDate || '',
-        department: data.department || 'Orders',
+        requiredByDate: data.requiredByDate || data.order?.expectedDeliveryDate || '',
+        department: data.department || data.order?.division || 'Orders',
         requestType: data.requestType || data.procurementType || 'Purchase',
-        priority: data.priority || 'Normal',
+        priority: data.priority || data.order?.priority || 'Normal',
         adminStatus: data.adminStatus || 'Pending',
         adminRemark: data.adminRemark || '',
         approvalDate: data.approvalDate || '',
@@ -85,13 +89,18 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
         detailsCompleted: data.detailsCompleted ?? true,
       });
 
-      // Populate Item Arrangements
+      // Populate Item Arrangements (prefill Material Required shortage quantities on ?prefill=1)
       const initialArrangements = {};
       if (data.items && data.items.length > 0) {
         data.items.forEach((item) => {
           const key = item.orderItemId || item.partNo;
+          const isShort = (item.shortQty || 0) > 0;
+          const savedArranged = item.arrangedQty || 0;
           initialArrangements[key] = {
-            arrangedQty: item.arrangedQty || 0,
+            arrangedQty:
+              isPrefill && isShort && savedArranged === 0
+                ? item.shortQty
+                : savedArranged,
             remark: item.arrangementRemark || '',
           };
         });
@@ -138,15 +147,29 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
     handleItemArrangementChange(itemKey, 'arrangedQty', maxShortQty);
   };
 
-  const handleSave = async (e) => {
+  const handleOrderToCompany = async (e) => {
     if (e) e.preventDefault();
-    setSaving(true);
+    if (submittingOtc || loading) return;
+
     setSaveSuccess(false);
-    setError(null);
+    setSubmitError('');
     setShortageError(null);
 
+    const hasVendor = Boolean(String(form.arrangingFrom || '').trim());
+    const hasPo = Boolean(String(form.arrangementOrderNumber || '').trim());
+    const hasArrangedItem = Object.values(itemArrangements || {}).some(
+      (entry) => Number(entry?.arrangedQty || 0) > 0
+    );
+
+    if (!hasVendor && !hasPo && !hasArrangedItem) {
+      setSubmitError('Please enter required procurement information (Vendor / Company Name, PO Number, or arranged item quantity) before initiating Order to Company.');
+      return;
+    }
+
+    setSubmittingOtc(true);
     try {
       const payload = {
+        action: 'order-to-company',
         updates: {
           'Required By Date': form.requiredByDate,
           Department: form.department,
@@ -162,7 +185,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
           'Delivery Under': form.deliveryUnder,
           'Tracking ID': form.trackingId,
           'Estimated Time Arrival': form.estimatedTimeArrival,
-          'Details Completed': form.detailsCompleted,
+          'Details Completed': 'Yes',
           itemArrangements,
         },
       };
@@ -173,61 +196,18 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
         body: JSON.stringify(payload),
       });
 
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        throw new Error(json.error || 'Failed to save Material Request updates.');
+        throw new Error(json.error || 'Failed to update Order to Company.');
       }
 
-      setSuccessMsg('Material Request & Item Arrangements saved successfully!');
+      setSuccessMsg(json.message || 'Order status updated to Order to Company successfully!');
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 4000);
-
       await loadData();
     } catch (err) {
-      setError(err.message);
+      setSubmitError(err.message || 'Failed to update Order to Company.');
     } finally {
-      setSaving(false);
-    }
-  };
-
-  // Move Order to Processing Manual Action
-  const handleMoveToProcessing = async () => {
-    if (movingToProcessing || loading) return;
-    setMovingToProcessing(true);
-    setShortageError(null);
-    setError(null);
-    setSaveSuccess(false);
-
-    try {
-      const res = await fetch(`/api/material-requests/${mrId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'move-to-processing' }),
-      });
-
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        if (json.shortItems && json.shortItems.length > 0) {
-          setShortageError({
-            message: json.error || 'Cannot move to Processing: Required materials are still short in inventory.',
-            shortItems: json.shortItems,
-            totalShort: json.totalShort || 0,
-          });
-        } else {
-          throw new Error(json.error || 'Stock verification failed.');
-        }
-        return;
-      }
-
-      setSuccessMsg(json.message || 'Order moved to Processing successfully!');
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 4000);
-
-      await loadData();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setMovingToProcessing(false);
+      setSubmittingOtc(false);
     }
   };
 
@@ -241,7 +221,6 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
 
   const currentStatus = mrDetail?.status || 'Pending';
   const orderLifecycle = mrDetail?.orderLifecycle || 'Material Required';
-  const isOrderProcessing = ['Processing', 'Invoice', 'Payment', 'Dispatch', 'Delivery', 'Delivered', 'Closed'].includes(orderLifecycle);
 
   return (
     <div className="space-y-6 pb-16">
@@ -260,7 +239,8 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
               <h1 className="text-xl font-bold text-slate-900">{mrDetail?.customerName || '—'}</h1>
               <span className={cn(
                 'inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset',
-                currentStatus === 'Completed' && 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+                (currentStatus === 'Completed' || currentStatus === 'Available') && 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+                currentStatus === 'Partially Available' && 'bg-cyan-50 text-cyan-700 ring-cyan-200',
                 currentStatus === 'Arranged' && 'bg-purple-50 text-purple-700 ring-purple-200',
                 currentStatus === 'Partially Arranged' && 'bg-blue-50 text-blue-700 ring-blue-200',
                 currentStatus === 'Pending' && 'bg-amber-50 text-amber-700 ring-amber-200',
@@ -268,19 +248,13 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
               )}>
                 {currentStatus}
               </span>
+              {orderLifecycle && (
+                <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset bg-slate-100 text-slate-700 ring-slate-200">
+                  Order: {orderLifecycle}
+                </span>
+              )}
             </div>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || loading}
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-          >
-            <Save size={15} /> {saving ? 'Saving...' : 'Save & Update MR'}
-          </button>
         </div>
       </div>
 
@@ -291,6 +265,14 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
             <CheckCircle2 size={18} className="text-emerald-600" />
             <span className="font-semibold">{successMsg}</span>
           </div>
+        </div>
+      )}
+
+      {/* Submission Error Banner */}
+      {submitError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800 text-xs flex items-center gap-2">
+          <AlertCircle size={18} className="text-rose-600 shrink-0" />
+          <span className="font-semibold">{submitError}</span>
         </div>
       )}
 
@@ -345,7 +327,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
           </button>
         </div>
       ) : mrDetail ? (
-        <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <form onSubmit={handleOrderToCompany} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
 
             {/* 1. Overall Progress & Metrics Banner */}
@@ -399,6 +381,27 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                   <span className="font-semibold text-slate-800">{formatDisplayDate(mrDetail.requestDate) || '—'}</span>
                 </div>
               </div>
+
+              {mrDetail.order && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-amber-50/50 p-3 rounded-lg border border-amber-100">
+                  <div>
+                    <span className="text-slate-500 block">Order ID</span>
+                    <span className="font-mono font-bold text-amber-900">{mrDetail.order.orderId || mrDetail.orderId}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Order Number</span>
+                    <span className="font-semibold text-slate-800">{mrDetail.order.orderNumber || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Division</span>
+                    <span className="font-semibold text-slate-800">{mrDetail.order.division || mrDetail.department || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Sales Person</span>
+                    <span className="font-semibold text-slate-800">{mrDetail.order.salesPerson || '—'}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 2. Requested Items & Partial Arrangement Section */}
@@ -417,6 +420,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                     <tr>
                       <th className="px-3 py-2.5">Part No / Description</th>
                       <th className="px-3 py-2.5 text-left">Req</th>
+                      <th className="px-3 py-2.5 text-left">Avail</th>
                       <th className="px-3 py-2.5 text-left">Short</th>
                       <th className="px-3 py-2.5 text-left w-32">Arranged Qty</th>
                       <th className="px-3 py-2.5 text-left">Remaining</th>
@@ -434,14 +438,14 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                         const arranged = isShort ? Math.max(0, Math.min(Number(currentArr.arrangedQty) || 0, targetQty)) : 0;
                         const remaining = isShort ? Math.max(0, targetQty - arranged) : 0;
 
-                        let statusBadge = 'Arranged';
+                        let statusBadge = 'Available';
                         let badgeStyle = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
                         if (isShort) {
                           if (arranged >= targetQty) {
                             statusBadge = 'Arranged';
                             badgeStyle = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
-                          } else if (arranged > 0) {
-                            statusBadge = 'Partially Arranged';
+                          } else if (arranged > 0 || (item.allocatedAvailableQty ?? item.reservedQty ?? 0) > 0) {
+                            statusBadge = (item.allocatedAvailableQty ?? item.reservedQty ?? 0) > 0 && arranged === 0 ? 'Partially Available' : 'Partially Arranged';
                             badgeStyle = 'bg-blue-50 text-blue-700 ring-blue-200';
                           } else {
                             statusBadge = 'Pending';
@@ -456,6 +460,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                               <p className="text-[11px] text-slate-500 truncate max-w-xs">{item.description || '—'}</p>
                             </td>
                             <td className="px-3 py-3 text-left font-medium">{item.requiredQty}</td>
+                            <td className="px-3 py-3 text-left font-medium text-emerald-700">{item.allocatedAvailableQty ?? item.reservedQty ?? 0}</td>
                             <td className="px-3 py-3 text-left font-semibold text-rose-700">{item.shortQty}</td>
                             <td className="px-3 py-3">
                               {isShort ? (
@@ -507,7 +512,7 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                       })
                     ) : (
                       <tr>
-                        <td colSpan={7} className="px-4 py-4 text-left text-slate-500">
+                        <td colSpan={8} className="px-4 py-4 text-left text-slate-500">
                           No item records found for this Material Request.
                         </td>
                       </tr>
@@ -681,49 +686,16 @@ export default function MaterialRequestDetailPageClient({ mrId, titlePrefix = 'M
                 />
               </div>
 
-              <div className="flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="detailsCompleted"
-                  checked={form.detailsCompleted}
-                  onChange={(e) => handleFormChange('detailsCompleted', e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                />
-                <label htmlFor="detailsCompleted" className="text-xs font-semibold text-slate-700">
-                  Mark Material Request Procurement Details as Completed
-                </label>
-              </div>
             </div>
 
-            {/* Bottom Save & Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200">
-              {/* Move Order to Processing Manual Action */}
-              <div>
-                {isOrderProcessing ? (
-                  <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs px-3.5 py-2 rounded-lg font-semibold">
-                    <CheckCircle2 size={16} className="text-emerald-600" />
-                    <span>Order is already in {orderLifecycle} Stage</span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleMoveToProcessing}
-                    disabled={movingToProcessing || saving || loading}
-                    className="flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-                  >
-                    <ArrowRightCircle size={16} />
-                    {movingToProcessing ? 'Verifying Stock & Moving...' : 'Move Order to Processing'}
-                  </button>
-                )}
-              </div>
-
+            {/* Bottom Action Bar: Single Order to Company Button */}
+            <div className="flex flex-wrap items-center justify-end gap-4 pt-2 border-t border-slate-200">
               <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving || loading || movingToProcessing}
-                className="flex items-center gap-2 rounded-lg bg-indigo-600 px-6 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                type="submit"
+                disabled={submittingOtc || loading}
+                className="flex items-center gap-2 rounded-lg bg-amber-600 px-6 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50 transition-colors cursor-pointer"
               >
-                <Save size={16} /> {saving ? 'Saving Updates...' : 'Save & Update Material Request'}
+                <Building2 size={16} /> {submittingOtc ? 'Updating Order to Company...' : 'Order to Company'}
               </button>
             </div>
           </div>

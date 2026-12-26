@@ -974,7 +974,7 @@ export default function OrdersPageClient() {
                       {/* Customer */}
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-700 font-bold text-xs ring-1 ring-indigo-200/60 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
+                          <div className="inline-grid h-7 w-7 shrink-0 place-items-center leading-none rounded-full bg-indigo-50 text-indigo-700 font-bold text-xs ring-1 ring-indigo-200/60 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
                             {firstLetter}
                           </div>
                           <span className="font-semibold text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[220px]" title={custName}>
@@ -1044,7 +1044,7 @@ export default function OrdersPageClient() {
                       {/* Material Availability */}
                       {(() => {
                         const isEvaluating = !!checkingStockMap[order.orderId];
-                        const isOtc = order.materialAvailabilityStatus === 'Order to Company' || order.orderToCompanyItemsCount > 0;
+                        const isOtc = order.orderStatus === 'Order to Company' || order.materialAvailabilityStatus === 'Order to Company';
                         const isPending = !isOtc && (isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage));
                         return (
                           <td

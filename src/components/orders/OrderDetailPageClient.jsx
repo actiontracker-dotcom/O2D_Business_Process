@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils/cn';
 import { useSession } from '@/hooks/useSession';
 import { useAppShell } from '@/components/layout/AppShell';
 import {
-  LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES
+  LIFECYCLE, LIFECYCLE_BADGE_CLASS, normalizeLifecycle, moduleCanAct, isTerminal, INVOICEABLE_STATUSES, PRE_INVOICE_STATUSES, isInvoiceEligibleForPayment
 } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
 import TransferReservationModal from './TransferReservationModal';
@@ -82,14 +82,17 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     }
   }, [orderDetail?.order?.customerName, titlePrefix, setTitle]);
 
-  const loadAllData = useCallback(async () => {
+  const loadAllData = useCallback(async ({ fresh = false, silent = false } = {}) => {
     if (!orderId) return;
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
+      const qs = fresh ? '?fresh=1' : '';
       const [detailRes, timelineRes] = await Promise.all([
-        fetch(`/api/orders/${orderId}`),
-        fetch(`/api/orders/${orderId}/timeline`).catch(() => null),
+        fetch(`/api/orders/${orderId}${qs}`, { cache: 'no-store' }),
+        fetch(`/api/orders/${orderId}/timeline${qs}`, { cache: 'no-store' }).catch(() => null),
       ]);
 
       const detailJson = await detailRes.json();
@@ -102,9 +105,15 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
         setTimeline(timelineJson.data);
       }
     } catch (err) {
-      setError(err.message);
+      if (!silent) {
+        setError(err.message);
+      } else {
+        setActionError(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [orderId]);
 
@@ -142,6 +151,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   };
 
   const handleCreateInvoice = async (confirmPreviousOutstanding = false) => {
+    if (actionLoading) return;
     const isConfirmed = confirmPreviousOutstanding === true;
     setActionLoading(true);
     setActionError('');
@@ -158,11 +168,15 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
           setInvoiceWarningModal(json);
           return;
         }
+        if (json.existingInvoiceId) {
+          setInvoiceWarningModal(null);
+          await loadAllData({ fresh: true, silent: true });
+        }
         throw new Error(json.error || 'Failed to create invoice');
       }
       setInvoiceWarningModal(null);
+      await loadAllData({ fresh: true, silent: true });
       setActionMessage(`Invoice ${json.invoiceNumber || json.invoiceId} created successfully.`);
-      loadAllData();
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -188,6 +202,39 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       setActionError(err.message);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  // Combined Material Required workflow:
+  // Step 1: Create (or reuse/update) Material Request via existing API.
+  // Step 2: Only after MR creation succeeds, open the prefilled Order to Company form.
+  const handleCreateMRAndPurchaseOrder = async () => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    let navigating = false;
+    try {
+      const res = await fetch('/api/material-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      const targetMrId = json.mrId || json.existingMRId;
+
+      if (!res.ok || !targetMrId) {
+        throw new Error(json.error || 'Failed to create material request');
+      }
+
+      navigating = true;
+      router.push(`/orders/material-requests/${encodeURIComponent(targetMrId)}?prefill=1`);
+    } catch (err) {
+      setActionError(err.message || 'Failed to create material request');
+    } finally {
+      if (!navigating) {
+        setActionLoading(false);
+      }
     }
   };
 
@@ -266,7 +313,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       if (!res.ok) throw new Error(json.error || 'Failed to send invoice to payment');
       setActionMessage(`Invoice ${invoice.invoiceNumber || invoice.invoiceId} sent to Payment successfully.`);
       setShowSendToPaymentModal(false);
-      loadAllData();
+      await loadAllData({ fresh: true, silent: true });
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -300,7 +347,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       if (!res.ok) throw new Error(json.error || 'Failed to verify payment');
       setActionMessage(`Payment ${payment.paymentId} verified successfully by ${verifier}. Order moved to Dispatch.`);
       setShowVerifyPaymentModal(false);
-      loadAllData();
+      await loadAllData({ fresh: true, silent: true });
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -335,7 +382,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       if (!res.ok) throw new Error(json.error || 'Failed to complete dispatch');
       setActionMessage(`Dispatch ${dispatch.dispatchNumber || dispatch.dispatchId} completed successfully by ${verifier}. Order moved to Delivery.`);
       setShowCompleteDispatchModal(false);
-      loadAllData();
+      await loadAllData({ fresh: true, silent: true });
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -370,7 +417,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       if (!res.ok) throw new Error(json.error || 'Failed to complete delivery');
       setActionMessage(`Delivery ${delivery.deliveryId} completed successfully by ${verifier}. Order marked as Delivered.`);
       setShowCompleteDeliveryModal(false);
-      loadAllData();
+      await loadAllData({ fresh: true, silent: true });
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -628,7 +675,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   </h1>
                   {order && (
                     <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
-                      {(PRE_INVOICE_STATUSES.has(currentStatus) && !summary?.hasShortage) ? 'Available' : order.orderStatus}
+                      {(PRE_INVOICE_STATUSES.has(currentStatus) && currentStatus !== LIFECYCLE.ORDER_TO_COMPANY && !summary?.hasShortage) ? 'Available' : order.orderStatus}
                     </span>
                   )}
                 </>
@@ -902,22 +949,24 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                         </p>
                       </div>
                     </div>
-                    {!materialRequest ? (
-                      <button
-                        type="button"
-                        onClick={handleCreateMR}
-                        disabled={actionLoading}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50 transition-colors cursor-pointer"
-                      >
-                        <ClipboardList size={14} /> Create Material Request (Order Material)
-                      </button>
-                    ) : (
-                      <a
-                        href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 transition-colors cursor-pointer"
-                      >
-                        <ClipboardList size={14} /> View Material Request ({materialRequest.mrId})
-                      </a>
+                    {currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
+                      !materialRequest ? (
+                        <button
+                          type="button"
+                          onClick={handleCreateMR}
+                          disabled={actionLoading}
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <ClipboardList size={14} /> Create Material Request (Order Material)
+                        </button>
+                      ) : (
+                        <a
+                          href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-purple-600 text-white px-3.5 py-2 text-xs font-semibold shadow-sm hover:bg-purple-700 transition-colors cursor-pointer"
+                        >
+                          <ClipboardList size={14} /> View Material Request ({materialRequest.mrId})
+                        </a>
+                      )
                     )}
                   </div>
                 );
@@ -956,7 +1005,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <Plus size={14} /> Add Item
                     </button>
                   )}
-                  {selectedItemIds.size > 0 && !isCancelled && (
+                  {selectedItemIds.size > 0 && !isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
                     <button
                       type="button"
                       onClick={handleOrderToCompanySubmit}
@@ -979,7 +1028,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
-                      {!isCancelled && (
+                      {!isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
                         <th className="px-2.5 py-2.5 text-center w-8">
                           <input
                             type="checkbox"
@@ -1011,7 +1060,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       const isOrderToCompany = item.itemStatus === 'Order to Company' || item.orderToCompanyStatus === 'Order to Company';
                       return (
                         <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                          {!isCancelled && (
+                          {!isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
                             <td className="px-2.5 py-2.5 text-center">
                               <input
                                 type="checkbox"
@@ -1089,7 +1138,8 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               const submittedItems = items.filter(
                 (i) => i.itemStatus === 'Order to Company' || i.orderToCompanyStatus === 'Order to Company' || i.itemStatus === 'Arranged' || i.itemStatus === 'Partially Arranged'
               );
-              if (submittedItems.length === 0 && !materialRequest) return null;
+              const isOtcStage = currentStatus === LIFECYCLE.ORDER_TO_COMPANY;
+              if (!isOtcStage && submittedItems.length === 0 && !(materialRequest && materialRequest.arrangingFrom)) return null;
 
               return (
                 <div className="rounded-xl border border-amber-200 bg-white p-5 shadow-sm space-y-4 dark:border-amber-900/50 dark:bg-slate-900">
@@ -1101,9 +1151,11 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       </h2>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
-                        Order to Company
-                      </span>
+                      {isOtcStage && (
+                        <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                          Order to Company
+                        </span>
+                      )}
                       {materialRequest && (
                         <a
                           href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
@@ -1238,35 +1290,74 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 {/* Pre-Invoice Actions */}
                 {PRE_INVOICE_STAGE(currentStatus) && (
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {hasMaterialShortage && (
-                      !materialRequest ? (
-                        <button
-                          type="button"
-                          onClick={handleCreateMR}
-                          disabled={actionLoading}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
-                        >
-                          <Building2 size={14} /> Order to Company
-                        </button>
-                      ) : (
-                        <a
-                          href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
-                        >
-                          <Building2 size={14} /> Order to Company ({materialRequest.mrId})
-                        </a>
-                      )
-                    )}
-                    {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
+                    {currentStatus === LIFECYCLE.MATERIAL_REQUIRED ? (
                       <button
                         type="button"
-                        onClick={() => handleCreateInvoice(false)}
-                        disabled={actionLoading || (summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0)}
-                        title={summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0 ? 'Stock shortage exists. Resolve shortage or create Material Request first.' : 'Generate Invoice'}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                        onClick={handleCreateMRAndPurchaseOrder}
+                        disabled={actionLoading}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
                       >
-                        <FileText size={14} /> Create Invoice
+                        {actionLoading ? <RefreshCw size={14} className="animate-spin" /> : <Building2 size={14} />}
+                        {actionLoading ? 'Creating MR...' : 'Create MR & Purchase Order'}
                       </button>
+                    ) : (
+                      <>
+                        {hasMaterialShortage && (
+                          !materialRequest ? (
+                            <button
+                              type="button"
+                              onClick={handleCreateMR}
+                              disabled={actionLoading}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              <Building2 size={14} /> Order to Company
+                            </button>
+                          ) : (
+                            <a
+                              href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
+                            >
+                              <Building2 size={14} /> Order to Company ({materialRequest.mrId})
+                            </a>
+                          )
+                        )}
+                        {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
+                          <button
+                            type="button"
+                            onClick={() => handleCreateInvoice(false)}
+                            disabled={actionLoading || (summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0)}
+                            title={summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0 ? 'Stock shortage exists. Resolve shortage or create Material Request first.' : 'Generate Invoice'}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <FileText size={14} /> Create Invoice
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Order to Company Stage */}
+                {currentStatus === LIFECYCLE.ORDER_TO_COMPANY && (
+                  <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-amber-200 dark:bg-slate-900 dark:border-amber-900/60">
+                    <div className="text-xs space-y-0.5">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">
+                        Status: <span className="font-bold text-amber-800 dark:text-amber-300">Order to Company</span>
+                        {materialRequest?.mrId ? (
+                          <span className="ml-2 font-mono text-purple-700 dark:text-purple-300">({materialRequest.mrId})</span>
+                        ) : null}
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">
+                        Material procurement initiated through the company-order workflow. Invoice generation remains disabled until required materials are available.
+                      </p>
+                    </div>
+                    {materialRequest?.mrId && (
+                      <a
+                        href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
+                      >
+                        <ClipboardList size={14} /> View MR ({materialRequest.mrId})
+                      </a>
                     )}
                   </div>
                 )}
@@ -1280,17 +1371,23 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       </p>
                       <p className="text-slate-500 dark:text-slate-400">Status: <span className="font-medium text-slate-700 dark:text-slate-300">{invoice?.invoiceStatus || 'Draft'}</span> · Amount: <span className="font-bold text-slate-900 dark:text-slate-100">{formatCurrency(invoice?.totalInvoiceAmount)}</span></p>
                     </div>
-                    {canSendToPayment && invoice ? (
-                      <button
-                        type="button"
-                        onClick={openSendToPaymentModal}
-                        disabled={actionLoading || invoice?.invoiceStatus?.toLowerCase() === 'cancelled'}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-                      >
-                        <CreditCard size={14} /> Send to Payment
-                      </button>
+                    {isInvoiceEligibleForPayment(invoice, currentStatus) ? (
+                      canSendToPayment ? (
+                        <button
+                          type="button"
+                          onClick={openSendToPaymentModal}
+                          disabled={actionLoading}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                        >
+                          <CreditCard size={14} /> Send to Payment
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400 italic">Send to Payment available for Billing/Admin</span>
+                      )
                     ) : (
-                      <span className="text-xs text-slate-400 italic">Send to Payment available for Billing/Admin</span>
+                      <span className="text-xs text-slate-400 italic">
+                        {invoice ? `Invoice (${invoice.invoiceStatus || 'Draft'}) — send to Payment from the Invoice page` : 'Invoice record not available'}
+                      </span>
                     )}
                   </div>
                 )}

@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getMaterialRequest, updateMaterialRequest, resolveMaterialRequestForOrder } from '@/lib/materialRequests/materialRequestsService';
 import { recheckOrderStock, getOrderWithItems, setOrderLifecycle } from '@/lib/orders/ordersService';
+import { LIFECYCLE, assertTransition, isTerminal, normalizeLifecycle } from '@/lib/orders/orderLifecycle';
 import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
@@ -37,6 +38,87 @@ export async function PATCH(request, { params }) {
 
     const body = await request.json();
     const { updates, action } = body;
+    const userName = session.name || session.sub || 'Admin';
+
+    // Handle "Order to Company" consolidated action:
+    // 1. Validate MR exists and is linked to a valid original Order ID
+    // 2. Validate required procurement information
+    // 3. Persist MR procurement details & item arrangements
+    // 4. Transition the linked Order's persisted status to 'Order to Company'
+    if (action === 'order-to-company') {
+      const mrData = await getMaterialRequest(mrId);
+      if (!mrData) {
+        return jsonError('Material Request not found.', 404);
+      }
+      if (!mrData.orderId) {
+        return jsonError('Material Request is not linked to an Order ID.', 400);
+      }
+
+      const orderId = mrData.orderId;
+      const freshOrderData = await getOrderWithItems(orderId, { fresh: true });
+      if (!freshOrderData || !freshOrderData.order) {
+        return jsonError(`Linked Order ${orderId} not found.`, 404);
+      }
+
+      const currentOrderStatus = normalizeLifecycle(freshOrderData.order.orderStatus);
+      if (isTerminal(currentOrderStatus)) {
+        return jsonError(`Order ${orderId} is ${currentOrderStatus} and cannot be moved to Order to Company.`, 400);
+      }
+
+      if (currentOrderStatus !== LIFECYCLE.ORDER_TO_COMPANY) {
+        const transition = assertTransition(currentOrderStatus, LIFECYCLE.ORDER_TO_COMPANY);
+        if (!transition.ok) {
+          return jsonError(transition.error, 400);
+        }
+      }
+
+      const mergedUpdates = updates && typeof updates === 'object' ? { ...updates } : {};
+      const vendor = String(mergedUpdates['Arranging From'] ?? mrData.arrangingFrom ?? '').trim();
+      const poNo = String(mergedUpdates['Arrangement Order Number'] ?? mrData.arrangementOrderNumber ?? '').trim();
+      const itemArrangements = mergedUpdates.itemArrangements || mrData.itemArrangementData || {};
+      const hasArrangedItem = Object.values(itemArrangements).some(
+        (entry) => Number(entry?.arrangedQty || 0) > 0 || entry?.arranged === true
+      );
+
+      if (!vendor && !poNo && !hasArrangedItem) {
+        return jsonError(
+          'Please enter required procurement information (Vendor / Company Name, PO Number, or arranged item quantity) before submitting Order to Company.',
+          400
+        );
+      }
+
+      const updateResult = await updateMaterialRequest(
+        mrId,
+        {
+          ...mergedUpdates,
+          'Details Completed': 'Yes',
+        },
+        userName,
+        { markDetailsCompleted: true }
+      );
+
+      if (!updateResult.success) {
+        return jsonError(updateResult.error || 'Failed to save Material Request procurement details.', 400);
+      }
+
+      const targetMrId = updateResult.mrId || mrId;
+      const lifeResult = await setOrderLifecycle(orderId, LIFECYCLE.ORDER_TO_COMPANY, userName);
+      if (!lifeResult.success) {
+        return jsonError(lifeResult.error || 'Failed to update Order status to Order to Company.', 400);
+      }
+
+      const updatedMR = await getMaterialRequest(targetMrId);
+
+      return NextResponse.json({
+        success: true,
+        mrId: targetMrId,
+        orderId,
+        orderStatus: LIFECYCLE.ORDER_TO_COMPANY,
+        statusChanged: Boolean(lifeResult.changed),
+        message: `Order ${orderId} status updated to Order to Company successfully.`,
+        data: updatedMR,
+      });
+    }
 
     // Handle "Move Order to Processing" Action
     if (action === 'move-to-processing') {
@@ -46,7 +128,6 @@ export async function PATCH(request, { params }) {
       }
 
       const orderId = mrData.orderId;
-      const userName = session.sub || 'Admin';
 
       // 1. Force fresh inventory stock check & FIFO reservation recalculation
       await recheckOrderStock(orderId, userName);
@@ -99,7 +180,7 @@ export async function PATCH(request, { params }) {
       return jsonError('Request must include an "updates" object.', 400);
     }
 
-    const result = await updateMaterialRequest(mrId, updates, session.sub || 'Admin');
+    const result = await updateMaterialRequest(mrId, updates, userName);
 
     if (!result.success) {
       return jsonError(result.error, 400);

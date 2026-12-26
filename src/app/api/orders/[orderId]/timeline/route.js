@@ -21,10 +21,8 @@ export async function GET(request, { params }) {
       return jsonError('Order ID is required.', 400);
     }
 
-    // Fetch order with items (includes summary, invoice, materialRequest).
-    // Read path: use the shared cache — the detail route normally warms it and
-    // every write invalidates it, so no forced re-read is needed here.
-    const orderData = await getOrderWithItems(orderId, { fresh: false });
+    const fresh = new URL(request.url).searchParams.get('fresh') === '1';
+    const orderData = await getOrderWithItems(orderId, { fresh });
     if (!orderData) {
       return jsonError('Order not found.', 404);
     }
@@ -37,7 +35,7 @@ export async function GET(request, { params }) {
     const [deliveries, dispatches, invoices, payments, materialRequests, activity] = await Promise.all([
       getDeliveries({ orderId }),
       getDispatches({ orderId }),
-      getInvoices({ orderId }),
+      getInvoices({ orderId, forceRefresh: fresh }),
       getPayments({ orderId }),
       getMaterialRequests({ orderId }),
       getOrderActivity(orderId).catch(() => []),

@@ -550,10 +550,13 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
 }
 
 /**
- * Advances an invoice/order to the Payment stage ("Send to Payment").
- * Common lifecycle: Invoice → Payment.
+ * Validates whether an invoice and its parent order can transition
+ * into the Payment stage from the Invoice module ("Send to Payment").
+ * Note: Draft invoices are allowed from the dedicated `/invoices/[invoiceId]`
+ * workflow — sending to Payment transitions Invoice Status from Draft → Sent
+ * and Order Status from Invoice → Payment.
  */
-export async function sendInvoiceToPayment(invoiceId, user = 'System') {
+export async function validateInvoiceForSendToPayment(invoiceId) {
   const rows = await getRows(SHEET_NAMES.INVOICES);
   const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
   if (!row) {
@@ -579,6 +582,20 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
   if (!transition.ok) {
     return { success: false, error: transition.error };
   }
+
+  return { success: true, invoice, row, orderStatus };
+}
+
+/**
+ * Advances an invoice/order to the Payment stage ("Send to Payment").
+ * Common lifecycle: Invoice → Payment.
+ */
+export async function sendInvoiceToPayment(invoiceId, user = 'System') {
+  const validation = await validateInvoiceForSendToPayment(invoiceId);
+  if (!validation.success) {
+    return { success: false, error: validation.error };
+  }
+  const { invoice, row } = validation;
 
   // Mark invoice Sent (business wording preserved)
   const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES, { forceRefresh: true });

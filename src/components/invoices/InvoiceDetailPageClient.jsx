@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils/cn';
 import TrackerTimeline from '@/components/orders/TrackerTimeline';
 import { useAppShell } from '@/components/layout/AppShell';
 import { useSession } from '@/hooks/useSession';
-import { moduleCanAct, LIFECYCLE, normalizeLifecycle } from '@/lib/orders/orderLifecycle';
+import { moduleCanAct, LIFECYCLE, normalizeLifecycle, isTerminal } from '@/lib/orders/orderLifecycle';
 
 export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invoice Details' }) {
   const router = useRouter();
@@ -107,7 +107,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
 
   const canSendToPayment = moduleCanAct('sendToPayment', sessionUser);
   const orderLifecycle = normalizeLifecycle(invoice?.orderLifecycle || orderData?.orderStatus || '');
-  const isInvoiceStage = orderLifecycle === LIFECYCLE.INVOICE || (invoice?.invoiceStatus && invoice.invoiceStatus.toLowerCase() !== 'sent' && orderLifecycle !== LIFECYCLE.CANCELLED);
+  const isInvoiceStage = orderLifecycle === LIFECYCLE.INVOICE || (invoice?.invoiceStatus && invoice.invoiceStatus.toLowerCase() !== 'sent' && !isTerminal(orderLifecycle));
   const isCancelled = orderLifecycle === LIFECYCLE.CANCELLED || invoice?.invoiceStatus?.toLowerCase() === 'cancelled';
 
   const handleSendToPaymentSubmit = async (e) => {

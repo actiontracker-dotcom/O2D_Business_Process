@@ -339,6 +339,9 @@ export async function getOrders({ status } = {}) {
   });
 }
 
+const isPreInvoiceStatus = (st) => ['available', 'processing', 'material required', 'material available', 'order to company', 'won', 'new', 'mr'].includes(st);
+const isDownstreamStatus = (st) => ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
   const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums, mrRows] = await Promise.all([
     queryOrders({ status: 'any' }),
@@ -447,22 +450,12 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     'Closed': 0,
   };
 
-  const isPreInvoiceStatus = (st) => ['available', 'processing', 'material required', 'material available', 'won', 'new', 'mr'].includes(st);
-  const isDownstreamStatus = (st) => ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
-
   for (const row of baseFiltered) {
     const st = parseText(row['Order Status']).trim().toLowerCase();
-    const oid = parseText(row['Order ID']);
     const shortQty = totalShortFor(row);
-    const itemGroup = itemSums.get(oid);
-    if (itemGroup && itemGroup.items) {
-      const hasOrderToCompany = itemGroup.items.some((i) => {
-        const itemSt = (parseText(i['Item Status']) || parseText(i['Order to Company Status']) || '').trim().toLowerCase();
-        return itemSt === 'order to company' || itemSt === 'arranged' || itemSt === 'partially arranged';
-      });
-      if (hasOrderToCompany) {
-        stageCounts['Order to Company']++;
-      }
+
+    if (st === 'order to company') {
+      stageCounts['Order to Company']++;
     }
 
     if ((isPreInvoiceStatus(st) || shortQty > 0) && !isDownstreamStatus(st) && st !== 'cancelled') {
@@ -477,11 +470,11 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       stageCounts['Processing']++;
     }
 
-    if ((st === 'material required' || st === 'mr' || shortQty > 0) && !isDownstreamStatus(st) && st !== 'cancelled') {
+    if ((st === 'material required' || st === 'mr' || shortQty > 0) && st !== 'order to company' && !isDownstreamStatus(st) && st !== 'cancelled') {
       stageCounts['Material Required']++;
     }
 
-    if ((st === 'material available' || st === 'processing' || st === 'won') && shortQty === 0) {
+    if ((st === 'available' || st === 'material available' || st === 'processing' || st === 'won') && shortQty === 0) {
       stageCounts['Material Available']++;
     }
 
@@ -514,7 +507,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     } else if (wanted === 'material required' || wanted === 'mr') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        if (isDownstreamStatus(st) || st === 'cancelled') return false;
+        if (isDownstreamStatus(st) || st === 'cancelled' || st === 'order to company') return false;
         const oid = parseText(row['Order ID']);
         const group = itemSums.get(oid);
         if (!group || !group.items) return totalShortFor(row) > 0;
@@ -527,25 +520,19 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     } else if (wanted === 'material available' || wanted === 'available') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 && !isDownstreamStatus(st) && st !== 'cancelled';
+        if (isDownstreamStatus(st) || st === 'cancelled' || st === 'order to company') return false;
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0;
       });
     } else if (wanted === 'order to company' || wanted === 'order_to_company' || wanted === 'ordertocompany') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        if (isDownstreamStatus(st) || st === 'cancelled') return false;
-        if (totalShortFor(row) === 0) return false;
-        const oid = parseText(row['Order ID']);
-        const group = itemSums.get(oid);
-        if (!group || !group.items) return false;
-        return group.items.some((item) => {
-          const itemSt = (parseText(item['Item Status']) || parseText(item['Order to Company Status']) || '').trim().toLowerCase();
-          return itemSt === 'order to company' || itemSt === 'arranged' || itemSt === 'partially arranged';
-        });
+        return st === 'order to company';
       });
     } else if (wanted === 'processing') {
       filtered = baseFiltered.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 && !isDownstreamStatus(st) && st !== 'cancelled';
+        if (isDownstreamStatus(st) || st === 'cancelled' || st === 'order to company') return false;
+        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0;
       });
     } else {
       filtered = baseFiltered.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === wanted);
@@ -631,11 +618,22 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     const linkedMr = mrMap.get(oid);
     const mrId = linkedMr?.mrId || '';
 
+    const orderLifecycleLower = st.toLowerCase();
     let materialAvailabilityStatus = 'Available';
     let materialAvailabilityText = 'Available';
     let materialAvailabilityBadgeClass = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
 
-    if (hasShortage) {
+    if (orderLifecycleLower === 'order to company') {
+      materialAvailabilityStatus = 'Order to Company';
+      materialAvailabilityText = orderToCompanyItemsCount > 0
+        ? `Order to Company (${orderToCompanyItemsCount} item${orderToCompanyItemsCount > 1 ? 's' : ''})`
+        : 'Order to Company';
+      materialAvailabilityBadgeClass = 'bg-amber-50 text-amber-800 ring-amber-200 border border-amber-300';
+    } else if (orderLifecycleLower === 'available' && !hasShortage) {
+      materialAvailabilityStatus = 'Available';
+      materialAvailabilityText = 'Available';
+      materialAvailabilityBadgeClass = 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+    } else if (hasShortage) {
       if (orderToCompanyItemsCount > 0) {
         materialAvailabilityStatus = 'Order to Company';
         materialAvailabilityText = `Order to Company (${orderToCompanyItemsCount} item${orderToCompanyItemsCount > 1 ? 's' : ''})`;
@@ -766,19 +764,21 @@ async function queryOrders({ status } = {}) {
     } else if (wanted === 'material required' || wanted === 'mr') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return totalShortFor(row) > 0 &&
+        return st !== 'order to company' && totalShortFor(row) > 0 &&
           !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
+    } else if (wanted === 'order to company' || wanted === 'order_to_company' || wanted === 'ordertocompany') {
+      list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === 'order to company');
     } else if (wanted === 'material available' || wanted === 'available' || wanted === 'ready') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
+        return st !== 'order to company' && (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
           !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'processing') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        return (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
+        return st !== 'order to company' && (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
           !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'completed') {
@@ -999,6 +999,11 @@ export function serializeOrder(row) {
     orderRemark: parseText(row['Order Remark']),
     createdBy: parseText(row['Created By']),
     createdDate: parseText(row['Created Date']),
+    updatedBy: parseText(row['Updated By']),
+    updatedDate: normalizeExcelDate(row['Updated Date']) || parseText(row['Updated Date']) || '',
+    previousStatus: parseText(row['Previous Status']),
+    reconciledAt: parseText(row['Reconciled At']),
+    reconciledBy: parseText(row['Reconciled By']),
   };
 }
 
@@ -1388,7 +1393,7 @@ function serializeOrderItem(row) {
 export async function checkOrderStock(orderId, user = 'System') {
   const result = await recalculateAllStockReservations({ forceFresh: true, user });
 
-  const newStatus = result.orderStatusesMap?.[orderId] || (result.movedToMR.includes(orderId) ? LIFECYCLE.MATERIAL_REQUIRED : LIFECYCLE.PROCESSING);
+  const newStatus = result.orderStatusesMap?.[orderId] || (result.movedToMR.includes(orderId) ? LIFECYCLE.MATERIAL_REQUIRED : LIFECYCLE.AVAILABLE);
   const newStage = result.orderStagesMap?.[orderId] || stageForStatus(newStatus);
   const hasShortage = result.orderShortagesMap?.get(orderId) ?? (newStatus === LIFECYCLE.MATERIAL_REQUIRED);
 
@@ -1397,11 +1402,14 @@ export async function checkOrderStock(orderId, user = 'System') {
     itemsChecked: result.orderItemsCountMap?.[orderId] || 0,
     itemsUpdated: result.itemsUpdated,
     orderUpdated: result.ordersUpdated > 0,
-    stageChanged: result.movedToProcessing.includes(orderId) || result.movedToMR.includes(orderId),
+    stageChanged:
+      (result.movedToAvailable || []).includes(orderId) ||
+      result.movedToProcessing.includes(orderId) ||
+      result.movedToMR.includes(orderId),
     newStage,
     newStatus,
     hasShortage,
-    materialAvailabilityStatus: hasShortage ? 'Material Required' : 'Available',
+    materialAvailabilityStatus: newStatus === LIFECYCLE.ORDER_TO_COMPANY ? 'Order to Company' : (hasShortage ? 'Material Required' : 'Available'),
     timingMs: result.timingMs || null,
     errors: [],
   };
@@ -1412,25 +1420,28 @@ export async function recheckOrderStock(orderId, user = 'System') {
 }
 
 /**
- * Re-checks stock for all active orders currently in "Material Required" status.
- * Evaluates each order against fresh inventory. If all required materials for an
- * order are now available, moves the order to "Processing" and auto-resolves its MR.
- *
- * Triggered automatically after inventory stock updates (Excel import, refresh, item update).
- *
- * Returns { checkedOrders: number, movedOrders: Array<string>, errors: Array<string> }
+ * Re-checks stock for all active orders (Material Required, Order to Company, etc.)
+ * against fresh inventory, updating Material Request availability and transitioning
+ * orders to Available when all required items are fully allocated.
  */
-export async function recheckMaterialRequiredOrders(user = 'System') {
+export async function recheckMaterialRequiredOrders(user = 'Automatic Inventory Reconciliation/System') {
   try {
     const result = await recalculateAllStockReservations({ forceFresh: true, user });
+    const movedOrders = [
+      ...(result.movedToAvailable || []),
+      ...(result.movedToProcessing || []),
+    ];
     return {
       checkedOrders: result.checkedOrders,
-      movedOrders: result.movedToProcessing,
+      movedOrders,
+      movedToAvailable: result.movedToAvailable || [],
+      mrUpdated: result.mrUpdated || [],
+      changedPartsCount: result.changedPartsCount || 0,
       errors: [],
     };
   } catch (err) {
     console.warn('[orders] Error rechecking Material Required orders:', err.message);
-    return { checkedOrders: 0, movedOrders: [], errors: [err.message] };
+    return { checkedOrders: 0, movedOrders: [], movedToAvailable: [], mrUpdated: [], errors: [err.message] };
   }
 }
 
@@ -1858,8 +1869,21 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       invoice = {
         invoiceId: parseText(row['Invoice ID']),
         invoiceNumber: parseText(row['Invoice Number']),
-        invoiceStatus: parseText(row['Invoice Status']),
+        invoiceStatus: parseText(row['Invoice Status']) || 'Draft',
+        invoiceDate: normalizeExcelDate(row['Invoice Date']) || parseText(row['Invoice Date']) || '',
+        billingType: parseText(row['Billing Type']),
+        billingAddress: parseText(row['Billing Address']),
+        shippingAddress: parseText(row['Shipping Address']),
+        gstNo: parseText(row['GST No']),
+        basicAmount: parseNumber(row['Basic Amount']),
+        gstAmount: parseNumber(row['GST Amount']),
+        otherAmount: parseNumber(row['Other Amount']),
+        discount: parseNumber(row['Discount']),
         totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
+        paymentTerms: parseText(row['Payment Terms']),
+        createdBy: parseText(row['Created By']),
+        createdDate: parseText(row['Created Date']),
+        remark: parseText(row['Remark']),
       };
     }
   } /* else: invoices sheet unavailable */

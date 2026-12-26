@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="NONE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="7eb39be2-50f6-4cd5-b9a1-cc4656a58bf1" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.data/email-queue.json" beforeDir="false" afterPath="$PROJECT_DIR$/.data/email-queue.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/O2D_Business_Process.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/caches/deviceStreaming.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/activity-logs/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/activity-logs/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/cron/recheck-stock/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/cron/recheck-stock/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/invoices/[invoiceId]/send-to-payment/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/invoices/[invoiceId]/send-to-payment/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/material-requests/[mrId]/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/material-requests/[mrId]/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/orders/[orderId]/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/orders/[orderId]/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/orders/[orderId]/timeline/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/orders/[orderId]/timeline/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/admin/ActivityLogsClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/admin/ActivityLogsClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/dispatch/DispatchDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/dispatch/DispatchDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/invoices/InvoiceDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/invoices/InvoiceDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/materialRequests/MaterialRequestDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/materialRequests/MaterialRequestDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/materialRequests/MaterialRequestsPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/materialRequests/MaterialRequestsPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/orders/OrdersPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/OrdersPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/orders/TrackerTimeline.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/TrackerTimeline.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/activityLog.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/activityLog.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/dispatch/dispatchService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/dispatch/dispatchService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/invoices/invoicesService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/invoices/invoicesService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/materialRequests/materialRequestsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/materialRequests/materialRequestsService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/orderLifecycle.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/orderLifecycle.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/orderTracker.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/orderTracker.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/ordersService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/ordersService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/reservationService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/reservationService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/otdDashboard/otdMetrics.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/otdDashboard/otdMetrics.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/payments/paymentsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/payments/paymentsService.js" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="ClangdSettings">
+    <option name="formatViaClangd" value="false" />
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 0,
+  &quot;fromUser&quot;: false
+}</component>
+  <component name="ProjectId" id="3NyMrPjMNM74mXOnnlPFt3r9sEU" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;CidrDebugProfileConversion&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.cidr.known.project.marker&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.readMode.enableVisualFormatting&quot;: &quot;true&quot;,
+    &quot;cf.first.check.clang-format&quot;: &quot;false&quot;,
+    &quot;cidr.known.project.marker&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;main&quot;,
+    &quot;kotlin-language-version-configured&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;/Users/alokpatel/Desktop/O2D_Business_Process&quot;
+  }
+}</component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="7eb39be2-50f6-4cd5-b9a1-cc4656a58bf1" name="Changes" comment="" />
+      <created>1798215051620</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1798215051620</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="TrajectoryHostState">
+    <option name="hosts">
+      <list>
+        <HostState>
+          <option name="agentId" value="antigravity-acp" />
+          <option name="conversationId" value="8ab82b6a-8070-4465-9e53-90c80622a249" />
+          <option name="hostId" value="TOOL_WINDOW" />
+        </HostState>
+      </list>
+    </option>
+  </component>
+</project>

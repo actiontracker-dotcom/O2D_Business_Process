@@ -30,7 +30,10 @@ async function handleCronRecheck(req) {
       );
     }
 
-    const result = await recalculateAllStockReservations({ forceFresh: true, user: 'Cron Stock Reconciliation' });
+    const result = await recalculateAllStockReservations({
+      forceFresh: true,
+      user: 'Automatic Inventory Reconciliation/System',
+    });
     const durationMs = Date.now() - startTime;
 
     return NextResponse.json({

@@ -11,12 +11,15 @@ import { computePresetDates } from '@/lib/utils/datePresets';
 import Pagination from '@/components/tables/Pagination';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 
-const STATUS_OPTIONS = ['Pending', 'Partially Arranged', 'Arranged', 'Completed', 'Cancelled'];
+const STATUS_OPTIONS = ['Pending', 'Partially Available', 'Available', 'Partially Arranged', 'Arranged', 'Completed', 'Cancelled'];
 
 function statusBadgeClass(status) {
   switch (status) {
+    case 'Available':
     case 'Completed':
       return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+    case 'Partially Available':
+      return 'bg-cyan-50 text-cyan-700 ring-cyan-200';
     case 'Arranged':
       return 'bg-purple-50 text-purple-700 ring-purple-200';
     case 'Partially Arranged':

@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { sendInvoiceToPayment } from '@/lib/invoices/invoicesService';
+import { sendInvoiceToPayment, validateInvoiceForSendToPayment } from '@/lib/invoices/invoicesService';
 import { createPayment } from '@/lib/payments/paymentsService';
 import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
@@ -14,8 +14,9 @@ import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers
  * Body (optional): { payment: { paymentAmount, paymentDate, paymentMode, transactionReference, bank, remark } }
  *
  * Steps:
- * 1. Persist payment (existing createPayment service) when amount provided
- * 2. Advance Order lifecycle Invoice → Payment
+ * 1. Validate invoice exists, is not Cancelled, and parent Order can move to Payment
+ * 2. Persist payment (existing createPayment service) when amount provided
+ * 3. Advance Order lifecycle Invoice → Payment (and mark Draft invoice Sent)
  * Does NOT verify payment or move to Dispatch.
  */
 export async function POST(request, { params }) {
@@ -26,6 +27,11 @@ export async function POST(request, { params }) {
     const { invoiceId } = params;
     if (!invoiceId) {
       return jsonError('Invoice ID is required.', 400);
+    }
+
+    const preflight = await validateInvoiceForSendToPayment(invoiceId);
+    if (!preflight.success) {
+      return jsonError(preflight.error, 400);
     }
 
     let payment = null;

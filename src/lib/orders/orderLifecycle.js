@@ -69,6 +69,7 @@ export const LIFECYCLE_TABS = [
   LIFECYCLE.AVAILABLE,
   LIFECYCLE.PROCESSING,
   LIFECYCLE.MATERIAL_REQUIRED,
+  LIFECYCLE.ORDER_TO_COMPANY,
   LIFECYCLE.MATERIAL_AVAILABLE,
   LIFECYCLE.INVOICE,
   LIFECYCLE.PAYMENT,
@@ -143,6 +144,7 @@ export const STOCK_CHECK_PROTECTED_STATUSES = new Set([
   LIFECYCLE.PAYMENT,
   LIFECYCLE.DISPATCH,
   LIFECYCLE.DELIVERY,
+  LIFECYCLE.PARTIALLY_DELIVERED,
   LIFECYCLE.WON,
 ]);
 
@@ -195,6 +197,7 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.MATERIAL_REQUIRED]: new Set([
+    LIFECYCLE.AVAILABLE,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.ORDER_TO_COMPANY,
@@ -202,6 +205,7 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.ORDER_TO_COMPANY]: new Set([
+    LIFECYCLE.AVAILABLE,
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
@@ -341,6 +345,8 @@ export function nextActionForStatus(status) {
       return 'Create Invoice or Create MR';
     case LIFECYCLE.MATERIAL_REQUIRED:
       return 'Create MR or Invoice Available';
+    case LIFECYCLE.ORDER_TO_COMPANY:
+      return 'Order to Company';
     // Legacy records only: no new orders enter this status, but existing ones
     // must still surface their next action so they can be invoiced.
     case LIFECYCLE.MATERIAL_AVAILABLE:
@@ -408,4 +414,80 @@ export function moduleCanAct(action, user) {
   const requiredModule = ACTION_MODULES[action];
   if (!requiredModule) return false;
   return hasModuleAccess(user, requiredModule);
+}
+
+/** Invoice statuses that have progressed past Draft and are eligible to enter Payment. */
+export const PAYMENT_ELIGIBLE_INVOICE_STATUSES = new Set([
+  'sent',
+  'finalized',
+  'finalised',
+  'approved',
+  'issued',
+  'confirmed',
+  'ready',
+  'verified',
+]);
+
+/**
+ * Evaluates whether an invoice record (optionally scoped by its parent Order lifecycle)
+ * is eligible for the Send to Payment / Payment workflow.
+ *
+ * Draft and Cancelled invoices are never eligible for Payment.
+ * When `orderStatus` is provided, the parent order must also be in the `Invoice` stage.
+ *
+ * @param {object | null | undefined} invoice
+ * @param {string} [orderStatus]
+ * @returns {{ eligible: boolean, reason: string | null }}
+ */
+export function evaluateInvoicePaymentEligibility(invoice, orderStatus = '') {
+  if (!invoice) {
+    return { eligible: false, reason: 'Invoice record is required before sending to Payment.' };
+  }
+
+  const rawStatus = String(invoice.invoiceStatus ?? invoice['Invoice Status'] ?? '').trim();
+  const normalizedInvStatus = rawStatus.toLowerCase() || 'draft';
+
+  if (normalizedInvStatus === 'cancelled' || normalizedInvStatus === 'canceled') {
+    return { eligible: false, reason: 'Cannot send a cancelled Invoice to Payment' };
+  }
+
+  if (normalizedInvStatus === 'draft') {
+    return {
+      eligible: false,
+      reason: 'Draft invoice cannot be sent to Payment. Finalize or approve the invoice first.',
+    };
+  }
+
+  if (!PAYMENT_ELIGIBLE_INVOICE_STATUSES.has(normalizedInvStatus)) {
+    return {
+      eligible: false,
+      reason: `Invoice with status "${rawStatus}" is not eligible for Payment.`,
+    };
+  }
+
+  if (orderStatus) {
+    const lifecycle = normalizeLifecycle(orderStatus);
+    if (isTerminal(lifecycle)) {
+      return { eligible: false, reason: `Order is ${lifecycle}` };
+    }
+    if (lifecycle !== LIFECYCLE.INVOICE) {
+      return {
+        eligible: false,
+        reason: `Order must be in Invoice stage before sending to Payment (current status: ${lifecycle}).`,
+      };
+    }
+  }
+
+  return { eligible: true, reason: null };
+}
+
+/**
+ * Boolean convenience wrapper around `evaluateInvoicePaymentEligibility`.
+ *
+ * @param {object | null | undefined} invoice
+ * @param {string} [orderStatus]
+ * @returns {boolean}
+ */
+export function isInvoiceEligibleForPayment(invoice, orderStatus = '') {
+  return evaluateInvoicePaymentEligibility(invoice, orderStatus).eligible;
 }
