@@ -403,7 +403,7 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
 
   let orderRow = null;
   try {
-    const rows = await getRows(SHEET_NAMES.ORDERS);
+    const rows = await getRows(SHEET_NAMES.ORDERS, { forceRefresh: true });
     orderRow = rows.find((r) => parseText(r['Order ID'] || r['order id']) === orderId);
   } catch { /* omit */ }
 
@@ -432,7 +432,7 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
 
   if (invoiceId) {
     try {
-      const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
+      const invoiceRows = await getRows(SHEET_NAMES.INVOICES, { forceRefresh: true });
       const invoiceRow = invoiceRows.find((r) => parseText(r['Invoice ID'] || r['invoice id']) === invoiceId);
 
       if (!invoiceRow) {

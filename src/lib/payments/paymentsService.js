@@ -982,6 +982,16 @@ export async function verifyPayment(paymentId, user = 'System', { remark } = {})
   // Create Dispatch work item after lifecycle is Dispatch (or warn if no Order ID).
   const dispatchInfo = await ensureDispatchAfterPaymentVerify({ orderId, invoiceId, paymentId, user });
 
+  if (dispatchInfo?.failed) {
+    return {
+      success: false,
+      error: dispatchInfo.reason || 'Failed to create Dispatch record for order.',
+      paymentId,
+      orderId,
+      dispatch: dispatchInfo,
+    };
+  }
+
   if (dispatchInfo?.created) {
     logActivity({
       type: 'Dispatch Created',

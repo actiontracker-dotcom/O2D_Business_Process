@@ -595,7 +595,7 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
   if (!validation.success) {
     return { success: false, error: validation.error };
   }
-  const { invoice, row } = validation;
+  const { invoice, row, orderStatus } = validation;
 
   // Mark invoice Sent (business wording preserved)
   const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES, { forceRefresh: true });

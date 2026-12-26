@@ -1,4 +1,4 @@
-import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns } from '../googleSheets/googleSheetsService.js';
+import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns, invalidateSheetCache } from '../googleSheets/googleSheetsService.js';
 import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
 import { generateId } from '../ids.js';
 import {
@@ -1494,6 +1494,7 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
     'Updated By': user,
     'Updated Date': today,
   });
+  invalidateSheetCache(SHEET_NAMES.ORDERS);
 
   logActivity({
     type: 'Order Lifecycle',
