@@ -7,6 +7,7 @@ export const PIPELINE_STAGE_LABELS = [
   'Orders',
   'Processing',
   'Material Required',
+  'Accounts',
   'Invoice',
   'Payment',
   'Dispatch',
@@ -18,6 +19,7 @@ export const PIPELINE_STAGE_LABELS = [
 export const ACTIVE_PIPELINE_STAGES = new Set([
   'Processing',
   'Material Required',
+  'Accounts',
   'Invoice',
   'Payment',
   'Dispatch',
@@ -64,7 +66,7 @@ export function isPendingMR(mrRow) {
 export function isVerifiedPayment(payRow) {
   if (!payRow) return false;
   const st = String(payRow.paymentStatus || payRow['Payment Status'] || '').trim().toLowerCase();
-  return st === 'verified' || st === 'cleared' || st === 'success' || st === 'completed';
+  return st === 'paid' || st === 'fully paid' || st === 'verified' || st === 'cleared' || st === 'success' || st === 'completed';
 }
 
 export function sumVerifiedPayments(payments = []) {
@@ -160,6 +162,11 @@ export function classifyOrderForPipeline(ord, context = {}) {
     return { bucket: 'Delivered', notes };
   }
 
+  const missing = {payment:[payments,'Payments'],dispatch:[dispatches,'Dispatch'],delivery:[deliveries,'Delivery']};
+  if (Object.hasOwn(missing,status) && !missing[status][0].length) {
+    notes.push('Lifecycle inconsistent: no '+missing[status][1]+' record exists');
+    return {bucket:'Processing',notes};
+  }
   // 3. Pending Deliveries / Delivery Stage
   if (deliveries.length > 0 || status === 'delivery' || status === 'pending deliveries') {
     return { bucket: 'Delivery', notes };
@@ -170,6 +177,8 @@ export function classifyOrderForPipeline(ord, context = {}) {
     return { bucket: 'Dispatch', notes };
   }
 
+  if (status === 'accounts') return {bucket:'Accounts',notes};
+  if (status === 'invoice' && ord.accounts) return {bucket:'Invoice',notes};
   // 5. Payment Stage
   if (payments.length > 0 || status === 'payment') {
     return { bucket: 'Payment', notes };
@@ -194,6 +203,7 @@ export function computePipeline(orders = [], contextByOrder = {}) {
     Orders: 0,
     Processing: 0,
     'Material Required': 0,
+    Accounts: 0,
     Invoice: 0,
     Payment: 0,
     Dispatch: 0,

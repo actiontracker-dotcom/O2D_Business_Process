@@ -109,6 +109,7 @@ const CARDS = [
   { key: 'pendingOrders', label: 'Order not deliver', icon: Clock, color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/60', recordType: 'orders' },
   { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:border-blue-800/60', recordType: 'orders' },
   { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800/60', recordType: 'mrs' },
+  { key:'accounts',label:'Accounts',icon:DollarSign,color:'bg-cyan-50 text-cyan-700 border-cyan-200',recordType:'orders' },
   { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/60 dark:text-purple-400 dark:border-purple-800/60', recordType: 'invoices' },
   { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'payments' },
   { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-400 dark:border-cyan-800/60', recordType: 'dispatches' },
@@ -505,6 +506,7 @@ function OverviewView({ data, handleCardClick, chartTheme }) {
   const stageChartData = [
     { name: 'Processing', count: kpis.processing || 0, fill: '#3B82F6' },
     { name: 'Material Req.', count: kpis.materialRequired || 0, fill: '#F43F5E' },
+    {name:'Accounts',count:kpis.accounts||0,fill:'#0891B2'},
     { name: 'Invoice', count: kpis.invoice || 0, fill: '#8B5CF6' },
     { name: 'Payment', count: kpis.payment || 0, fill: '#F59E0B' },
     { name: 'Dispatch', count: kpis.dispatch || 0, fill: '#06B6D4' },
@@ -540,9 +542,13 @@ function OverviewView({ data, handleCardClick, chartTheme }) {
               value = kpis.materialRequired;
               subtext = 'Active in Material Required';
               break;
+            case 'accounts':
+              value = kpis.accounts;
+              subtext = `${kpis.pendingVerification} pending · ${kpis.held} held · ${kpis.approved} approved overall`;
+              break;
             case 'invoice':
               value = kpis.invoice;
-              subtext = 'Active in Invoice Stage';
+              subtext = `${kpis.awaitingInvoice} awaiting invoice`;
               break;
             case 'payment':
               value = kpis.payment;

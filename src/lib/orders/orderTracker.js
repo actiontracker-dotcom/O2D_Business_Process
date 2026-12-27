@@ -243,6 +243,7 @@ export function getCurrentStageIndex(order, moduleData, activeStages = TRACKER_S
     return activeStages.findIndex((s) => s.key === 'materialReady');
   }
 
+  if (orderStatus === LIFECYCLE.ACCOUNTS) return activeStages.findIndex(s=>s.key==='accounts');
   if (orderStatus === LIFECYCLE.INVOICE) {
     return activeStages.findIndex((s) => s.key === 'invoice');
   }
@@ -325,6 +326,8 @@ export function getStageDate(order, moduleData, stage) {
         null
       );
 
+    case 'accounts': return order.accounts?.createdAt;
+    case 'approved': return order.accounts?.approvedAt;
     case 'invoiceDate':
       // Earliest non-cancelled invoice date ("Invoice Generated" moment),
       // falling back to the active invoice reference from getOrderWithItems.
@@ -446,10 +449,19 @@ export function buildOrderTimeline(order, items, moduleData) {
     Boolean(moduleData?.materialRequest?.arrangementOrderNumber) ||
     (Array.isArray(items) && items.some((i) => i.itemStatus === LIFECYCLE.ORDER_TO_COMPANY || i.orderToCompanyStatus === LIFECYCLE.ORDER_TO_COMPANY));
 
-  const activeStages = includeOrderToCompanyStage
+  let activeStages = includeOrderToCompanyStage
     ? TRACKER_STAGES
     : TRACKER_STAGES.filter((s) => s.key !== 'orderToCompany');
 
+  if (order.accounts) {
+    activeStages = activeStages.filter(s=>s.key!=='payment');
+    activeStages.splice(activeStages.findIndex(s=>s.key==='invoice'),0,
+      {key:'accounts',label:'Accounts',shortLabel:'Accounts',dateSource:'accounts',statuses:['Accounts']},
+      {key:'approved',label:'Accounts Approved',shortLabel:'Approved',dateSource:'approved',statuses:[]});
+  }
+  if (order.accounts && !order.accounts.invoiceId) {
+    activeStages=activeStages.map(s=>s.key==='invoice'?{...s,label:'Awaiting invoice'}:s);
+  }
   const currentStageIndex = getCurrentStageIndex(order, stageData, activeStages);
   const isCancelled = orderStatus === LIFECYCLE.CANCELLED;
   const hasPartial = hasPartialFulfillment(order, items);

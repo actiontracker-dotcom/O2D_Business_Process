@@ -1,5 +1,6 @@
 'use client';
 
+import Accounts from '@/components/accounts/Accounts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RefreshCw, DollarSign, Plus, Trash2, Loader2 } from 'lucide-react';
@@ -167,6 +168,7 @@ export default function InvoicesPageClient() {
 
   return (
     <div className="space-y-4">
+      <Accounts queue/>
       <CommonFilterBar
         stageTitle="Active Invoices Stage"
         search={search}

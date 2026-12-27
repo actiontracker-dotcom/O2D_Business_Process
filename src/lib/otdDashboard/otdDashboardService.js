@@ -37,6 +37,7 @@ function serializeOrder(row) {
   const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
+    accounts: JSON.parse(row['Accounts Record'] || 'null'),
     orderNumber: parseText(row['Order Number']) || parseText(row['Customer PO No']) || parseText(row['Order ID']) || '',
     customerId: parseText(row['Customer ID']),
     customerName: parseText(row['Customer Name']),
@@ -233,7 +234,7 @@ function getCardRecords(cardType, {
       return [...orderCohort];
     case 'pendingOrders':
       return orderCohort.filter((order) =>
-        ['Processing', 'Material Required', 'Invoice', 'Payment', 'Dispatch', 'Delivery'].includes(
+        ['Processing', 'Material Required', 'Accounts', 'Invoice', 'Payment', 'Dispatch', 'Delivery'].includes(
           pipelineAssignments.get(order.orderId)
         )
       );
@@ -246,6 +247,7 @@ function getCardRecords(cardType, {
       const reqs = cohortMRs.filter((m) => orderIds.has(m.orderId));
       return reqs.length > 0 ? reqs : mrOrders;
     }
+    case 'accounts': return inStage('Accounts');
     case 'invoice':
     case 'pendingInvoices': {
       const invOrders = inStage('Invoice');
@@ -421,9 +423,14 @@ export async function getOTDDashboard(filters = {}) {
   const closed = stageCount('Closed');
   const cancelled = pipeline.cancelled;
 
-  const pendingOrders = processing + materialRequired + invoice + payment + dispatch + delivery;
+  const pendingOrders = processing + materialRequired + stageCount('Accounts') + invoice + payment + dispatch + delivery;
 
   const kpis = {
+    accounts: stageCount('Accounts'),
+    pendingVerification: orderCohort.filter(o=>o.orderStatus==='Accounts'&&o.accounts?.status==='Pending Verification').length,
+    held: orderCohort.filter(o=>o.orderStatus==='Accounts'&&o.accounts?.status==='On Hold').length,
+    awaitingInvoice: orderCohort.filter(o=>o.orderStatus==='Invoice'&&o.accounts?.status==='Approved'&&!o.accounts.invoiceId).length,
+    approved: orderCohort.filter(o=>o.orderStatus!=='Cancelled'&&o.accounts?.status==='Approved').length,
     totalOrders,
     pendingOrders,
     processing,
@@ -449,7 +456,7 @@ export async function getOTDDashboard(filters = {}) {
       orderCohort.reduce((sum, order) => sum + order.totalOrderAmount, 0)
     ),
     totalInvoiceValue: invoiceBalance.totalInvoiceAmount,
-    totalPaidValue: sumVerifiedPayments(payments),
+    totalPaidValue: sumVerifiedPayments(cohortPayments),
     totalOutstanding: invoiceBalance.outstandingTotal,
     ordersByStatus: {},
     ordersByStage: {},
@@ -498,6 +505,7 @@ export async function getOTDDashboard(filters = {}) {
     pendingOrders: getCardRecords('pendingOrders', cardOpts),
     processing: getCardRecords('processing', cardOpts),
     materialRequired: getCardRecords('materialRequired', cardOpts),
+    accounts: getCardRecords('accounts',cardOpts),
     invoice: getCardRecords('invoice', cardOpts),
     payment: getCardRecords('payment', cardOpts),
     dispatch: getCardRecords('dispatch', cardOpts),

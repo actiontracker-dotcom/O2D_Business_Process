@@ -15,6 +15,7 @@ export const SHEET_NAMES = {
   ACTIVITY_LOG: 'Activity_Log',
   USERS: 'Users',
   NOTIFICATION_LOG: 'Notification_Log',
+  CUSTOMER_CREDIT_POLICIES: 'Customer_Credit_Policies',
 };
 
 // The worksheet name configured as the inventory source. Defaults to
@@ -49,7 +50,7 @@ export const TAB_SCHEMAS = {
     'Terms Of Delivery', 'Order Value', 'GST Amount', 'Total Order Amount',
     'Order Status', 'Current Stage', 'Priority', 'Expected Delivery Date',
     'Order Remark', 'Created By', 'Created Date', 'Updated By', 'Updated Date',
-    'External Source', 'External Ref',
+    'External Source', 'External Ref', 'Accounts Record',
   ],
   [SHEET_NAMES.ORDER_ITEMS]: [
     'Order Item ID', 'Order ID', 'Customer ID', 'Part No', 'Description', 'HSN Code',
@@ -116,6 +117,11 @@ export const TAB_SCHEMAS = {
     'Department', 'Recipients', 'Email Subject', 'Email Body', 'Status',
     'Attempt Count', 'Idempotency Key', 'Created At', 'Sent At', 'Last Error',
   ],
+  [SHEET_NAMES.CUSTOMER_CREDIT_POLICIES]: [
+    'Customer ID', 'Customer Name', 'Credit Allowed', 'Credit Limit', 'Credit Days',
+    'Credit Policy Status', 'Credit Remarks', 'Approved By', 'Approved At',
+    'Last Updated By', 'Last Updated At',
+  ],
 };
 
 // The column within each tab that holds a stable unique identifier. Used by
@@ -135,6 +141,7 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.ACTIVITY_LOG]: 'Activity ID',
   [SHEET_NAMES.USERS]: 'User ID',
   [SHEET_NAMES.NOTIFICATION_LOG]: 'Notification ID',
+  [SHEET_NAMES.CUSTOMER_CREDIT_POLICIES]: 'Customer ID',
 };
 
 // ID prefixes used by the stable unique ID generator (see src/lib/ids.js).
@@ -156,6 +163,7 @@ export const ID_PREFIXES = {
   [SHEET_NAMES.ACTIVITY_LOG]: 'ACT',
   [SHEET_NAMES.USERS]: 'USR',
   [SHEET_NAMES.NOTIFICATION_LOG]: 'NOTIF',
+  [SHEET_NAMES.CUSTOMER_CREDIT_POLICIES]: 'CREDIT',
 };
 
 // The spreadsheet ID comes from the Google Spreadsheet URL:

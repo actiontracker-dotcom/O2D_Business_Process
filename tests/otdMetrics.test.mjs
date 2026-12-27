@@ -276,6 +276,7 @@ test('Pipeline is mutually exclusive and exhaustive over the eligible population
     Orders: 11,
     Processing: 5,
     'Material Required': 1,
+    Accounts: 0,
     Invoice: 1,
     Payment: 0,
     Dispatch: 1,

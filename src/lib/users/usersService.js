@@ -22,13 +22,13 @@ function normalizeUser(row) {
   };
 }
 
-const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd'];
+const VALID_MODULE_KEYS = ['accounts','receivables','order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'otd'];
 
 // Legacy role to module keys mapping (for backward compatibility with existing sheet data)
 // Only used when the ENTIRE module access value is a single legacy role name
 const LEGACY_ROLE_TO_MODULES = {
   'order': ['order', 'inventory', 'otd'],
-  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd'],
+  'accounts': ['accounts','receivables','order', 'invoice', 'payment', 'inventory', 'otd'],
   'logistics': ['order', 'dispatch', 'delivery', 'inventory', 'otd'],
   'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd'],
 };

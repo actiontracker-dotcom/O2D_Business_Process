@@ -154,7 +154,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
     const pAmt = parseNumberOrZero(p['Payment Amount']);
     const pStatus = parseText(p['Payment Status']).trim().toLowerCase();
 
-    const isCancelled = pStatus === 'cancelled' || pStatus === 'rejected';
+    const isCancelled = pStatus === 'cancelled' || pStatus === 'rejected' || pStatus === 'reversed';
 
     if (isCancelled) continue;
 
@@ -175,8 +175,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       }
       const item = invoicePaymentsMap.get(invId);
       item.totalRecorded += pAmt;
-      // All active non-cancelled payments reduce the invoice outstanding
-      item.verifiedPaid += pAmt;
+      if(paymentRecord.isVerified) item.verifiedPaid += pAmt;
       item.payments.push(paymentRecord);
     }
 
@@ -186,7 +185,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
       }
       const item = orderPaymentsMap.get(oid);
       item.totalRecorded += pAmt;
-      item.verifiedPaid += pAmt;
+      if(paymentRecord.isVerified) item.verifiedPaid += pAmt;
     }
   }
 
@@ -242,7 +241,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
         totalVerifiedPaid += invPay ? invPay.verifiedPaid : 0;
       }
     } else {
-      const postInvoiceStages = ['invoice', 'payment', 'dispatch', 'delivery', 'delivered', 'closed'];
+      const postInvoiceStages = ['accounts','invoice', 'payment', 'dispatch', 'delivery','partially delivered', 'delivered', 'closed'];
       if (postInvoiceStages.includes(order.orderStatus.toLowerCase())) {
         totalBilled = order.orderValue;
         const ordPay = orderPaymentsMap.get(oid);

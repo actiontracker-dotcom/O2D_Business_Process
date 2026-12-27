@@ -11,12 +11,12 @@
  */
 
 // Valid business module keys (canonical)
-export const VALID_MODULE_KEYS = ['order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'otd', 'materialRequest', 'status'];
+export const VALID_MODULE_KEYS = ['accounts', 'receivables', 'order', 'inventory', 'invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'otd', 'materialRequest', 'status'];
 
 // Legacy role to module keys mapping (for backward compatibility with existing sheet data)
 export const LEGACY_ROLE_TO_MODULES = {
   'order': ['order', 'inventory', 'otd', 'status', 'partialDeliver'],
-  'accounts': ['order', 'invoice', 'payment', 'inventory', 'otd', 'status', 'partialDeliver'],
+  'accounts': ['accounts','receivables','order', 'invoice', 'payment', 'inventory', 'otd', 'status', 'partialDeliver'],
   'logistics': ['order', 'dispatch', 'delivery', 'partialDeliver', 'inventory', 'otd', 'status'],
   'invoice': ['order', 'invoice', 'payment', 'inventory', 'otd', 'status', 'partialDeliver'],
 };
@@ -27,7 +27,7 @@ export const MODULES = {
     key: 'order',
     label: 'Orders',
     routes: ['/orders', '/orders/*'],
-    apis: ['/api/orders'],
+    apis: ['/api/orders','/api/accounts'],
     description: 'Order management',
   },
   materialRequest: {
@@ -42,14 +42,16 @@ export const MODULES = {
     label: 'Status',
     href: '/orders/status',
     routes: ['/orders/status', '/orders/status/*', '/orders/all', '/orders/all/*', '/all-orders'],
-    apis: ['/api/orders'],
+    apis: ['/api/orders','/api/accounts'],
     description: 'Order status history and completed archive',
   },
+  accounts: {key:'accounts', label:'Accounts', routes:['/accounts'], apis:['/api/accounts'], description:'Verify payments, approve credit, hold and collect'},
+  receivables: {key:'receivables', label:'Receivables', routes:['/receivables'], apis:['/api/accounts'], description:'View outstanding Accounts balances'},
   invoice: {
     key: 'invoice',
     label: 'Invoices',
     routes: ['/invoices', '/invoices/*'],
-    apis: ['/api/invoices'],
+    apis: ['/api/invoices','/api/accounts'],
     description: 'Invoice creation and management',
   },
   payment: {
@@ -307,7 +309,7 @@ export function getDefaultLandingPage(user) {
 
   // Priority 2: Other business modules in SECTION_ORDER priority
   // SECTION_ORDER: OTD (already checked), FULFILLMENT, INVENTORY, ADMINISTRATION
-  const fulfillmentModules = ['order', 'invoice', 'payment', 'dispatch', 'delivery'];
+  const fulfillmentModules = ['accounts','receivables','order', 'invoice', 'payment', 'dispatch', 'delivery'];
   const inventoryModules = ['inventory'];
 
   for (const moduleKey of fulfillmentModules) {
@@ -412,7 +414,7 @@ export function canWriteAPI(user, apiPath, method) {
 // Legacy role-based permissions (for backward compatibility during migration)
 export const LEGACY_ROLE_MODULES = {
   Admin: 'all',
-  Accounts: ['order', 'invoice', 'payment', 'inventory', 'otd'],
+  Accounts: ['accounts','receivables','order', 'invoice', 'payment', 'inventory', 'otd'],
   Logistics: ['order', 'dispatch', 'delivery', 'inventory', 'otd'],
   Invoice: ['order', 'invoice', 'payment', 'inventory', 'otd'],
   Order: ['order', 'inventory', 'otd'],

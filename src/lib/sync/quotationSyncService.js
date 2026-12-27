@@ -202,7 +202,7 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
   // ── 3. Items: create / update / skip ──
   // Terminal protection: never mutate items on Cancelled/Delivered/Closed orders
   const existingStatus = String(existingOrderRow?.['Order Status'] || '').trim().toLowerCase();
-  const orderTerminal = existingStatus === 'cancelled' || existingStatus === 'delivered' || existingStatus === 'closed';
+  const orderTerminal = !!existingOrderRow?.['Accounts Record'] || existingStatus === 'cancelled' || existingStatus === 'delivered' || existingStatus === 'closed';
 
   let existingItems = [];
   if (!orderTerminal) {
@@ -362,6 +362,7 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
   // process fields via re-sync. External reference updates are skipped too
   // so quotation sync can never reactivate a cancelled order.
   const currentStatus = String(existingRow['Order Status'] || '').trim().toLowerCase();
+  if (existingRow['Accounts Record']) return {};
   if (currentStatus === 'cancelled' || currentStatus === 'delivered' || currentStatus === 'closed') {
     return;
   }

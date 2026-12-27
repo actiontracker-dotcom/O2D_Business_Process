@@ -1,5 +1,6 @@
 'use client';
 
+import Accounts from '@/components/accounts/Accounts';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, RefreshCw, AlertCircle, FileText, CheckCircle2, DollarSign, Send, FileDown, CreditCard, XCircle, X, Plus, Trash2 } from 'lucide-react';
@@ -55,8 +56,8 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
       const orderId = json.data?.orderId || json.data?.invoice?.orderId;
       if (orderId) {
         const [timelineRes, orderRes] = await Promise.all([
-          fetch(`/api/orders/${orderId}/timeline`).catch(() => null),
-          fetch(`/api/orders/${orderId}`).catch(() => null),
+          fetch(`/api/orders/${orderId}/timeline?fresh=1`).catch(() => null),
+          fetch(`/api/orders/${orderId}?fresh=1`).catch(() => null),
         ]);
         if (timelineRes && timelineRes.ok) {
           const tJson = await timelineRes.json();
@@ -243,7 +244,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
         </div>
 
         <div className="flex items-center gap-2">
-          {!loading && invoice && canSendToPayment && isInvoiceStage && !isCancelled && (
+          {!loading && invoice && canSendToPayment && isInvoiceStage && !isCancelled && !invoice.invoiceId?.startsWith('AI-') && (
             <button
               type="button"
               onClick={openSendToPaymentModal}
@@ -266,6 +267,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
         </div>
       </div>
 
+      {invoice?.invoiceId?.startsWith('AI-') && <Accounts invoiceOrder={invoice.orderId} onDispatched={loadData}/>}
       {/* Action Messages */}
       {actionMessage && (
         <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-800 flex items-center justify-between dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300">
@@ -341,7 +343,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
             <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
               <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Invoice Line Items ({items.length})</h2>
-                {!isCancelled && (
+                {!isCancelled && !invoice.invoiceId?.startsWith('AI-') && (
                   <button
                     type="button"
                     onClick={() => setShowAddItemModal(true)}
@@ -360,7 +362,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                     <th className="px-4 py-2.5 text-left">Unit Price</th>
                     <th className="px-4 py-2.5 text-left">GST Rate</th>
                     <th className="px-4 py-2.5 text-left">Total</th>
-                    {!isCancelled && <th className="px-4 py-2.5 text-left">Action</th>}
+                    {!isCancelled && !invoice.invoiceId?.startsWith('AI-') && <th className="px-4 py-2.5 text-left">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
@@ -372,7 +374,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
                       <td className="px-4 py-2.5 text-left">{formatCurrency(i.unitPrice)}</td>
                       <td className="px-4 py-2.5 text-left">{i.gstRate || 0}%</td>
                       <td className="px-4 py-2.5 text-left font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(i.totalAmount)}</td>
-                      {!isCancelled && (
+                      {!isCancelled && !invoice.invoiceId?.startsWith('AI-') && (
                         <td className="px-4 py-2.5 text-left">
                           <button
                             type="button"

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
+  Search, ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
   XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft, Building2
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
@@ -49,7 +49,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
-  const [invoiceWarningModal, setInvoiceWarningModal] = useState(null);
+
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [selectedTransferItem, setSelectedTransferItem] = useState(null);
 
@@ -150,39 +150,16 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     }
   };
 
-  const handleCreateInvoice = async (confirmPreviousOutstanding = false) => {
-    if (actionLoading) return;
-    const isConfirmed = confirmPreviousOutstanding === true;
+  async function sendToAccounts(orderId) {
     setActionLoading(true);
     setActionError('');
-    setActionMessage('');
     try {
-      const res = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderId, confirmPreviousOutstanding: isConfirmed }),
-      });
+      const res = await fetch('/api/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({orderId,action:'send'})});
       const json = await res.json();
-      if (!res.ok) {
-        if (json.requiresConfirmation) {
-          setInvoiceWarningModal(json);
-          return;
-        }
-        if (json.existingInvoiceId) {
-          setInvoiceWarningModal(null);
-          await loadAllData({ fresh: true, silent: true });
-        }
-        throw new Error(json.error || 'Failed to create invoice');
-      }
-      setInvoiceWarningModal(null);
-      await loadAllData({ fresh: true, silent: true });
-      setActionMessage(`Invoice ${json.invoiceNumber || json.invoiceId} created successfully.`);
-    } catch (err) {
-      setActionError(err.message);
-    } finally {
-      setActionLoading(false);
-    }
-  };
+      if(!res.ok) throw new Error(json.error);
+      await loadAllData({fresh:true,silent:true});
+    } catch(e) { setActionError(e.message); } finally { setActionLoading(false); }
+  }
 
   const handleCreateMR = async () => {
     setActionLoading(true);
@@ -1321,15 +1298,15 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                             </a>
                           )
                         )}
-                        {INVOICEABLE_STATUSES.has(currentStatus) && !invoice && (
+                        {!hasMaterialShortage && !invoice && summary?.totalRequired>0 && summary.totalReserved>=summary.totalRequired && (
                           <button
                             type="button"
-                            onClick={() => handleCreateInvoice(false)}
+                            onClick={() => sendToAccounts(orderId)}
                             disabled={actionLoading || (summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0)}
-                            title={summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0 ? 'Stock shortage exists. Resolve shortage or create Material Request first.' : 'Generate Invoice'}
+                            title={summary?.hasShortage && (summary?.invoiceableQty || 0) <= 0 ? 'Stock shortage exists. Resolve shortage or create Material Request first.' : 'Send to Accounts'}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
                           >
-                            <FileText size={14} /> Create Invoice
+                            <FileText size={14} /> Send to Accounts
                           </button>
                         )}
                       </>
@@ -1362,8 +1339,8 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   </div>
                 )}
 
-                {/* Stage 1: Invoice -> Payment */}
-                {currentStatus === LIFECYCLE.INVOICE && (
+                {order?.accounts && <div className="text-xs font-semibold">Accounts · {order.accounts.status} · {order.accounts.type} {invoice && <a className="text-blue-600 underline" href={'/invoices/'+invoice.invoiceId}>Open invoice</a>}</div>}
+                {!order?.accounts && currentStatus === LIFECYCLE.INVOICE && (
                   <div className="w-full flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-lg border border-blue-200 dark:bg-slate-900 dark:border-slate-800">
                     <div className="text-xs space-y-0.5">
                       <p className="font-semibold text-slate-800 dark:text-slate-200">
@@ -2064,126 +2041,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Mandatory Invoice Warning Modal for Customer Previous Payment Outstanding */}
-      {invoiceWarningModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          onClick={() => setInvoiceWarningModal(null)}
-        >
-          <div
-            className="bg-white rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden border border-rose-200 dark:bg-slate-900 dark:border-rose-900/50"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 bg-rose-700 text-white">
-              <div>
-                <h3 className="text-base font-bold flex items-center gap-2">
-                  <AlertCircle className="w-5 h-5 text-amber-300" />
-                  PREVIOUS PAYMENT OUTSTANDING
-                </h3>
-                <p className="text-xs text-rose-100 mt-0.5">
-                  Customer: <strong className="text-white">{invoiceWarningModal.customerName}</strong>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInvoiceWarningModal(null)}
-                className="p-1 text-rose-200 hover:text-white rounded-lg hover:bg-rose-800 transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Warning Message */}
-            <div className="bg-rose-50 border-b border-rose-200 px-6 py-3.5 flex items-start gap-3 text-rose-900 text-xs dark:bg-rose-950/40 dark:border-rose-900/60 dark:text-rose-200">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <strong className="block text-sm text-rose-800 dark:text-rose-300 font-bold mb-0.5">
-                  Previous Payment Outstanding Warning
-                </strong>
-                This customer has pending payment from previous orders. Please verify the outstanding amount before generating a new invoice.
-              </div>
-            </div>
-
-            {/* Modal Content - Unpaid Orders List */}
-            <div className="p-6 max-h-[55vh] overflow-y-auto space-y-4">
-              <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 font-semibold">
-                <span>Total Previous Outstanding:</span>
-                <span className="text-base font-bold text-rose-600">
-                  {formatCurrency(invoiceWarningModal.previousOutstanding)}
-                </span>
-              </div>
-
-              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
-                      <th className="px-3.5 py-2.5">Previous Order ID / Invoice</th>
-                      <th className="px-3.5 py-2.5">Order Date</th>
-                      <th className="px-3.5 py-2.5 text-left">Order / Invoice Value</th>
-                      <th className="px-3.5 py-2.5 text-left">Payment Received</th>
-                      <th className="px-3.5 py-2.5 text-left">Remaining Outstanding</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-900">
-                    {invoiceWarningModal.unpaidOrders && invoiceWarningModal.unpaidOrders.length > 0 ? (
-                      invoiceWarningModal.unpaidOrders.map((po) => (
-                        <tr key={po.orderId} className="hover:bg-slate-50 transition dark:hover:bg-slate-800/50">
-                          <td className="px-3.5 py-2.5">
-                            <div className="font-mono font-bold text-slate-900 dark:text-slate-100">{po.orderNumber || po.orderId}</div>
-                            {po.invoiceNumber && (
-                              <div className="text-[10px] text-slate-500 font-mono">Invoice: {po.invoiceNumber}</div>
-                            )}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-400">
-                            {po.orderDate ? formatDisplayDate(po.orderDate) : '—'}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-left font-medium text-slate-700 dark:text-slate-300">
-                            {formatCurrency(po.orderValue || po.totalAmount)}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-left text-emerald-600 font-medium dark:text-emerald-400">
-                            {formatCurrency(po.verifiedPaid)}
-                          </td>
-                          <td className="px-3.5 py-2.5 text-left text-rose-600 font-bold dark:text-rose-400">
-                            {formatCurrency(po.outstandingAmount)}
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-4 text-left text-slate-500">
-                          No individual order records found.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Modal Actions */}
-            <div className="flex items-center justify-between px-6 py-4 bg-slate-50 border-t border-slate-200 dark:bg-slate-800/50 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setInvoiceWarningModal(null)}
-                disabled={actionLoading}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCreateInvoice(true)}
-                disabled={actionLoading}
-                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition shadow-sm cursor-pointer flex items-center gap-1.5"
-              >
-                <span>Continue & Generate Invoice</span>
-              </button>
-            </div>
           </div>
         </div>
       )}

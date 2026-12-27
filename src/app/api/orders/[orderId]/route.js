@@ -2,7 +2,6 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { getOrderWithItems, updateOrder, getOrderItems } from '@/lib/orders/ordersService';
-import { recalculateAllStockReservations } from '@/lib/orders/reservationService';
 import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
@@ -63,14 +62,7 @@ export async function DELETE(request, { params }) {
       'Order Status': 'Cancelled',
     }, session.sub);
 
-    let autoRecheck = null;
-    try {
-      autoRecheck = await recalculateAllStockReservations({ forceFresh: true, user: session.sub || 'Order Cancelled' });
-    } catch (err) {
-      console.warn(`[orders/delete] Auto stock recalculation failed for ${orderId}:`, err.message);
-    }
-
-    return NextResponse.json({ success: true, message: 'Order cancelled', ...result, autoRecheck });
+    return NextResponse.json({ success: true, message: 'Order cancelled', ...result });
   } catch (err) {
     return handleApiError(err);
   }

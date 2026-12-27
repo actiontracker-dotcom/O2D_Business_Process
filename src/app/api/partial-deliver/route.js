@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
 import { handleApiError, jsonError, requireModuleAccess, parseIntSafe } from '@/lib/apiHelpers';
+import {getFinancialSummaryEngine} from '@/lib/payments/financialSummaryService';
 import { getOrders } from '@/lib/orders/ordersService';
 import { getOrderDispatchSummary, getDispatches } from '@/lib/dispatch/dispatchService';
 import { getDeliveries } from '@/lib/delivery/deliveryService';
@@ -24,7 +25,8 @@ export async function GET(request) {
     const { dateFrom, dateTo } = resolveDateRange(dateRange, dateFromParam, dateToParam);
 
     // Load all orders
-    const allOrders = await getOrders({ forceRefresh: false });
+    const [all,engine] = await Promise.all([getOrders({status:'all'}),getFinancialSummaryEngine()]);
+    const allOrders = all.filter(o=>['Dispatch','Delivery','Partially Delivered'].includes(o.orderStatus));
 
     // Calculate partial delivery summaries
     const summaries = await Promise.all(
@@ -103,7 +105,7 @@ export async function GET(request) {
           pendingDispatch: summary.totalPendingDispatch,
           inTransit: summary.totalInTransit,
           pendingDelivery: summary.totalPendingDelivery,
-          paymentStatus: order.financialSummary?.label || (order.financialSummary?.status === 'PAID' ? 'Fully Paid' : 'Pending'),
+          paymentStatus: engine.getOrderFinancialSummary(order.orderId).label,
           orderStatus: order.orderStatus || 'Partially Delivered',
           lastDispatchDate,
           lastDeliveryDate,

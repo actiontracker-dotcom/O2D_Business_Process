@@ -20,6 +20,7 @@ const STATUS_OPTIONS = [
   'All Status',
   'Available',
   'Material Required',
+  'Accounts',
   'Invoice',
   'Payment',
   'Dispatch',
@@ -33,6 +34,7 @@ const STATUS_OPTIONS = [
 const PAYMENT_STATUS_OPTIONS = [
   'All Payment Status',
   'Fully Paid',
+  'Partially Paid',
   'Unpaid',
 ];
 
@@ -161,11 +163,13 @@ export default function StatusPageClient() {
         const fin = o.financialSummary || {};
         return fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
       });
+    } else if(selectedPaymentStatus==='Partially Paid'){
+      list=list.filter(o=>o.orderStatus!=='Cancelled' && o.financialSummary?.status==='PARTIAL');
     } else if (selectedPaymentStatus === 'Unpaid') {
       list = list.filter((o) => {
         if (o.orderStatus === 'Cancelled') return false;
         const fin = o.financialSummary || {};
-        return fin.status !== 'PAID' && (fin.outstandingAmount || 0) > 0;
+        return fin.status === 'UNPAID' && (fin.outstandingAmount || 0) > 0;
       });
     }
 
@@ -451,7 +455,7 @@ export default function StatusPageClient() {
                             </span>
                           ) : pendingAmount > 0 ? (
                             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800">
-                              {formatCurrency(pendingAmount)} Pending
+                              {fin.status==='PARTIAL'?'Partially Paid':'Unpaid'} · {formatCurrency(pendingAmount)}
                             </span>
                           ) : (
                             <span className="text-slate-400 font-medium">—</span>

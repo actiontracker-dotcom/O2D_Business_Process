@@ -197,7 +197,7 @@ export function computeStockReconciliationPlan({
         const reqQty = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
         const resQty = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']) || reqQty;
         const currentUnreserved = remainingStockMap.get(partNo) || 0;
-        remainingStockMap.set(partNo, Math.max(0, currentUnreserved - resQty));
+        remainingStockMap.set(partNo, Math.max(0, currentUnreserved - Math.max(0,resQty - parseNumberOrZero(item['Dispatched Qty']))));
       }
     }
   }

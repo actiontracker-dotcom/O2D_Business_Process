@@ -340,7 +340,7 @@ export async function getOrders({ status } = {}) {
 }
 
 const isPreInvoiceStatus = (st) => ['available', 'processing', 'material required', 'material available', 'order to company', 'won', 'new', 'mr'].includes(st);
-const isDownstreamStatus = (st) => ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+const isDownstreamStatus = (st) => ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
   const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums, mrRows] = await Promise.all([
@@ -478,6 +478,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       stageCounts['Material Available']++;
     }
 
+    if (st === 'accounts') stageCounts.Accounts = (stageCounts.Accounts || 0) + 1;
     if (st === 'invoice') stageCounts['Invoice']++;
     if (st === 'payment') stageCounts['Payment']++;
     if (st === 'dispatch') stageCounts['Dispatch']++;
@@ -750,7 +751,7 @@ async function queryOrders({ status } = {}) {
     if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
-        const isDownstream = ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+        const isDownstream = ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
         if (isDownstream || st === 'cancelled') return false;
         return true;
       });
@@ -765,7 +766,7 @@ async function queryOrders({ status } = {}) {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st !== 'order to company' && totalShortFor(row) > 0 &&
-          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
+          !['delivered', 'closed', 'cancelled', 'accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'order to company' || wanted === 'order_to_company' || wanted === 'ordertocompany') {
       list = list.filter((row) => parseText(row['Order Status']).trim().toLowerCase() === 'order to company');
@@ -773,13 +774,13 @@ async function queryOrders({ status } = {}) {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st !== 'order to company' && (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
-          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
+          !['delivered', 'closed', 'cancelled', 'accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'processing') {
       list = list.filter((row) => {
         const st = parseText(row['Order Status']).trim().toLowerCase();
         return st !== 'order to company' && (isPreInvoiceStatus(st) || totalShortFor(row) === 0) && totalShortFor(row) === 0 &&
-          !['delivered', 'closed', 'cancelled', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
+          !['delivered', 'closed', 'cancelled', 'accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered'].includes(st);
       });
     } else if (wanted === 'completed') {
       list = list.filter((row) => {
@@ -793,7 +794,7 @@ async function queryOrders({ status } = {}) {
     // Default active view: return active processing and material required orders
     list = list.filter((row) => {
       const st = parseText(row['Order Status']).trim().toLowerCase();
-      const isDownstream = ['invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
+      const isDownstream = ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
       if (isDownstream || st === 'cancelled') return false;
       return true;
     });
@@ -991,6 +992,7 @@ export function serializeOrder(row) {
     orderValue,
     gstAmount: parseNumber(row['GST Amount']),
     totalOrderAmount,
+    accounts: JSON.parse(row['Accounts Record'] || 'null'),
     orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
     // Derived from the master status — never read as a second vocabulary.
     currentStage: stageForStatus(parseText(row['Order Status'])),
@@ -1518,7 +1520,7 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
       }
     }
 
-    const isModuleManaged = ['INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(target).trim().toUpperCase());
+    const isModuleManaged = ['ACCOUNTS', 'INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(target).trim().toUpperCase());
     if (!isModuleManaged) {
       triggerEmailNotification({
         event: target === 'Processing' && currentStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
@@ -1566,7 +1568,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
 
   const allowedFields = [
     'Priority', 'Expected Delivery Date', 'Order Remark',
-    'Current Stage', 'Customer PO No', 'Customer PO Date', 'Sales Person',
+    'Customer PO No', 'Customer PO Date', 'Sales Person',
     'Division', 'Payment Terms', 'Terms Of Delivery',
   ];
 
@@ -1621,8 +1623,8 @@ export async function updateOrder(orderId, updates, user = 'System') {
       },
     });
 
-    if (newStatus && oldStatus !== newStatus) {
-      const isModuleManaged = ['INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(newStatus).trim().toUpperCase());
+    if (newStatus && newStatus!=='Cancelled' && oldStatus !== newStatus) {
+      const isModuleManaged = ['ACCOUNTS', 'INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(newStatus).trim().toUpperCase());
       if (!isModuleManaged) {
         triggerEmailNotification({
           event: newStatus === 'Processing' && oldStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
@@ -1636,11 +1638,13 @@ export async function updateOrder(orderId, updates, user = 'System') {
     }
   }
 
-  return { updated: Object.keys(sanitizedUpdates).length, orderId };
+  const autoRecheck=lifecycleChanged ? await recalculateAllStockReservations({forceFresh:true,user}) : null;
+  return { updated: Object.keys(sanitizedUpdates).length, orderId, autoRecheck };
 }
 
 /** True when items may still be added/edited/deleted on this order. */
 function assertItemsEditable(order) {
+  if (order?.accounts) throw new Error('Accounts orders have locked items.');
   if (!order) throw new Error('Order not found.');
   const status = normalizeLifecycle(order.orderStatus);
   if (status === LIFECYCLE.CANCELLED) {
@@ -1724,7 +1728,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     const oid = parseText(r['Order ID'] || r['order id']);
     if (!activeOrderIds.has(oid)) continue;
     const pKey = parseText(r['Part No'] || r['part no']).trim().toLowerCase();
-    const resQty = parseNumberOrZero(r['Reserved Qty'] || r['reserved qty']);
+    const resQty = Math.max(0,parseNumberOrZero(r['Reserved Qty'] || r['reserved qty'])-parseNumberOrZero(r['Dispatched Qty']));
     if (pKey && resQty > 0) {
       totalReservedMap.set(pKey, (totalReservedMap.get(pKey) || 0) + resQty);
     }
@@ -1736,7 +1740,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
       const pKey = (item.partNo || '').trim().toLowerCase();
       const physicalStock = physicalStockMap.get(pKey) || 0;
       const totalReservedAll = totalReservedMap.get(pKey) || 0;
-      const currentReserved = item.reservedQty || 0;
+      const currentReserved = Math.max(0,(item.reservedQty || 0)-(item.dispatchedQty||0));
       const reservedOtherOrders = Math.max(0, totalReservedAll - currentReserved);
       const freeStock = Math.max(0, physicalStock - totalReservedAll);
       const shortQty = item.shortQty || 0;
@@ -2115,7 +2119,7 @@ export async function checkOrderClosureEligibility(orderId) {
   const pending = [];
 
   // 1. Load order
-  const orders = await getOrders();
+  const orders = await getOrders({status:'all'});
   const order = orders.find((o) => o.orderId === orderId);
   if (!order) {
     return { eligible: false, pending: ['Order not found'] };

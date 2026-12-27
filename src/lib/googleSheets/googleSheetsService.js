@@ -6,8 +6,8 @@ import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter }
 // every write path still calls invalidateSheetCache()/invalidateAllSheetsCache()
 // immediately after mutating, so mutations are never hidden by this TTL.
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const gridCache = new Map(); // sheetName -> { rows, loadedAt }
-const inflightReads = new Map(); // sheetName -> Promise<rows>
+const gridCache = globalThis.o2dGridCache ??= new Map(); // sheetName -> { rows, loadedAt }
+const inflightReads = globalThis.o2dInflightReads ??= new Map(); // sheetName -> Promise<rows>
 
 // Small in-process mutex so concurrent writes to the same spreadsheet are
 // serialized instead of racing (matches the previous Excel write behavior).

@@ -32,4 +32,4 @@ class Mutex {
   }
 }
 
-export const stockReservationMutex = new Mutex();
+export const stockReservationMutex = globalThis.o2dStockLock ??= new Mutex();

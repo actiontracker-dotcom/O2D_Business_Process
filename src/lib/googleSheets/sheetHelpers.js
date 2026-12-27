@@ -64,6 +64,13 @@ export function parseNumberOrZero(value) {
   return n === null ? 0 : n;
 }
 
+/** Parses an integer safely with fallback. */
+export function parseIntSafe(value, fallback = 0) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = parseInt(value, 10);
+  return Number.isNaN(n) ? fallback : n;
+}
+
 /**
  * Resolves the effective selling unit price using precedence:
  *   1. Unit Price if it is a valid positive number (> 0)

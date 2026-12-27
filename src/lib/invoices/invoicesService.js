@@ -3,46 +3,17 @@ import { SHEET_NAMES } from '@/lib/googleSheets/sheetConfig';
 import { generateId } from '@/lib/ids';
 import { parseNumber, parseNumberOrZero, parseText, normalizeExcelDate } from '@/lib/googleSheets/sheetHelpers';
 import { logActivity } from '@/lib/activityLog';
-import { calculateItemAmounts } from '@/lib/invoices/invoiceItemsService';
 import { setOrderLifecycle, getOrders } from '@/lib/orders/ordersService';
 import { LIFECYCLE, normalizeLifecycle, isTerminal, INVOICEABLE_STATUSES, assertTransition, filterByMasterOrLegacyStatus, stageForStatus } from '@/lib/orders/orderLifecycle';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
-import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
-import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const ORDER_ITEM_FULFILLMENT_COLUMNS = ['Invoiced Qty', 'Dispatched Qty', 'Delivered Qty'];
+
 
 function todaySheetDate() {
   const d = new Date();
   return `${d.getDate()}-${MONTH_NAMES[d.getMonth()]}-${String(d.getFullYear()).slice(2)}`;
-}
-
-function todayISODate() {
-  const d = new Date();
-  return d.toISOString().slice(0, 10);
-}
-
-function currentKolkataTimestamp() {
-  const now = new Date();
-  const options = {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  };
-  const formatter = new Intl.DateTimeFormat('en-GB', options);
-  const parts = formatter.formatToParts(now);
-  const partMap = {};
-  parts.forEach(({ type, value }) => {
-    partMap[type] = value;
-  });
-  return `${partMap.day}/${partMap.month}/${partMap.year} ${partMap.hour}:${partMap.minute}:${partMap.second}`;
 }
 
 function serializeInvoice(row, lifecycleMap, customerMap) {
@@ -97,24 +68,6 @@ async function buildLifecycleMap(orderIds, options = {}) {
     }
   } catch { /* orders unavailable — lifecycle/customer omitted */ }
   return { lifecycleMap, customerMap };
-}
-
-function serializeOrder(row) {
-  return {
-    orderId: parseText(row['Order ID']),
-    quotationNo: parseText(row['Quotation No']),
-    orderNumber: parseText(row['Order Number']),
-    customerId: parseText(row['Customer ID']),
-    customerName: parseText(row['Customer Name']),
-    orderDate: normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']) || '',
-    paymentTerms: parseText(row['Payment Terms']),
-    termsOfDelivery: parseText(row['Terms Of Delivery']),
-    orderValue: parseNumber(row['Order Value']),
-    gstAmount: parseNumber(row['GST Amount']),
-    totalOrderAmount: parseNumber(row['Total Order Amount']),
-    orderStatus: normalizeLifecycle(parseText(row['Order Status'])),
-    currentStage: stageForStatus(parseText(row['Order Status'])),
-  };
 }
 
 export async function getInvoices({ status, orderId, forceRefresh = true } = {}) {
@@ -259,294 +212,9 @@ export async function getInvoice(invoiceId) {
   return serializeInvoice(row, lifecycleMap, customerMap);
 }
 
-async function getOrderItemsForInvoice(orderId) {
-  const rows = await getRows(SHEET_NAMES.ORDER_ITEMS);
-  return rows
-    .filter((r) => parseText(r['Order ID']) === orderId)
-    .map((r) => ({
-      orderItemId: parseText(r['Order Item ID']),
-      partNo: parseText(r['Part No']),
-      description: parseText(r['Description']),
-      hsnCode: parseText(r['HSN Code']),
-      uom: parseText(r['UOM']),
-      orderedQty: parseNumberOrZero(r['Ordered Qty']),
-      requiredQty: parseNumberOrZero(r['Required Qty']) || parseNumberOrZero(r['Ordered Qty']),
-      availableQty: parseNumberOrZero(r['Available Qty']),
-      invoicedQty: parseNumberOrZero(r['Invoiced Qty']),
-      unitPrice: parseNumberOrZero(r['Unit Price']),
-      gstRate: parseNumberOrZero(r['GST Rate']),
-      basicAmount: parseNumberOrZero(r['Basic Amount']),
-      gstAmount: parseNumberOrZero(r['GST Amount']),
-      totalAmount: parseNumberOrZero(r['Total Amount']),
-      itemStatus: parseText(r['Item Status']),
-      __rowIndex: r.__rowIndex,
-    }));
-}
-
-/**
- * Creates an invoice for the invoiceable quantity of an order.
- *
- * Partial fulfillment: only invoices min(remaining, available) per item —
- * never invoices unavailable or already-invoiced quantity.
- * Advances the common Order lifecycle → Invoice.
- */
-export async function createInvoice(orderId, user = 'System', options = {}) {
-  const today = todaySheetDate();
-  const todayISO = todayISODate();
-  const forceFull = options.forceFull === true;
-
-  const orderRows = await getRows(SHEET_NAMES.ORDERS);
-  const orderRow = orderRows.find((r) => parseText(r['Order ID']) === orderId);
-
-  if (!orderRow) {
-    return { success: false, error: 'Order not found' };
-  }
-
-  const order = serializeOrder(orderRow);
-
-  if (isTerminal(order.orderStatus)) {
-    return { success: false, error: `Cannot create invoice for ${order.orderStatus} Order` };
-  }
-
-  if (!INVOICEABLE_STATUSES.has(order.orderStatus)) {
-    return {
-      success: false,
-      error: `Order status is "${order.orderStatus}" — invoice can only be created before the Payment stage.`,
-    };
-  }
-
-  const existingInvoices = await getRows(SHEET_NAMES.INVOICES);
-  const duplicateInvoice = existingInvoices.find((row) =>
-    parseText(row['Order ID']) === orderId &&
-    parseText(row['Invoice Status']).toLowerCase() !== 'cancelled'
-  );
-
-  const orderItemsPre = await getOrderItemsForInvoice(orderId);
-  if (orderItemsPre.length === 0) {
-    return { success: false, error: 'Order has no items to invoice.' };
-  }
-
-  // Only one active (non-cancelled) invoice may exist per order. If a
-  // non-cancelled invoice already exists, creating a second one is rejected.
-  // Partial fulfillment is handled by invoicing all currently available
-  // quantity within a single createInvoice call (respecting forceFull and
-  // per-item available stock), and by adding further items to the existing
-  // invoice via addInvoiceItem / updateInvoiceItem.
-  if (duplicateInvoice) {
-    return {
-      success: false,
-      error: `Invoice already exists for this Order: ${parseText(duplicateInvoice['Invoice Number'])}`,
-      existingInvoiceId: parseText(duplicateInvoice['Invoice ID']),
-      existingInvoiceNumber: parseText(duplicateInvoice['Invoice Number']),
-    };
-  }
-
-  // Mandatory Customer Previous Outstanding Check (Backend Gating)
-  const confirmPreviousOutstanding = options.confirmPreviousOutstanding === true;
-  const engine = await getFinancialSummaryEngine({ ordersRows: orderRows, invoiceRows: existingInvoices });
-  const custOutstanding = engine.getCustomerOutstandingSummary(orderId, order.customerId, order.customerName, order.gstNo);
-
-  if (custOutstanding.previousOutstanding > 0.01 && !confirmPreviousOutstanding) {
-    return {
-      success: false,
-      requiresConfirmation: true,
-      error: `Customer ${order.customerName || ''} has pending payment of ₹${custOutstanding.previousOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} from previous orders. Confirmation required before generating invoice.`,
-      previousOutstanding: custOutstanding.previousOutstanding,
-      unpaidOrders: custOutstanding.orders,
-      customerName: order.customerName,
-      orderId,
-    };
-  }
-
-  const orderItems = orderItemsPre;
-
-  // Compute invoiceable lines (partial fulfillment aware)
-  const invoiceLines = [];
-  for (const oi of orderItems) {
-    const ordered = oi.requiredQty || oi.orderedQty || 0;
-    const invoiced = oi.invoicedQty || 0;
-    const remaining = Math.max(ordered - invoiced, 0);
-    if (remaining <= 0) continue;
-
-    let qty;
-    if (forceFull) {
-      qty = remaining;
-    } else {
-      // Never invoice unavailable quantity
-      qty = Math.min(remaining, Math.max(oi.availableQty || 0, 0));
-    }
-    if (qty <= 0) continue;
-
-    const unitPrice = oi.unitPrice || 0;
-    const gstRate = oi.gstRate || 0;
-    const discount = 0;
-    const { basicAmount, gstAmount, totalAmount } = calculateItemAmounts(qty, unitPrice, discount, gstRate);
-    invoiceLines.push({ ...oi, invoiceQty: qty, unitPrice, gstRate, discount, basicAmount, gstAmount, totalAmount });
-  }
-
-  if (invoiceLines.length === 0) {
-    return {
-      success: false,
-      error: 'No invoiceable quantity. All items are fully invoiced or no stock is available.',
-    };
-  }
-
-  let totalBasic = 0;
-  let totalGst = 0;
-  for (const line of invoiceLines) {
-    totalBasic += line.basicAmount;
-    totalGst += line.gstAmount;
-  }
-  const totalAmount = totalBasic + totalGst;
-
-  const invoiceId = await generateId(SHEET_NAMES.INVOICES);
-  const invoiceNumber = `INV-${todayISO.replace(/-/g, '')}-${invoiceId.split('-').pop()}`;
-
-  const invoiceRow = {
-    'Invoice ID': invoiceId,
-    'Invoice Number': invoiceNumber,
-    'Order ID': orderId,
-    'Customer ID': order.customerId,
-    'Invoice Date': today,
-    'Billing Type': '',
-    'Billing Address': '',
-    'Shipping Address': '',
-    'GST No': '',
-    'Basic Amount': totalBasic,
-    'GST Amount': totalGst,
-    'Other Amount': 0,
-    'Discount': 0,
-    'Total Invoice Amount': totalAmount,
-    'Invoice Status': 'Draft',
-    'Payment Terms': order.paymentTerms,
-    'Created By': user,
-    'Created Date': currentKolkataTimestamp(),
-    'Remark': '',
-  };
-
-  await appendRows(SHEET_NAMES.INVOICES, [invoiceRow]);
-
-  // Create Invoice_Items from invoiceable lines
-  await ensureSheetExists(SHEET_NAMES.INVOICE_ITEMS, [
-    'Invoice Item ID', 'Invoice ID', 'Part No', 'Description', 'HSN Code', 'UOM',
-    'Quantity', 'Unit Price', 'Discount', 'GST Rate',
-    'Basic Amount', 'GST Amount', 'Total Amount', 'Source',
-  ]);
-
-  const existingItemIds = [];
-  try {
-    const iiRows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
-    existingItemIds.push(...iiRows.map((r) => parseText(r['Invoice Item ID'])).filter(Boolean));
-  } catch { /* first item */ }
-
-  const invoiceItemRows = [];
-  for (const line of invoiceLines) {
-    const itemId = await generateId(SHEET_NAMES.INVOICE_ITEMS, existingItemIds);
-    existingItemIds.push(itemId);
-    invoiceItemRows.push({
-      'Invoice Item ID': itemId,
-      'Invoice ID': invoiceId,
-      'Part No': line.partNo || '',
-      'Description': line.description || '',
-      'HSN Code': line.hsnCode || '',
-      'UOM': line.uom || '',
-      'Quantity': line.invoiceQty,
-      'Unit Price': line.unitPrice,
-      'Discount': line.discount,
-      'GST Rate': line.gstRate,
-      'Basic Amount': line.basicAmount,
-      'GST Amount': line.gstAmount,
-      'Total Amount': line.totalAmount,
-      'Source': 'Order Item',
-    });
-  }
-  if (invoiceItemRows.length > 0) {
-    await appendRows(SHEET_NAMES.INVOICE_ITEMS, invoiceItemRows);
-  }
-
-  // Persist Invoiced Qty on Order_Items (partial fulfillment tracking).
-  // All rows are located in ONE fresh read, verified by Order Item ID and
-  // written in ONE batched request (no full sheet re-read per item).
-  try {
-    await ensureColumns(SHEET_NAMES.ORDER_ITEMS, ORDER_ITEM_FULFILLMENT_COLUMNS);
-    const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true });
-    const idCol = headerIndex.find((h) => h.baseNormalized === 'order item id');
-    if (idCol) {
-      const updates = [];
-      for (const line of invoiceLines) {
-        // Find fresh row by Order Item ID
-        for (let i = 0; i < dataRows.length; i++) {
-          const currentId = parseText(dataRows[i][idCol.colIndex] ?? '');
-          if (currentId && currentId === line.orderItemId) {
-            const prev = parseNumberOrZero(dataRows[i][
-              headerIndex.find((h) => h.baseNormalized === 'invoiced qty')?.colIndex
-            ]);
-            updates.push({
-              rowIndex: i,
-              values: { 'Invoiced Qty': prev + line.invoiceQty },
-              expectedId: line.orderItemId,
-            });
-            break;
-          }
-        }
-      }
-      if (updates.length > 0) {
-        await updateRows(SHEET_NAMES.ORDER_ITEMS, updates, { expectedIdColumn: 'Order Item ID' });
-      }
-    }
-  } catch (err) {
-    console.warn('[invoices] Could not update Invoiced Qty:', err.message);
-  }
-
-  // Advance common lifecycle → Invoice
-  const transition = assertTransition(order.orderStatus, LIFECYCLE.INVOICE);
-  if (transition.ok) {
-    try {
-      const lifeRes = await setOrderLifecycle(orderId, LIFECYCLE.INVOICE, user, { force: true });
-      if (!lifeRes?.success) {
-        console.warn('[invoices] Lifecycle transition warning:', lifeRes?.error);
-      }
-    } catch (err) {
-      console.warn('[invoices] Lifecycle transition failed:', err.message);
-    }
-  }
-
-  const partial = invoiceLines.some((l) => l.invoiceQty < ((l.requiredQty || l.orderedQty || 0) - (l.invoicedQty || 0)));
-
-  logActivity({
-    type: custOutstanding.previousOutstanding > 0.01 ? 'Invoice Created (Outstanding Confirmed)' : 'Invoice Created',
-    user,
-    message: `Invoice ${invoiceNumber} created for Order ${orderId}, Customer ${order.customerName}, Amount ${totalAmount}${partial ? ' (partial)' : ''}${custOutstanding.previousOutstanding > 0.01 ? ` [Confirmed Previous Outstanding: ₹${custOutstanding.previousOutstanding}]` : ''}`,
-    meta: { entityType: 'Invoices', department: 'Billing', entityId: invoiceId, orderId, previousOutstanding: custOutstanding.previousOutstanding },
-  });
-
-  triggerEmailNotification({
-    event: EMAIL_EVENTS.INVOICE_CREATED,
-    orderId,
-    previousStage: order.orderStatus || 'Processing',
-    newStage: 'Invoice',
-    recordData: {
-      id: invoiceId,
-      invoiceNumber,
-      customerName: order.customerName,
-      totalInvoiceAmount: totalAmount,
-      orderStatus: 'Invoice',
-    },
-    extraDetails: { user, recordId: invoiceId },
-  });
-
-  invalidateAllSheetsCache();
-
-  return {
-    success: true,
-    invoiceId,
-    invoiceNumber,
-    orderId,
-    customerName: order.customerName,
-    totalAmount,
-    partial,
-    lines: invoiceLines.length,
-  };
+export async function createInvoice(orderId, session) {
+  const {transact} = await import('@/lib/accounts/service');
+  return transact({action:'invoice',orderId},session);
 }
 
 /**
@@ -557,6 +225,7 @@ export async function createInvoice(orderId, user = 'System', options = {}) {
  * and Order Status from Invoice → Payment.
  */
 export async function validateInvoiceForSendToPayment(invoiceId) {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const rows = await getRows(SHEET_NAMES.INVOICES);
   const row = rows.find((r) => parseText(r['Invoice ID']) === invoiceId);
   if (!row) {
@@ -698,6 +367,7 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
 }
 
 export async function updateInvoice(invoiceId, updates, user = 'System') {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
 
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICES, { forceRefresh: true });

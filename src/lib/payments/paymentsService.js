@@ -611,6 +611,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
 }
 
 export async function createPayment(invoiceId, paymentData, user = 'System') {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
 
   const invoiceRows = await getRows(SHEET_NAMES.INVOICES);
@@ -708,6 +709,7 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
 }
 
 export async function updatePayment(paymentId, updates, user = 'System') {
+  if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
 
   let rowIndex = -1;
@@ -880,6 +882,7 @@ async function ensureDispatchAfterPaymentVerify({ orderId, invoiceId, paymentId,
  * record exists (idempotent — never duplicates Dispatch rows).
  */
 export async function verifyPayment(paymentId, user = 'System', { remark } = {}) {
+  if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
   const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
 
@@ -1024,6 +1027,7 @@ export async function verifyPayment(paymentId, user = 'System', { remark } = {})
  * and logs activity. Does NOT alter operational order lifecycle stage.
  */
 export async function cancelPayment(paymentId, user = 'System', { reason } = {}) {
+  if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const cleanReason = String(reason || '').trim();
   if (!cleanReason) {
     return { success: false, error: 'Cancellation reason is required.' };

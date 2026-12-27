@@ -23,6 +23,7 @@ const ICON_MAP = {
 
 const SECTION_ORDER = [
   { title: 'OTD', modules: ['otd', 'order'] },
+  { title: 'ACCOUNTS', modules: ['accounts','receivables'] },
   { title: 'FULFILLMENT', modules: ['invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'status'] },
   { title: 'INVENTORY', modules: ['inventory'] },
   { title: 'ADMINISTRATION', modules: ['admin'] },
@@ -97,6 +98,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
       order: 'ShoppingBag',
       materialRequest: 'ClipboardList',
       status: 'History',
+      accounts: 'CreditCard', receivables:'CreditCard',
       invoice: 'FileText',
       payment: 'CreditCard',
       dispatch: 'Truck',

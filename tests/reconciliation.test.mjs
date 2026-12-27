@@ -138,7 +138,7 @@ test('Scenario A: Full Stock Received transitions Order to Company -> Available 
   assert.equal(plan.orderUpdates[0].values['Previous Status'], 'Order to Company');
   assert.equal(plan.orderUpdates[0].values['Reconciled By'], 'Automatic Inventory Reconciliation/System');
   assert.deepEqual(plan.movedToAvailable, ['ORD-20261225-0001']);
-  assert.equal(INVOICEABLE_STATUSES.has(LIFECYCLE.AVAILABLE), true);
+  assert.equal(INVOICEABLE_STATUSES.has(LIFECYCLE.AVAILABLE), false);
 });
 
 test('Scenario B: Partial Stock Received updates MR to Partially Available and keeps Order as Order to Company', () => {

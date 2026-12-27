@@ -6,15 +6,7 @@
  * current lifecycle through their Order ID — they never own a competing
  * lifecycle status.
  *
- * Forward transitions (normal workflow):
- *   Processing → Material Required → Processing        (stock check: shortage cleared)
- *   Processing → Invoice                               (full stock, no shortage)
- *   Material Required → Invoice
- *   Invoice → Payment → Dispatch → Delivery → Delivered
- *
- * Legacy status (existing records only — no new transitions into it):
- *   Material Available → Invoice | Processing | Cancelled
- *
+ * Available → Accounts → Invoice → Dispatch. Payment remains for legacy invoices.
  * Partial fulfillment re-entry after a delivered batch with remaining qty:
  *   Delivery → Material Required | Processing | Cancelled
  *
@@ -32,6 +24,7 @@ export const LIFECYCLE = {
   MATERIAL_REQUIRED: 'Material Required',
   MATERIAL_AVAILABLE: 'Material Available',
   ORDER_TO_COMPANY: 'Order to Company',
+  ACCOUNTS: 'Accounts',
   INVOICE: 'Invoice',
   PAYMENT: 'Payment',
   DISPATCH: 'Dispatch',
@@ -71,6 +64,7 @@ export const LIFECYCLE_TABS = [
   LIFECYCLE.MATERIAL_REQUIRED,
   LIFECYCLE.ORDER_TO_COMPANY,
   LIFECYCLE.MATERIAL_AVAILABLE,
+  LIFECYCLE.ACCOUNTS,
   LIFECYCLE.INVOICE,
   LIFECYCLE.PAYMENT,
   LIFECYCLE.DISPATCH,
@@ -88,6 +82,7 @@ export const LIFECYCLE_BADGE_CLASS = {
   [LIFECYCLE.WON]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   [LIFECYCLE.MATERIAL_REQUIRED]: 'bg-rose-50 text-rose-700 ring-rose-200',
   [LIFECYCLE.MATERIAL_AVAILABLE]: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+  [LIFECYCLE.ACCOUNTS]: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
   [LIFECYCLE.INVOICE]: 'bg-blue-50 text-blue-700 ring-blue-200',
   [LIFECYCLE.PAYMENT]: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
   [LIFECYCLE.DISPATCH]: 'bg-indigo-50 text-indigo-700 ring-indigo-200',
@@ -140,6 +135,7 @@ export const STOCK_CHECK_PROTECTED_STATUSES = new Set([
   LIFECYCLE.DELIVERED,
   LIFECYCLE.CANCELLED,
   LIFECYCLE.CLOSED,
+  LIFECYCLE.ACCOUNTS,
   LIFECYCLE.INVOICE,
   LIFECYCLE.PAYMENT,
   LIFECYCLE.DISPATCH,
@@ -149,13 +145,7 @@ export const STOCK_CHECK_PROTECTED_STATUSES = new Set([
 ]);
 
 /** Statuses in which an invoice may still be created (first/partial batch). */
-export const INVOICEABLE_STATUSES = new Set([
-  LIFECYCLE.AVAILABLE,
-  LIFECYCLE.PROCESSING,
-  LIFECYCLE.MATERIAL_REQUIRED,
-  LIFECYCLE.MATERIAL_AVAILABLE,
-  LIFECYCLE.WON,
-]);
+export const INVOICEABLE_STATUSES = new Set([LIFECYCLE.INVOICE]);
 
 /** Statuses still on the Order/MR (pre-invoice) side of the workflow. */
 export const PRE_INVOICE_STATUSES = new Set([
@@ -177,15 +167,14 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.ORDER_TO_COMPANY,
-    LIFECYCLE.INVOICE,
+    LIFECYCLE.ACCOUNTS,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.PROCESSING]: new Set([
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.ORDER_TO_COMPANY,
-    LIFECYCLE.INVOICE,
-    LIFECYCLE.PAYMENT, // only via controlled action when already Invoice-stage legacy
+    LIFECYCLE.ACCOUNTS,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.WON]: new Set([
@@ -193,7 +182,7 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.ORDER_TO_COMPANY,
-    LIFECYCLE.INVOICE,
+    LIFECYCLE.ACCOUNTS,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.MATERIAL_REQUIRED]: new Set([
@@ -201,7 +190,6 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_AVAILABLE,
     LIFECYCLE.ORDER_TO_COMPANY,
-    LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.ORDER_TO_COMPANY]: new Set([
@@ -209,17 +197,19 @@ const FORWARD_TRANSITIONS = {
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.MATERIAL_AVAILABLE,
-    LIFECYCLE.INVOICE,
     LIFECYCLE.CANCELLED,
   ]),
   [LIFECYCLE.MATERIAL_AVAILABLE]: new Set([
     LIFECYCLE.PROCESSING,
     LIFECYCLE.MATERIAL_REQUIRED,
     LIFECYCLE.ORDER_TO_COMPANY,
-    LIFECYCLE.INVOICE,
+    LIFECYCLE.ACCOUNTS,
     LIFECYCLE.CANCELLED,
   ]),
+  [LIFECYCLE.ACCOUNTS]: new Set([LIFECYCLE.INVOICE,LIFECYCLE.CANCELLED]),
   [LIFECYCLE.INVOICE]: new Set([
+    LIFECYCLE.ACCOUNTS,
+    LIFECYCLE.DISPATCH,
     LIFECYCLE.PAYMENT,
     LIFECYCLE.CANCELLED,
   ]),
@@ -342,17 +332,18 @@ export function nextActionForStatus(status) {
     case LIFECYCLE.AVAILABLE:
     case LIFECYCLE.PROCESSING:
     case LIFECYCLE.WON:
-      return 'Create Invoice or Create MR';
+      return 'Check stock or send to Accounts';
     case LIFECYCLE.MATERIAL_REQUIRED:
-      return 'Create MR or Invoice Available';
+      return 'Arrange material';
     case LIFECYCLE.ORDER_TO_COMPANY:
       return 'Order to Company';
     // Legacy records only: no new orders enter this status, but existing ones
     // must still surface their next action so they can be invoiced.
     case LIFECYCLE.MATERIAL_AVAILABLE:
-      return 'Create Invoice';
+      return 'Send to Accounts';
+    case LIFECYCLE.ACCOUNTS: return 'Verify Accounts';
     case LIFECYCLE.INVOICE:
-      return 'Send to Payment';
+      return 'Review invoice';
     case LIFECYCLE.PAYMENT:
       return 'Verify Payment';
     case LIFECYCLE.DISPATCH:
@@ -372,7 +363,7 @@ export function nextActionForStatus(status) {
 
 /** Roles allowed to perform the primary next action for a status (legacy). */
 export const ACTION_ROLES = {
-  createInvoice: ['Admin', 'Order'],
+  createInvoice: ['Admin', 'Invoice'],
   createMR: ['Admin', 'Order'],
   sendToPayment: ['Admin', 'Invoice'],
   verifyPayment: ['Admin', 'Accounts'],
@@ -444,6 +435,7 @@ export function evaluateInvoicePaymentEligibility(invoice, orderStatus = '') {
     return { eligible: false, reason: 'Invoice record is required before sending to Payment.' };
   }
 
+  if (String(invoice.invoiceId || invoice['Invoice ID']).startsWith('AI-')) return {eligible:false,reason:'Accounts invoice goes directly to Dispatch'};
   const rawStatus = String(invoice.invoiceStatus ?? invoice['Invoice Status'] ?? '').trim();
   const normalizedInvStatus = rawStatus.toLowerCase() || 'draft';
 

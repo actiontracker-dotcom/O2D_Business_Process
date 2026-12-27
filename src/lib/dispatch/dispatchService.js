@@ -425,6 +425,11 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
     errors.push(`Cannot dispatch a ${order.orderStatus} Order`);
   }
 
+  if (!['Dispatch','Delivery','Partially Delivered'].includes(order.orderStatus)) errors.push('Order must be sent to Dispatch first');
+  if(orderRow['Accounts Record'] && order.orderStatus==='Dispatch'){
+    const existing=await getRows(SHEET_NAMES.DISPATCH,{forceRefresh:true});
+    if(existing.some(d=>d['Order ID']===orderId && d['Dispatch Status']==='Pending')) errors.push('Complete the existing pending dispatch');
+  }
   const summary = await getOrderDispatchSummary(orderId);
   if (summary.totalPendingDispatch <= 0 && summary.totalOrdered > 0) {
     errors.push(`All items in Order ${order.orderNumber || orderId} have already been fully dispatched.`);
@@ -676,6 +681,17 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
     }
   }
 
+  if (String(matchedRowObj['Dispatch ID']).startsWith('AD-')) {
+    delete safeUpdates['Invoice ID'];
+    delete safeUpdates['Dispatch Qty'];
+    if (String(safeUpdates['Dispatch Status']).toLowerCase()==='completed') {
+      const {completeReservedDispatch}=await import('@/lib/accounts/service');
+      const result=await completeReservedDispatch(matchedRowObj['Dispatch ID'],safeUpdates,user);
+      invalidateInventoryCache();
+      return result;
+    }
+    if (safeUpdates['Dispatch Status'] && safeUpdates['Dispatch Status']!==oldStatus) throw new Error('Cannot reset reserved dispatch');
+  }
   const newStatus = safeUpdates['Dispatch Status'] || '';
   const completingNow =
     newStatus.toLowerCase() === 'completed' && oldStatus.toLowerCase() !== 'completed';
@@ -786,9 +802,11 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
       deliveryId = existingList[0].deliveryId;
     }
   } catch (err) {
+    if(dispatchObj.dispatchId.startsWith('AD-')) throw err;
     console.warn('[dispatch] Could not create Delivery record:', err.message);
   }
 
+  if (dispatchObj.dispatchId.startsWith('AD-')&&!deliveryId) throw new Error('Delivery not created. Retry this dispatch.');
   if (orderId) {
     try {
       const orderRows = await getRows(SHEET_NAMES.ORDERS);
@@ -798,6 +816,7 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
         await setOrderLifecycle(orderId, LIFECYCLE.DELIVERY, user, { force: true });
       }
     } catch (err) {
+      if(dispatchObj.dispatchId.startsWith('AD-')) throw err;
       console.warn('[dispatch] Could not advance order lifecycle to Delivery:', err.message);
     }
   }

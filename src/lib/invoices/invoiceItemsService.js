@@ -63,6 +63,7 @@ export async function getInvoiceItems(invoiceId) {
 }
 
 export async function addInvoiceItem(invoiceId, itemData, user = 'System') {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const existingIds = [];
   try {
     const rows = await getRows(SHEET_NAMES.INVOICE_ITEMS);
@@ -103,6 +104,7 @@ export async function addInvoiceItem(invoiceId, itemData, user = 'System') {
 }
 
 export async function updateInvoiceItem(invoiceItemId, updates, user = 'System') {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceItemId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
 
   let rowIndex = -1;
@@ -155,6 +157,7 @@ export async function updateInvoiceItem(invoiceItemId, updates, user = 'System')
 }
 
 export async function deleteInvoiceItem(invoiceItemId) {
+  if (/^(AI|AL|AP)-/i.test(String(invoiceItemId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
 
   let rowIndex = -1;
