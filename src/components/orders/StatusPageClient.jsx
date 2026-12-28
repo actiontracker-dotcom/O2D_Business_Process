@@ -252,6 +252,16 @@ export default function StatusPageClient() {
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
+  const counts = useMemo(() => {
+    if (!rawOrders) return { total: 0, approved: 0, onHold: 0, pending: 0, outstanding: 0 };
+    const total = rawOrders.length;
+    const approved = rawOrders.filter(o => o.orderStatus === 'Approved' || o.orderStatus === 'Available' || o.orderStatus === 'Processing' || o.orderStatus === 'Won').length;
+    const onHold = rawOrders.filter(o => o.orderStatus === 'On Hold').length;
+    const pending = rawOrders.filter(o => o.orderStatus?.toLowerCase().includes('pending') || o.financialSummary?.status === 'UNPAID').length;
+    const outstanding = rawOrders.reduce((s, o) => s + (o.financialSummary?.outstandingAmount || 0), 0);
+    return { total, approved, onHold, pending, outstanding };
+  }, [rawOrders]);
+
   return (
     <div className="space-y-4 pb-12">
       {/* Header Title */}
@@ -264,12 +274,23 @@ export default function StatusPageClient() {
         </div>
       </div>
 
-      {/* KPI Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <KpiCard label="Total Orders" value={rawOrders ? rawOrders.length : 0} icon={ShoppingBag} color="blue" />
-        <KpiCard label="Available" value={rawOrders ? rawOrders.filter(o => o.orderStatus === 'Available' || o.orderStatus === 'Processing' || o.orderStatus === 'Won').length : 0} icon={CheckCircle2} color="emerald" />
-        <KpiCard label="Invoiced" value={rawOrders ? rawOrders.filter(o => o.orderStatus === 'Invoice').length : 0} icon={FileText} color="violet" />
-        <KpiCard label="Fully Paid" value={rawOrders ? rawOrders.filter(o => o.financialSummary?.status === 'PAID').length : 0} icon={DollarSign} color="emerald" />
+      {/* KPI Summary & Quick Filter Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div onClick={() => { setSelectedStatus('All Status'); setSelectedPaymentStatus('All Payment Status'); setPage(1); }} className="cursor-pointer" title="View all orders">
+          <KpiCard label="Total Orders" value={counts.total} icon={ShoppingBag} color="blue" />
+        </div>
+        <div onClick={() => { setSelectedStatus('Approved'); setPage(1); }} className="cursor-pointer" title="Click to filter Approved orders">
+          <KpiCard label="Approved" value={counts.approved} icon={CheckCircle2} color="emerald" />
+        </div>
+        <div onClick={() => { setSelectedStatus('On Hold'); setPage(1); }} className="cursor-pointer" title="Click to filter On Hold orders">
+          <KpiCard label="On Hold" value={counts.onHold} icon={Clock} color="amber" />
+        </div>
+        <div onClick={() => { setSelectedPaymentStatus('Unpaid'); setPage(1); }} className="cursor-pointer" title="Click to filter Pending / Unpaid orders">
+          <KpiCard label="Pending / Unpaid" value={counts.pending} icon={AlertCircle} color="rose" />
+        </div>
+        <div className="cursor-default">
+          <KpiCard label="Total Outstanding" value={formatCurrency(counts.outstanding)} icon={DollarSign} color="violet" />
+        </div>
       </div>
 
       {/* Control Bar: Advanced Search + Date Filter + Status Dropdown + Payment Status Dropdown + Clear Button */}
