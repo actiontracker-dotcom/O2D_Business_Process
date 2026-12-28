@@ -70,33 +70,12 @@ export default function Accounts({
     [busy, setBusy] = useState(false),
     [version, reload] = useState(0);
 
-  const [activeTab, setActiveTab] = useState(
-    receivables ? 'receivables' : queue ? 'queue' : 'accounts'
-  );
-
   const [q, filter] = useState({}),
     [form, set] = useState({});
 
-  // Credit Management State
-  const [creditCustomers, setCreditCustomers] = useState([]);
-  const [creditLoading, setCreditLoading] = useState(false);
-  const [creditSearch, setCreditSearch] = useState('');
-  const [editingCustomer, setEditingCustomer] = useState(null);
-  const [creditForm, setCreditForm] = useState({
-    customerId: '',
-    customerName: '',
-    creditAllowed: 'Yes',
-    creditLimit: '500000',
-    creditDays: '30',
-    creditPolicyStatus: 'Active',
-    creditRemarks: '',
-  });
-
   useEffect(() => {
     let active = true;
-    setData(null);
     setError('');
-    setSuccessMsg(null);
     fetch('/api/accounts?id=' + encodeURIComponent(id), { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
@@ -104,44 +83,25 @@ export default function Accounts({
         if (d.error) throw Error(d.error);
         const a = d.rows[0]?.account;
         const row = d.rows[0];
-        set({
-          type: a?.type || types[0],
-          due: a?.due || '',
-          remarks: a?.remarks || '',
-          mode: 'Bank Transfer',
-          date: new Date().toISOString().slice(0, 10),
-          amount: row ? (row.balance || 0).toString() : '',
-          reference: '',
-        });
+        set((prev) => ({
+          type: prev.type || a?.type || types[0],
+          due: prev.due || a?.due || '',
+          remarks: prev.remarks || a?.remarks || '',
+          mode: prev.mode || 'Bank Transfer',
+          date: prev.date || new Date().toISOString().slice(0, 10),
+          amount: prev.amount !== undefined ? prev.amount : row ? (row.balance || 0).toString() : '',
+          reference: prev.reference || '',
+        }));
         setData(d);
       })
       .catch((e) => {
         if (active) setError(e.message);
       });
+
     return () => {
       active = false;
     };
   }, [id, version]);
-
-  const fetchCreditPolicies = async () => {
-    setCreditLoading(true);
-    try {
-      const res = await fetch('/api/accounts/credit-policy', { cache: 'no-store' });
-      const d = await res.json();
-      if (d.error) throw Error(d.error);
-      setCreditCustomers(d.customers || []);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setCreditLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'credit') {
-      fetchCreditPolicies();
-    }
-  }, [activeTab, version]);
 
   async function run(action, paymentId, payloadOverride) {
     setBusy(true);
@@ -183,41 +143,12 @@ export default function Accounts({
     }
   }
 
-  const handleSaveCreditPolicy = async (e) => {
-    e.preventDefault();
-    setBusy(true);
+  const selectOrder = (newId) => {
+    setData(null);
+    setSuccessMsg(null);
     setError('');
-    try {
-      const res = await fetch('/api/accounts/credit-policy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(creditForm),
-      });
-      const j = await res.json();
-      if (!res.ok) throw Error(j.error);
-      setSuccessMsg({ text: j.message || 'Credit policy saved successfully!' });
-      setEditingCustomer(null);
-      fetchCreditPolicies();
-      reload((v) => v + 1);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openCreditModal = (cid, cname) => {
-    const existing = creditCustomers.find((c) => c.customerId === cid);
-    setCreditForm({
-      customerId: cid || '',
-      customerName: cname || existing?.customerName || cid || '',
-      creditAllowed: existing?.creditAllowed === 'Yes' ? 'Yes' : 'No',
-      creditLimit: existing?.creditLimit ? existing.creditLimit.toString() : '500000',
-      creditDays: existing?.creditDays ? existing.creditDays.toString() : '30',
-      creditPolicyStatus: existing?.creditPolicyStatus === 'Inactive' ? 'Inactive' : 'Active',
-      creditRemarks: existing?.creditRemarks || '',
-    });
-    setEditingCustomer({ customerId: cid, customerName: cname || existing?.customerName || cid });
+    set({});
+    setId(newId);
   };
 
   const act = (key, label, pid, className = button) => (
@@ -227,7 +158,7 @@ export default function Accounts({
   );
 
   const back = !invoiceOrder && id && (
-    <button className={control} onClick={() => { setId(''); setSuccessMsg(null); }}>
+    <button className={control} onClick={() => selectOrder('')}>
       ← Back to list
     </button>
   );
@@ -250,7 +181,7 @@ export default function Accounts({
       </div>
       <div className="flex flex-wrap gap-2 pt-1">
         <button
-          onClick={() => { setSuccessMsg(null); setId(''); }}
+          onClick={() => selectOrder('')}
           className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold"
         >
           ← Return to Accounts List
@@ -319,311 +250,113 @@ export default function Accounts({
         (totals.get(r.customerKey || r.id) || 0) + r.balance,
       );
 
-    const filteredCreditCustomers = creditCustomers.filter((c) =>
-      [c.customerId, c.customerName, c.creditPolicyStatus]
-        .join(' ')
-        .toLowerCase()
-        .includes(creditSearch.toLowerCase())
-    );
-
     return (
       <div className="space-y-4 text-xs">
         {warning}
         {successBanner}
 
-        {!queue && !receivables && (
-          <div className="flex border-b border-slate-200 dark:border-slate-800 gap-4 text-xs font-semibold">
-            <button
-              onClick={() => setActiveTab('accounts')}
-              className={`pb-2 border-b-2 transition-colors ${
-                activeTab === 'accounts'
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              Accounts Queue
-            </button>
-            <button
-              onClick={() => setActiveTab('credit')}
-              className={`pb-2 border-b-2 transition-colors ${
-                activeTab === 'credit'
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              Credit Management
-            </button>
-          </div>
-        )}
-
-        {activeTab === 'credit' ? (
-          <section className={panel}>
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <div>
-                <h2 className="font-semibold text-sm">Customer Credit Policy Management</h2>
-                <p className="text-slate-500 text-xs mt-0.5">
-                  Configure customer credit limits, payment terms, and credit eligibility.
-                </p>
-              </div>
-              <input
-                placeholder="Search customers or IDs"
-                className={control}
-                value={creditSearch}
-                onChange={(e) => setCreditSearch(e.target.value)}
-              />
-            </div>
-
-            {creditLoading ? (
-              <p className="p-4">Loading Customer Credit Policies…</p>
-            ) : (
-              <Table
-                cols={[
-                  'Customer ID',
-                  'Customer Name',
-                  'Credit Status',
-                  'Credit Limit',
-                  'Credit Days',
-                  'Outstanding',
-                  'Overdue',
-                  'Available Credit',
-                  'Actions',
-                ]}
-                rows={filteredCreditCustomers.map((c) => [
-                  c.customerId,
-                  c.customerName,
-                  <span
-                    key={c.customerId + 'status'}
-                    className={`px-2 py-0.5 rounded-full font-semibold ${
-                      c.creditAllowed === 'Yes' && c.creditPolicyStatus === 'Active'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
-                    }`}
-                  >
-                    {c.isConfigured ? `${c.creditPolicyStatus} (${c.creditAllowed === 'Yes' ? 'Allowed' : 'No Credit'})` : 'Not Configured'}
-                  </span>,
-                  c.creditLimit != null ? money(c.creditLimit) : 'Not Configured',
-                  c.creditDays != null ? `${c.creditDays} Days` : '—',
-                  money(c.outstanding),
-                  money(c.overdue),
-                  c.available != null ? money(c.available) : '—',
-                  finance || user?.role === 'Admin' ? (
-                    <button
-                      key={c.customerId + 'edit'}
-                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold text-xs"
-                      onClick={() => openCreditModal(c.customerId, c.customerName)}
-                    >
-                      {c.isConfigured ? 'Edit Policy' : 'Configure Policy'}
-                    </button>
-                  ) : (
-                    'View Only'
-                  ),
-                ])}
-              />
-            )}
-          </section>
-        ) : (
-          <section className={panel + ' text-xs'}>
-            <h2 className="font-semibold text-sm">
-              {queue
-                ? 'Approved orders awaiting invoice'
-                : receivables
-                  ? 'Outstanding invoices'
-                  : 'Accounts Management'}
-            </h2>
-            {!queue && (
-              <div className="flex flex-wrap gap-2">
-                {['All', ...states].map((k) => (
-                  <button
-                    key={k}
-                    onClick={() => filter({ ...q, status: k === 'All' ? '' : k })}
-                    className={(q.status || 'All') === k ? button : control}
-                  >
-                    {k} ·{' '}
-                    {
-                      scope.filter((r) => k === 'All' || r.account.status === k)
-                        .length
-                    }
-                  </button>
-                ))}
-                <strong className="p-2">
-                  Outstanding ·{' '}
-                  {money(
-                    list
-                      .filter((r) => r.committed)
-                      .reduce((s, r) => s + r.balance, 0),
-                  )}
-                </strong>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2 items-center">
-              <input {...bind('search')} placeholder="Search orders or customers" />
-              <select {...bind('type')}>
-                <option value="">All Payment Types</option>
-                {types.map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
-              <label>
-                From <input type="date" {...bind('from')} />
-              </label>
-              <label>
-                To <input type="date" {...bind('to')} />
-              </label>
-              {receivables && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!!q.late}
-                    onChange={(e) => filter({ ...q, late: e.target.checked })}
-                  />{' '}
-                  Overdue
-                </label>
-              )}
-              <button className={control} onClick={() => reload((v) => v + 1)}>
-                Refresh
-              </button>
-            </div>
-            <Table
-              cols={[
-                'Order',
-                'Customer',
-                'Accounts',
-                'Type',
-                'Amount',
-                'Received',
-                'Balance',
-                'Due',
-                'Order date',
-                'Quotation',
-                'Sales person',
-                'Previous',
-                'Invoice',
-                ...(receivables ? ['Customer balance'] : []),
-              ]}
-              rows={list.map((r) => [
+        <section className={panel + ' text-xs'}>
+          <h2 className="font-semibold text-sm">
+            {queue
+              ? 'Approved orders awaiting invoice'
+              : receivables
+                ? 'Outstanding invoices'
+                : 'Accounts Management'}
+          </h2>
+          {!queue && (
+            <div className="flex flex-wrap gap-2">
+              {['All', ...states].map((k) => (
                 <button
-                  key={r.id}
-                  className="font-semibold text-blue-600 underline"
-                  onClick={() => { setId(r.id); setSuccessMsg(null); }}
+                  key={k}
+                  onClick={() => filter({ ...q, status: k === 'All' ? '' : k })}
+                  className={(q.status || 'All') === k ? button : control}
                 >
-                  {r.id}
-                </button>,
-                r.order['Customer Name'],
-                r.stale ? 'Review required' : r.account.status,
-                r.account.type,
-                money(r.total),
-                money(r.paid),
-                money(r.balance),
-                (r.overdue ? 'Overdue · ' : '') + (r.account.due || '—'),
-                r.order['Order Date'],
-                r.order['Quotation No'],
-                r.order['Sales Person'],
-                money(r.previous),
-                r.account.invoiceId,
-                ...(receivables ? [money(totals.get(r.customerKey || r.id))] : []),
-              ])}
-            />
-          </section>
-        )}
-
-        {/* Edit Credit Policy Modal */}
-        {editingCustomer && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 max-w-lg w-full space-y-4 shadow-xl text-xs">
-              <div className="flex justify-between items-center border-b pb-3 dark:border-slate-800">
-                <h3 className="font-semibold text-sm">
-                  Configure Credit Policy: {editingCustomer.customerName} ({editingCustomer.customerId})
-                </h3>
-                <button
-                  onClick={() => setEditingCustomer(null)}
-                  className="text-slate-400 hover:text-slate-600 font-bold"
-                >
-                  ✕
+                  {k} ·{' '}
+                  {
+                    scope.filter((r) => k === 'All' || r.account.status === k)
+                      .length
+                  }
                 </button>
-              </div>
-
-              <form onSubmit={handleSaveCreditPolicy} className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    Credit Allowed <span className="text-red-500">*</span>
-                    <select
-                      className={control + ' w-full mt-1'}
-                      value={creditForm.creditAllowed}
-                      onChange={(e) => setCreditForm({ ...creditForm, creditAllowed: e.target.value })}
-                    >
-                      <option value="Yes">Yes (Credit Enabled)</option>
-                      <option value="No">No (Advance Only)</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    Policy Status <span className="text-red-500">*</span>
-                    <select
-                      className={control + ' w-full mt-1'}
-                      value={creditForm.creditPolicyStatus}
-                      onChange={(e) => setCreditForm({ ...creditForm, creditPolicyStatus: e.target.value })}
-                    >
-                      <option value="Active">Active</option>
-                      <option value="Inactive">Inactive / Suspended</option>
-                    </select>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    Credit Limit (₹) <span className="text-red-500">*</span>
-                    <input
-                      type="number"
-                      placeholder="e.g. 500000"
-                      className={control + ' w-full mt-1'}
-                      value={creditForm.creditLimit}
-                      onChange={(e) => setCreditForm({ ...creditForm, creditLimit: e.target.value })}
-                      required={creditForm.creditAllowed === 'Yes'}
-                    />
-                  </label>
-                  <label className="block">
-                    Credit Days <span className="text-red-500">*</span>
-                    <input
-                      type="number"
-                      placeholder="e.g. 30"
-                      className={control + ' w-full mt-1'}
-                      value={creditForm.creditDays}
-                      onChange={(e) => setCreditForm({ ...creditForm, creditDays: e.target.value })}
-                      required={creditForm.creditAllowed === 'Yes'}
-                    />
-                  </label>
-                </div>
-
-                <label className="block">
-                  Credit Policy Remarks
-                  <textarea
-                    rows={2}
-                    placeholder="Document business approval or reason"
-                    className={control + ' w-full mt-1'}
-                    value={creditForm.creditRemarks}
-                    onChange={(e) => setCreditForm({ ...creditForm, creditRemarks: e.target.value })}
-                  />
-                </label>
-
-                <div className="flex justify-end gap-2 pt-2 border-t dark:border-slate-800">
-                  <button
-                    type="button"
-                    className={control}
-                    onClick={() => setEditingCustomer(null)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className={button}
-                    disabled={busy}
-                  >
-                    {busy ? 'Saving...' : 'Save Credit Policy'}
-                  </button>
-                </div>
-              </form>
+              ))}
+              <strong className="p-2">
+                Outstanding ·{' '}
+                {money(
+                  list
+                    .filter((r) => r.committed)
+                    .reduce((s, r) => s + r.balance, 0),
+                )}
+              </strong>
             </div>
+          )}
+          <div className="flex flex-wrap gap-2 items-center">
+            <input {...bind('search')} placeholder="Search orders or customers" />
+            <select {...bind('type')}>
+              <option value="">All Payment Types</option>
+              {types.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+            <label>
+              From <input type="date" {...bind('from')} />
+            </label>
+            <label>
+              To <input type="date" {...bind('to')} />
+            </label>
+            {receivables && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!q.late}
+                  onChange={(e) => filter({ ...q, late: e.target.checked })}
+                />{' '}
+                Overdue
+              </label>
+            )}
+            <button className={control} onClick={() => reload((v) => v + 1)}>
+              Refresh
+            </button>
           </div>
-        )}
+          <Table
+            cols={[
+              'Order',
+              'Customer',
+              'Accounts',
+              'Type',
+              'Amount',
+              'Received',
+              'Balance',
+              'Due',
+              'Order date',
+              'Quotation',
+              'Sales person',
+              'Previous',
+              'Invoice',
+              ...(receivables ? ['Customer balance'] : []),
+            ]}
+            rows={list.map((r) => [
+              <button
+                key={r.id}
+                className="font-semibold text-blue-600 underline"
+                onClick={() => selectOrder(r.id)}
+              >
+                {r.id}
+              </button>,
+              r.order['Customer Name'],
+              r.stale ? 'Review required' : r.account.status,
+              r.account.type,
+              money(r.total),
+              money(r.paid),
+              money(r.balance),
+              (r.overdue ? 'Overdue · ' : '') + (r.account.due || '—'),
+              r.order['Order Date'],
+              r.order['Quotation No'],
+              r.order['Sales Person'],
+              money(r.previous),
+              r.account.invoiceId,
+              ...(receivables ? [money(totals.get(r.customerKey || r.id))] : []),
+            ])}
+          />
+        </section>
       </div>
     );
   }
@@ -685,25 +418,11 @@ export default function Accounts({
         return;
       }
       if (r.paid === 0 && amt < r.total) {
-        setError('Immediate Payment requires full payment. Select "Partial Payment" if receiving partial payment.');
-        return;
-      }
-    } else if (selectedType === 'Credit Payment') {
-      if (!form.due) {
-        setError('Payment Due Date is required for Credit Payment.');
-        return;
-      }
-      if (!r.eligible) {
-        if (r.limit == null) {
-          setError(`Credit Policy is not configured for customer ${o['Customer Name']} (${r.customerKey}). Configure credit policy first.`);
-        } else {
-          setError(`Credit payment unavailable: Eligibility check failed (Limit: ${money(r.limit)}, Available: ${money(r.available)}, Previous Outstanding: ${money(r.previous)}).`);
-        }
+        setError('Immediate Payment requires full payment of order amount. For partial payment, select "Partial Payment".');
         return;
       }
     } else if (selectedType === 'Partial Payment') {
       const amt = Number(form.amount || 0);
-      const remaining = Math.max(0, r.balance - amt);
       if (amt <= 0 && r.paid <= 0) {
         setError('Partial Payment requires an upfront payment amount.');
         return;
@@ -711,20 +430,6 @@ export default function Accounts({
       if (amt > 0 && (!form.reference || !form.reference.trim())) {
         setError('Transaction Reference is required for the upfront payment.');
         return;
-      }
-      if (remaining > 0) {
-        if (!form.due) {
-          setError('Payment Due Date is required for the remaining credit balance.');
-          return;
-        }
-        if (!r.eligible) {
-          if (r.limit == null) {
-            setError(`Credit Policy is not configured for customer ${o['Customer Name']} (${r.customerKey}). Configure credit policy for the remaining balance.`);
-          } else {
-            setError(`Credit eligibility check failed for remaining balance (${money(remaining)}) (Available Credit: ${money(r.available)}).`);
-          }
-          return;
-        }
       }
     }
 
@@ -808,45 +513,18 @@ export default function Accounts({
       </section>
 
       <section className={panel}>
-        <h2 className="font-semibold text-sm">Financial Summary & Credit Status</h2>
+        <h2 className="font-semibold text-sm">Financial Summary</h2>
         {summary}
         <Grid
           values={{
             Amount: money(r.total),
             Previous: money(r.previous),
             Overdue: money(r.overdueAmount),
-            Limit: r.limit != null ? money(r.limit) : 'Not Configured',
-            Available: r.available != null ? money(r.available) : 'Not Configured',
             Projected: money((r.previous || 0) + r.balance),
-            'Credit days': r.days ? `${r.days} Days` : 'Not Configured',
-            Eligibility: r.limit == null ? 'Not Configured' : r.eligible ? 'Eligible' : 'Restricted or unavailable',
             Remarks: a.remarks,
             'Hold reason': a.hold,
           }}
         />
-
-        {/* Unconfigured Credit Policy Alert & Configure Button */}
-        {r.limit == null && (
-          <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 flex flex-wrap justify-between items-center gap-2">
-            <div>
-              <strong className="font-semibold block">⚠ Credit policy is not configured for this customer</strong>
-              <p className="text-xs text-amber-700 dark:text-amber-300">
-                To use Credit or Partial Payment, configure the credit limit & terms for {o['Customer Name']} ({r.customerKey}).
-              </p>
-            </div>
-            {finance || user?.role === 'Admin' ? (
-              <button
-                type="button"
-                onClick={() => openCreditModal(r.customerKey, o['Customer Name'])}
-                className="px-3 py-1.5 bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-lg text-xs"
-              >
-                ⚙ Configure Credit Policy
-              </button>
-            ) : (
-              <span className="text-xs text-amber-700">Contact authorized Accounts officer to configure.</span>
-            )}
-          </div>
-        )}
 
         {r.stale && (
           <p className="p-2 rounded bg-amber-50 text-amber-700 font-semibold border border-amber-200">
@@ -949,31 +627,25 @@ export default function Accounts({
             {form.type === 'Credit Payment' && (
               <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 space-y-3">
                 <h3 className="font-semibold text-slate-700 dark:text-slate-300">
-                  Credit Terms Verification
+                  Credit Terms Approval
                 </h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 bg-white dark:bg-slate-900 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-white dark:bg-slate-900 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
                   <div>
-                    <span className="text-slate-500 block">Previous Balance:</span>
+                    <span className="text-slate-500 block">Current Order Amount:</span>
+                    <strong className="text-slate-800 dark:text-slate-200">{money(r.total)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Previous Outstanding:</span>
                     <strong className="text-slate-800 dark:text-slate-200">{money(r.previous)}</strong>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Credit Limit:</span>
-                    <strong className="text-slate-800 dark:text-slate-200">{r.limit != null ? money(r.limit) : 'Not Configured'}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Available Credit:</span>
-                    <strong className="text-slate-800 dark:text-slate-200">{r.available != null ? money(r.available) : 'Not Configured'}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Eligibility:</span>
-                    <strong className={r.eligible ? 'text-emerald-600' : 'text-red-600'}>
-                      {r.limit == null ? 'Not Configured' : r.eligible ? 'Eligible' : 'Restricted'}
-                    </strong>
+                    <span className="text-slate-500 block">Projected Outstanding:</span>
+                    <strong className="text-blue-600 dark:text-blue-400 font-bold">{money((r.previous || 0) + r.total)}</strong>
                   </div>
                 </div>
                 <div>
                   <label className="block max-w-xs">
-                    Payment Due Date <span className="text-red-500">*</span>
+                    Payment Due Date
                     <input type="date" {...bind('due')} className={control + ' w-full mt-1'} />
                   </label>
                 </div>
@@ -1017,19 +689,13 @@ export default function Accounts({
                   </label>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white dark:bg-slate-900 p-3 rounded-lg border border-slate-200 dark:border-slate-800 items-center">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-white dark:bg-slate-900 p-3 rounded-lg border border-slate-200 dark:border-slate-800 items-center">
                   <div>
                     <span className="text-slate-500 block">Remaining Credit Balance:</span>
                     <strong className="text-slate-800 dark:text-slate-200">{money(remainingBalanceAfterUpfront)}</strong>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block">Credit Eligibility:</span>
-                    <strong className={r.eligible ? 'text-emerald-600' : 'text-red-600'}>
-                      {r.limit == null ? 'Not Configured' : r.eligible ? 'Eligible' : 'Restricted'}
-                    </strong>
-                  </div>
                   <label className="block">
-                    Balance Due Date <span className="text-red-500">*</span>
+                    Balance Due Date
                     <input type="date" {...bind('due')} className={control + ' w-full mt-1'} />
                   </label>
                 </div>
@@ -1194,105 +860,6 @@ export default function Accounts({
             </div>
           )}
         </section>
-      )}
-
-      {/* Edit Credit Policy Modal */}
-      {editingCustomer && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 max-w-lg w-full space-y-4 shadow-xl text-xs">
-            <div className="flex justify-between items-center border-b pb-3 dark:border-slate-800">
-              <h3 className="font-semibold text-sm">
-                Configure Credit Policy: {editingCustomer.customerName} ({editingCustomer.customerId})
-              </h3>
-              <button
-                onClick={() => setEditingCustomer(null)}
-                className="text-slate-400 hover:text-slate-600 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCreditPolicy} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  Credit Allowed <span className="text-red-500">*</span>
-                  <select
-                    className={control + ' w-full mt-1'}
-                    value={creditForm.creditAllowed}
-                    onChange={(e) => setCreditForm({ ...creditForm, creditAllowed: e.target.value })}
-                  >
-                    <option value="Yes">Yes (Credit Enabled)</option>
-                    <option value="No">No (Advance Only)</option>
-                  </select>
-                </label>
-                <label className="block">
-                  Policy Status <span className="text-red-500">*</span>
-                  <select
-                    className={control + ' w-full mt-1'}
-                    value={creditForm.creditPolicyStatus}
-                    onChange={(e) => setCreditForm({ ...creditForm, creditPolicyStatus: e.target.value })}
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive / Suspended</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  Credit Limit (₹) <span className="text-red-500">*</span>
-                  <input
-                    type="number"
-                    placeholder="e.g. 500000"
-                    className={control + ' w-full mt-1'}
-                    value={creditForm.creditLimit}
-                    onChange={(e) => setCreditForm({ ...creditForm, creditLimit: e.target.value })}
-                    required={creditForm.creditAllowed === 'Yes'}
-                  />
-                </label>
-                <label className="block">
-                  Credit Days <span className="text-red-500">*</span>
-                  <input
-                    type="number"
-                    placeholder="e.g. 30"
-                    className={control + ' w-full mt-1'}
-                    value={creditForm.creditDays}
-                    onChange={(e) => setCreditForm({ ...creditForm, creditDays: e.target.value })}
-                    required={creditForm.creditAllowed === 'Yes'}
-                  />
-                </label>
-              </div>
-
-              <label className="block">
-                Credit Policy Remarks
-                <textarea
-                  rows={2}
-                  placeholder="Document business approval or reason"
-                  className={control + ' w-full mt-1'}
-                  value={creditForm.creditRemarks}
-                  onChange={(e) => setCreditForm({ ...creditForm, creditRemarks: e.target.value })}
-                />
-              </label>
-
-              <div className="flex justify-end gap-2 pt-2 border-t dark:border-slate-800">
-                <button
-                  type="button"
-                  className={control}
-                  onClick={() => setEditingCustomer(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className={button}
-                  disabled={busy}
-                >
-                  {busy ? 'Saving...' : 'Save Credit Policy'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
     </div>
   );

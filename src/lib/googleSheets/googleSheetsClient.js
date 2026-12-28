@@ -14,9 +14,9 @@ let cachedAuth = null;
 google.options({
   timeout: 10000,
   retryConfig: {
-    retry: 1,
-    retryDelay: 500,
-    statusCodesToRetry: [[100, 199], [408, 408], [500, 599]],
+    retry: 2,
+    retryDelay: 1000,
+    statusCodesToRetry: [[100, 199], [408, 408], [429, 429], [500, 599]],
   },
 });
 

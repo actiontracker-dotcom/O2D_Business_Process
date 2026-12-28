@@ -4,34 +4,14 @@ import { mapRowToRecord, parseText, normalizeExcelDate } from '../googleSheets/s
 import { calculateInventoryFields } from '../calculations/inventoryCalculations.js';
 import { REQUIRED_COLUMNS } from '../../constants/inventory.js';
 
-const CACHE_TTL_MS = 30 * 1000; // avoid re-reading the sheet on every request (performance)
-let cache = { data: null, headerIndex: null, headerRow: null, loadedAt: 0 };
-
-function isCacheFresh() {
-  return cache.data && Date.now() - cache.loadedAt < CACHE_TTL_MS;
-}
-
-export function invalidateCache() {
-  cache = { data: null, headerIndex: null, headerRow: null, loadedAt: 0 };
-  invalidateSheetCache(INVENTORY_SHEET_NAME);
-}
+export function invalidateCache() {}
 
 /**
- * Loads and normalizes every inventory row exactly once per cache window,
- * straight from the Google Spreadsheet's "Inventory" tab (the authoritative
- * source). Returns { records, headerRow, headerIndex } where each record is
- * { ...rawMappedFields, calc: {...calculatedFields}, rowIndex }.
- * `rowIndex` is the position within dataRows, used to write updates back to
- * the exact same row.
+ * Loads and normalizes every inventory row directly from the Google
+ * Spreadsheet's "Inventory" tab (the authoritative source).
  */
-export async function loadInventory({ forceRefresh = false } = {}) {
-  if (forceRefresh) {
-    invalidateCache();
-  } else if (isCacheFresh()) {
-    return { records: cache.data, headerRow: cache.headerRow, headerIndex: cache.headerIndex };
-  }
-
-  const { headerRow, headerIndex, dataRows } = await readSheet(INVENTORY_SHEET_NAME, { forceRefresh });
+export async function loadInventory(_options = {}) {
+  const { headerRow, headerIndex, dataRows } = await readSheet(INVENTORY_SHEET_NAME, { forceRefresh: true });
 
   const records = [];
   const seenPartNos = new Set();
@@ -84,7 +64,6 @@ export async function loadInventory({ forceRefresh = false } = {}) {
     records.push(record);
   });
 
-  cache = { data: records, headerRow, headerIndex, loadedAt: Date.now() };
   return { records, headerRow, headerIndex, errors };
 }
 

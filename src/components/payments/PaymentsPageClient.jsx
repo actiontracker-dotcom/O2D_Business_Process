@@ -992,7 +992,7 @@ export default function PaymentsPageClient() {
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-lg border border-amber-200 dark:border-amber-800">
-              Are you sure you want to cancel this payment? The payment amount will be excluded from the invoice's received amount and the outstanding balance will be recalculated.
+              Are you sure you want to cancel this payment? The payment amount will be excluded from the invoice&apos;s received amount and the outstanding balance will be recalculated.
             </p>
 
             <form onSubmit={handleConfirmCancelPayment} className="space-y-3 text-xs">

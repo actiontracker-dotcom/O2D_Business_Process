@@ -169,7 +169,7 @@ export default function TransferReservationModal({
       }
     }
     loadOrdersList();
-  }, [isOpen]);
+  }, [isOpen, initialSourceId, initialDestId, initialPartNo]);
 
   // Load Source Order Details when source ID changes
   useEffect(() => {

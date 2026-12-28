@@ -164,7 +164,7 @@ export default function ImportClient() {
 
           <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 dark:bg-amber-950/60 p-3 text-xs text-amber-800 dark:text-amber-300 ring-1 ring-inset ring-amber-200 dark:ring-amber-800/60">
             <span>
-              Confirming will replace the contents of the Google Spreadsheet's "Inventory" tab with the
+              Confirming will replace the contents of the Google Spreadsheet&apos;s &quot;Inventory&quot; tab with the
               uploaded rows. Existing data in the tab will be overwritten after this confirmation.
             </span>
           </div>

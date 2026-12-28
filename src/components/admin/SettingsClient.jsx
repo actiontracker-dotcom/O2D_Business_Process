@@ -52,7 +52,7 @@ export default function SettingsClient() {
           </div>
           <div>
             <dt className="text-slate-500 dark:text-slate-400">Sheet Name</dt>
-            <dd className="font-medium text-slate-800 dark:text-slate-200">Configured via INVENTORY_SHEET_NAME (default "Inventory")</dd>
+            <dd className="font-medium text-slate-800 dark:text-slate-200">Configured via INVENTORY_SHEET_NAME (default &quot;Inventory&quot;)</dd>
           </div>
           <div>
             <dt className="text-slate-500 dark:text-slate-400">Last Refreshed</dt>
@@ -82,7 +82,7 @@ export default function SettingsClient() {
       <div className="card p-5">
         <h3 className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-100">Data Source Note</h3>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Inventory is stored in the "Inventory" tab of the connected Google Spreadsheet, which is the
+          Inventory is stored in the &quot;Inventory&quot; tab of the connected Google Spreadsheet, which is the
           single source of truth. Writes go through the Google Sheets API server-side. This setup also
           keeps the app usable on platforms with a read-only/stateless filesystem.
         </p>

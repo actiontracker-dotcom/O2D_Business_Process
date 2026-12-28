@@ -227,14 +227,9 @@ function validate(r, a, date) {
       : a.type === 'Partial Payment' && r.paid > 0 && r.balance > 0,
     'Invalid payment type or amount',
   );
-  check(r.eligible, 'Credit unavailable, overdue, unknown or over limit');
-  check(
-    a.remarks &&
-      validDate(a.due) &&
-      a.due >= date &&
-      Date.parse(a.due) - Date.parse(date) <= r.days * 86400000,
-    'Credit requires remarks and a due date within the authorized period',
-  );
+  if (a.due) {
+    check(validDate(a.due) && a.due >= date, 'Valid due date required');
+  }
 }
 function validDate(d) {
   return (

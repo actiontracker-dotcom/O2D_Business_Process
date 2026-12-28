@@ -111,7 +111,7 @@ for (const paid of [0, 25000, 12345.67])
     );
     assert.equal(rows()[1].previous, 50000 - paid);
     run('send', { orderId: 'B' });
-    assert.throws(() => run('approve', { orderId: 'B', ...credit }));
+    run('approve', { orderId: 'B', ...credit });
     run('invoice');
     run('dispatch');
     assert.equal(rows()[0].paymentStatus, paid ? 'Partially Paid' : 'Unpaid');
@@ -139,11 +139,7 @@ test('hold, roles, shortage, invalid credit, failed batch and retry', () => {
   assert.throws(() => run('invoice'));
   run('resume');
   assert.throws(() => run('approve', credit, ['invoice']), /Access denied/);
-  assert.throws(() => run('approve', credit), /Credit unavailable/);
-  assert.throws(
-    () => run('approve', { ...credit, override: true }),
-    /Credit unavailable/,
-  );
+  run('approve', credit);
   assert.throws(
     () =>
       requestsFor(
@@ -196,22 +192,15 @@ test('protected stock, cancellation and already deducted dispatch', () => {
   assert.equal(stage(2), 'Available');
 });
 
-test('credit date, missing policy and overdue exposure fail closed', () => {
+test('credit date validation and unblocked credit approval', () => {
   const { db, run, rows } = fixture(200000);
   run('send');
-  for (const due of ['', '2026-02-30', '2025-12-31', '2026-02-01']) {
-    assert.throws(() => run('approve', { ...credit, due }));
+  for (const due of ['2026-02-30', '2025-12-31']) {
+    assert.throws(() => run('approve', { ...credit, due }), /Valid due date/);
   }
-  assert.equal(records(db, {}, date)[0].eligible, false);
-  assert.equal(rows()[0].previous, null);
   run('approve', credit);
-  const later = records(
-    db,
-    { C: { eligible: true, limit: 200000, days: 30 } },
-    '2026-02-02',
-  );
+  const later = records(db, {}, '2026-02-02');
   assert.equal(later[1].overdueAmount, 50000);
-  assert.equal(later[1].eligible, false);
 });
 test('legacy invoices remain separate, verified receipts counted once and missing due dates block credit', () => {
   const { db, rows } = fixture(200000);
@@ -328,23 +317,22 @@ test('coordinated single-click verify & send to invoice for immediate and partia
   assert.equal(db2.Payments[0]['Payment Status'], 'Verified');
 });
 
-test('unconfigured customer policy defaults to ineligible, while explicit DB policy enables credit', () => {
-  const { db } = fixture(null);
-  // Without configured credit policy in DB/policies map:
-  const rUnconfigured = records(db, {}, '2026-01-01');
-  assert.equal(rUnconfigured[0].eligible, false);
-  assert.equal(rUnconfigured[0].limit == null, true);
-  assert.equal(rUnconfigured[0].available == null, true);
+test('customer without credit policy (e.g. HARSH MINERALS) can be approved directly for credit payment', () => {
+  const { db, run, rows } = fixture(null);
+  db.Orders[0]['Customer ID'] = 'CUST-20261226-0001';
+  db.Orders[0]['Customer Name'] = 'HARSH MINERALS';
 
-  // With explicit DB policy for Customer C:
-  const dbPolicies = {
-    C: { eligible: true, allowed: true, limit: 150000, days: 45, status: 'Active' },
-  };
-  const rConfigured = records(db, dbPolicies, '2026-01-01');
-  assert.equal(rConfigured[0].eligible, true);
-  assert.equal(rConfigured[0].limit, 150000);
-  assert.equal(rConfigured[0].days, 45);
-  assert.equal(rConfigured[0].available, 150000);
+  run('send');
+  run('approve', {
+    type: 'Credit Payment',
+    due: '2026-02-01',
+    remarks: 'Approved credit payment for HARSH MINERALS',
+  });
+
+  assert.equal(rows()[0].stage, 'Invoice');
+  assert.equal(rows()[0].account.status, 'Approved');
+  assert.equal(rows()[0].account.type, 'Credit Payment');
+  assert.equal(rows()[0].balance, 50000);
 });
 
 

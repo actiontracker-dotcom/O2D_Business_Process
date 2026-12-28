@@ -51,7 +51,7 @@ export default function EditRecordModal({ record, onClose, onSaved }) {
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">Edit Part {record.partNo}</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Changes are written directly back to the Google Sheet "Inventory" tab.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Changes are written directly back to the Google Sheet &quot;Inventory&quot; tab.</p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
             <X size={18} />

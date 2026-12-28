@@ -1,18 +1,15 @@
 import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient.js';
 import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers.js';
 
-// Read cache TTL for Google Sheets grids. Read-heavy OTD data (Orders,
-// Material Requests, Invoices, ...) is safe to serve for a few minutes;
-// every write path still calls invalidateSheetCache()/invalidateAllSheetsCache()
-// immediately after mutating, so mutations are never hidden by this TTL.
-const CACHE_TTL_MS = 5 * 60 * 1000;
+// Short 5-second safety TTL to prevent Google Sheets 429 API Quota Exceeded errors.
+// Every write path (mutations) immediately calls invalidateAllSheetsCache() to clear
+// the cache instantly.
+const CACHE_TTL_MS = 5 * 1000;
 const gridCache = globalThis.o2dGridCache ??= new Map(); // sheetName -> { rows, loadedAt }
 const inflightReads = globalThis.o2dInflightReads ??= new Map(); // sheetName -> Promise<rows>
 
 // Small in-process mutex so concurrent writes to the same spreadsheet are
 // serialized instead of racing (matches the previous Excel write behavior).
-// In-process only: multi-instance deployments need real locking / transactional
-// storage, which is a deliberate, documented limitation.
 let writeQueue = Promise.resolve();
 function withWriteLock(fn) {
   const run = writeQueue.then(fn, fn);
@@ -30,8 +27,11 @@ function a1(sheetName, range) {
 
 async function getGridRows(sheetName, { forceRefresh = false } = {}) {
   const cached = gridCache.get(sheetName);
-  if (!forceRefresh && isCacheFresh(cached)) return cached.rows;
+  if (!forceRefresh && isCacheFresh(cached)) {
+    return cached.rows;
+  }
 
+  // Return in-flight promise if an identical API request is currently pending
   if (inflightReads.has(sheetName)) {
     return inflightReads.get(sheetName);
   }
@@ -43,7 +43,7 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         if (attempt > 0) {
-          await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
+          await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
         }
         const client = await getSheetsClient();
         const spreadsheetId = getConfiguredSheetId();
@@ -70,7 +70,7 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
         }
 
         if (isQuota && cached && cached.rows) {
-          console.warn(`[GoogleSheets] Quota limit hit for "${sheetName}", serving stale cache.`);
+          console.warn(`[GoogleSheets] API Quota limit hit for "${sheetName}", serving safety cache fallback.`);
           return cached.rows;
         }
 
@@ -81,8 +81,9 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
     if (lastError && lastError.code === 404) {
       throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
     }
+
     if (cached && cached.rows) {
-      console.warn(`[GoogleSheets] API error for "${sheetName}", serving stale cache fallback:`, lastError?.message);
+      console.warn(`[GoogleSheets] API error for "${sheetName}", serving safety cache fallback:`, lastError?.message);
       return cached.rows;
     }
 

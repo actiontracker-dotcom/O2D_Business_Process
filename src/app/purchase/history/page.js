@@ -9,7 +9,7 @@ export default function PurchaseHistoryPage() {
         <h3 className="text-sm font-medium text-slate-700">No purchase history data in the Excel sheet</h3>
         <p className="max-w-md text-xs text-slate-500">
           The current inventory sheet only tracks the Last Purchase Date per part, not a full purchase
-          transaction log. To power this page, add a dedicated "Purchase History" worksheet or an
+          transaction log. To power this page, add a dedicated &quot;Purchase History&quot; worksheet or an
           integration - we do not fabricate transaction data that doesn&apos;t exist in the source file.
         </p>
       </div>
