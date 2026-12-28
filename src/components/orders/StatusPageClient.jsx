@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import {
   PackageCheck, XCircle, FileText, CheckCircle2,
   Calendar, Building2, Search, X, ArrowRight,
-  TrendingUp, Layers, HelpCircle, Layers3, AlertCircle, ShoppingBag, Truck, CreditCard, RotateCcw
+  TrendingUp, Layers, HelpCircle, Layers3, AlertCircle, ShoppingBag, Truck, CreditCard, RotateCcw, Eye, ChevronRight, Clock, DollarSign, ExternalLink
 } from 'lucide-react';
+import KpiCard from '@/components/dashboard/KpiCard';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -263,6 +264,14 @@ export default function StatusPageClient() {
         </div>
       </div>
 
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <KpiCard label="Total Orders" value={rawOrders ? rawOrders.length : 0} icon={ShoppingBag} color="blue" />
+        <KpiCard label="Available" value={rawOrders ? rawOrders.filter(o => o.orderStatus === 'Available' || o.orderStatus === 'Processing' || o.orderStatus === 'Won').length : 0} icon={CheckCircle2} color="emerald" />
+        <KpiCard label="Invoiced" value={rawOrders ? rawOrders.filter(o => o.orderStatus === 'Invoice').length : 0} icon={FileText} color="violet" />
+        <KpiCard label="Fully Paid" value={rawOrders ? rawOrders.filter(o => o.financialSummary?.status === 'PAID').length : 0} icon={DollarSign} color="emerald" />
+      </div>
+
       {/* Control Bar: Advanced Search + Date Filter + Status Dropdown + Payment Status Dropdown + Clear Button */}
       <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs text-xs">
         {/* Advanced Search Input */}
@@ -383,101 +392,106 @@ export default function StatusPageClient() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
-                  <tr>
-                    <th className="px-4 py-3.5">Customer Name</th>
-                    <th className="px-4 py-3.5">Order ID / PO</th>
-                    <th className="px-4 py-3.5">Quotation No</th>
-                    <th className="px-4 py-3.5">Order Date</th>
-                    <th className="px-4 py-3.5">Division</th>
-                    <th className="px-4 py-3.5 text-left">Order Value</th>
-                    <th className="px-4 py-3.5 text-center">Current Status</th>
-                    <th className="px-4 py-3.5 text-left">Payment Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300">
-                  {filteredOrders.map((row) => {
-                    const isCancelled = row.orderStatus === 'Cancelled';
-                    const fin = row.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
-                    const isFullyPaid = fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
-                    const pendingAmount = Number(fin.outstandingAmount) || 0;
+          <div className="space-y-3">
+            {filteredOrders.map((row) => {
+              const isCancelled = row.orderStatus === 'Cancelled';
+              const fin = row.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
+              const isFullyPaid = fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
+              const pendingAmount = Number(fin.outstandingAmount) || 0;
 
-                    return (
-                      <tr
-                        key={row.orderId}
-                        className="hover:bg-indigo-50/40 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
-                        onClick={() => navigateToOrderDetail(row.orderId)}
-                      >
-                        <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-slate-100 max-w-[200px] truncate" title={row.customerName}>
-                          {row.customerName || '—'}
-                        </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
-                          <span className="inline-flex items-center rounded-md bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800">
-                            {row.orderNumber || row.customerPoNo || row.orderId}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap">
-                          {row.quotationNo ? (
-                            <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-mono font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                              {row.quotationNo}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 whitespace-nowrap text-slate-600 dark:text-slate-400 font-medium">
-                          {formatDisplayDate(row.orderDate) || row.orderDate || '—'}
-                        </td>
-                        <td className="px-4 py-3.5 text-slate-600 dark:text-slate-400 whitespace-nowrap font-medium">
-                          {row.division || '—'}
-                        </td>
-                        <td className="px-4 py-3.5 text-left font-mono font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap text-sm">
-                          {formatCurrency(row.totalOrderAmount || row.orderValue)}
-                        </td>
-
-                        {/* MANDATORY CURRENT STATUS COLUMN */}
-                        <td className="px-4 py-3.5 text-center whitespace-nowrap">
+              return (
+                <div key={row.orderId} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:shadow-md transition-all duration-150 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+                  {/* Row 1 */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400">
+                        <ShoppingBag size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-slate-100 text-sm truncate">{row.customerName || '—'}</span>
+                          <button
+                            onClick={() => navigateToOrderDetail(row.orderId)}
+                            className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 underline cursor-pointer"
+                          >
+                            {row.orderNumber || row.customerPoNo || row.orderId} <ExternalLink size={12} />
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap">
                           <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset shadow-2xs', statusBadgeClass(row.orderStatus))}>
                             {(row.orderStatus === 'Processing' || row.orderStatus === 'Won' || row.orderStatus === 'Material Available') ? 'Available' : row.orderStatus}
                           </span>
-                        </td>
-
-                        {/* PAYMENT STATUS CELL: NO "₹0 PENDING" */}
-                        <td className="px-4 py-3.5 text-left whitespace-nowrap">
                           {isCancelled ? (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-slate-400 text-xs">—</span>
                           ) : isFullyPaid ? (
-                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800">
+                            <span className="inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
                               Fully Paid
                             </span>
                           ) : pendingAmount > 0 ? (
-                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800">
-                              {fin.status==='PARTIAL'?'Partially Paid':'Unpaid'} · {formatCurrency(pendingAmount)}
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300">
+                              {fin.status === 'PARTIAL' ? 'Partially Paid' : 'Unpaid'} · {formatCurrency(pendingAmount)}
                             </span>
-                          ) : (
-                            <span className="text-slate-400 font-medium">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                      <div className="text-left sm:text-right">
+                        <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Order Value</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatCurrency(row.totalOrderAmount || row.orderValue)}</p>
+                      </div>
+                      <button
+                        onClick={() => navigateToOrderDetail(row.orderId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Eye size={14} /> View Details <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Details grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1 text-xs text-slate-600 dark:text-slate-300">
+                    <div className="flex items-center gap-2">
+                      <Calendar size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Order Date</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{formatDisplayDate(row.orderDate) || row.orderDate || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Layers size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Division</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{row.division || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 col-span-2 sm:col-span-2">
+                      <FileText size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Quotation No</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{row.quotationNo || '—'}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           {/* Pagination */}
           {pagination && (
-            <Pagination
-              currentPage={pagination.page}
-              totalPages={pagination.totalPages}
-              totalRecords={pagination.total}
-              limit={pagination.limit}
-              onPageChange={(p) => setPage(p)}
-            />
+            <div className="bg-white rounded-xl shadow-xs p-3">
+              <Pagination
+                currentPage={pagination.page}
+                totalPages={pagination.totalPages}
+                totalRecords={pagination.total}
+                limit={pagination.limit}
+                onPageChange={(p) => setPage(p)}
+              />
+            </div>
           )}
         </div>
       )}

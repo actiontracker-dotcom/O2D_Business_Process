@@ -3,7 +3,8 @@
 import Accounts from '@/components/accounts/Accounts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { RefreshCw, DollarSign, Plus, Trash2, Loader2 } from 'lucide-react';
+import { RefreshCw, DollarSign, Plus, Trash2, Loader2, FileText, Calendar, CreditCard, Eye, User, Layers, ExternalLink, ChevronRight, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import KpiCard from '@/components/dashboard/KpiCard';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
 import { formatDisplayDate } from '@/lib/googleSheets/sheetHelpers';
@@ -168,6 +169,15 @@ export default function InvoicesPageClient() {
 
   return (
     <div className="space-y-4">
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <KpiCard label="Total Invoices" value={invoices ? invoices.length : 0} icon={FileText} color="blue" />
+        <KpiCard label="Paid" value={invoices ? invoices.filter(inv => inv.paymentStatus === 'Paid' || inv.orderLifecycle === 'Paid').length : 0} icon={CheckCircle2} color="emerald" />
+        <KpiCard label="Pending" value={invoices ? invoices.filter(inv => inv.paymentStatus !== 'Paid').length : 0} icon={Clock} color="amber" />
+        <KpiCard label="Overdue" value={invoices ? invoices.filter(inv => inv.overdue || inv.invoiceStatus === 'Overdue').length : 0} icon={AlertCircle} color="rose" />
+        <KpiCard label="Total Invoice Amount" value={formatCurrency(invoices ? invoices.reduce((s, inv) => s + (inv.totalInvoiceAmount || 0), 0) : 0)} icon={DollarSign} color="violet" />
+      </div>
+
       <Accounts queue/>
       <CommonFilterBar
         stageTitle="Active Invoices Stage"
@@ -204,43 +214,107 @@ export default function InvoicesPageClient() {
           />
         </div>
       ) : (
-        <div className="table-shell">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead>
-              <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Customer</th>
-                <th className="px-4 py-3">Invoice Date</th>
-                <th className="px-4 py-3 text-left">Basic Amount</th>
-                <th className="px-4 py-3 text-left">GST Amount</th>
-                <th className="px-4 py-3 text-left">Total Amount</th>
-                <th className="px-4 py-3">Order Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {visibleInvoices.map((inv) => (
-                <tr key={inv.invoiceId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToInvoiceDetail(inv.invoiceId)}>
-                  <td className="px-4 py-3 text-slate-700">{inv.customerName || inv.customerId || '—'}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">
-                    {inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-left text-slate-700">{formatCurrency(inv.basicAmount)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-left text-slate-700">{formatCurrency(inv.gstAmount)}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-left font-medium text-slate-800">{formatCurrency(inv.totalInvoiceAmount)}</td>
-                  <td className="px-4 py-3">
-                    {inv.orderLifecycle ? (
-                      <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset', statusBadgeClass(inv.orderLifecycle))}>
-                        {inv.orderLifecycle}
+        <div className="space-y-3">
+          {visibleInvoices.map((inv) => {
+            const isPaid = inv.paymentStatus === 'Paid' || inv.orderLifecycle === 'Paid';
+            const isOverdue = inv.overdue || inv.invoiceStatus === 'Overdue';
+            return (
+              <div key={inv.invoiceId} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:shadow-md transition-all duration-150 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+                {/* Row 1 */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400">
+                      <FileText size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          onClick={() => navigateToInvoiceDetail(inv.invoiceId)}
+                          className="font-mono font-bold text-slate-900 dark:text-slate-100 text-sm hover:text-blue-600 underline cursor-pointer"
+                        >
+                          {inv.invoiceNumber || inv.invoiceId}
+                        </button>
+                        <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                          inv.invoiceStatus === 'Approved' || inv.orderLifecycle === 'Invoice' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800' : 'bg-blue-50 text-blue-700 ring-blue-200'
+                        )}>
+                          {inv.invoiceStatus || inv.orderLifecycle || 'Approved'}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          Customer: <strong className="text-slate-800 dark:text-slate-200">{inv.customerName || inv.customerId || '—'}</strong>
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          Order: <strong className="font-mono text-slate-800 dark:text-slate-200">{inv.orderId || '—'}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                    <div className="text-left sm:text-right">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Amount</p>
+                      <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{formatCurrency(inv.totalInvoiceAmount)}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset',
+                        isPaid ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-amber-50 text-amber-700 ring-amber-200'
+                      )}>
+                        Payment Status: {isPaid ? 'Paid' : 'Pending'}
                       </span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      <button
+                        onClick={() => navigateToInvoiceDetail(inv.invoiceId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Eye size={14} /> View Details
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 2: Details grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-2">
+                    <Calendar size={14} className="text-slate-400 shrink-0" />
+                    <div>
+                      <p className="text-[10px] text-slate-400 uppercase tracking-wide">Invoice Date</p>
+                      <p className="font-medium text-slate-800 dark:text-slate-200">{inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Calendar size={14} className="text-slate-400 shrink-0" />
+                    <div>
+                      <p className="text-[10px] text-slate-400 uppercase tracking-wide">Due Date</p>
+                      <p className="font-medium text-slate-800 dark:text-slate-200">{inv.dueDate ? formatDisplayDate(inv.dueDate) : '—'}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <CreditCard size={14} className="text-slate-400 shrink-0" />
+                    <div>
+                      <p className="text-[10px] text-slate-400 uppercase tracking-wide">Payment Terms</p>
+                      <p className="font-medium text-slate-800 dark:text-slate-200">{inv.paymentTerms || '100% Against PI'}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <FileText size={14} className="text-slate-400 shrink-0" />
+                    <div>
+                      <p className="text-[10px] text-slate-400 uppercase tracking-wide">Type</p>
+                      <p className="font-medium text-slate-800 dark:text-slate-200">{inv.type || 'Sales Invoice'}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Basic & GST amounts */}
+                <div className="flex items-center gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                  <span>Basic Amount: <strong className="text-slate-800 dark:text-slate-200">{formatCurrency(inv.basicAmount)}</strong></span>
+                  <span>GST Amount: <strong className="text-slate-800 dark:text-slate-200">{formatCurrency(inv.gstAmount)}</strong></span>
+                </div>
+              </div>
+            );
+          })}
           {pagination && pagination.totalPages > 1 && (
-            <div className="border-t border-slate-200 px-4 py-3">
+            <div className="border-t border-slate-200 px-4 py-3 bg-white rounded-xl shadow-xs">
               <Pagination
                 page={pagination.page}
                 totalPages={pagination.totalPages}

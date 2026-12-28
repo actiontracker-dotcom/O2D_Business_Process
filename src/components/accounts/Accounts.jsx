@@ -1,5 +1,8 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { Building2, FileText, Calendar, Layers, CreditCard, User, ExternalLink, Eye, ChevronRight, DollarSign, CheckCircle2, Clock, AlertCircle, PauseCircle, RefreshCw, Filter, Search } from 'lucide-react';
+import KpiCard from '@/components/dashboard/KpiCard';
+import { cn } from '@/lib/utils/cn';
 
 const types = ['Immediate Payment', 'Credit Payment', 'Partial Payment'];
 const money = (n) =>
@@ -255,16 +258,44 @@ export default function Accounts({
         {warning}
         {successBanner}
 
+        {/* KPI Summary Cards */}
+        {!receivables && !queue && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <KpiCard label="All Orders" value={scope.length} icon={FileText} color="blue" />
+            <KpiCard label="Pending Verification" value={scope.filter(r => r.account.status === 'Pending Verification').length} icon={Clock} color="amber" />
+            <KpiCard label="Approved" value={scope.filter(r => r.account.status === 'Approved').length} icon={CheckCircle2} color="emerald" />
+            <KpiCard label="On Hold" value={scope.filter(r => r.account.status === 'On Hold').length} icon={PauseCircle} color="slate" />
+            <KpiCard label="Outstanding" value={money(list.filter(r => r.committed).reduce((s, r) => s + r.balance, 0))} icon={DollarSign} color="emerald" />
+          </div>
+        )}
+
+        {receivables && (
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <KpiCard label="Total Receivables" value={money(scope.reduce((s, r) => s + (r.total || 0), 0))} icon={FileText} color="blue" />
+            <KpiCard label="Amount Received" value={money(scope.reduce((s, r) => s + (r.paid || 0), 0))} icon={CheckCircle2} color="emerald" />
+            <KpiCard label="Outstanding" value={money(scope.reduce((s, r) => s + (r.balance || 0), 0))} icon={Clock} color="amber" />
+            <KpiCard label="Overdue" value={money(scope.filter(r => r.overdue).reduce((s, r) => s + (r.balance || 0), 0))} icon={AlertCircle} color="rose" />
+          </div>
+        )}
+
         <section className={panel + ' text-xs'}>
-          <h2 className="font-semibold text-sm">
-            {queue
-              ? 'Approved orders awaiting invoice'
-              : receivables
-                ? 'Outstanding invoices'
-                : 'Accounts Management'}
-          </h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
+            <h2 className="font-bold text-sm text-slate-900 dark:text-slate-100">
+              {queue
+                ? 'Approved orders awaiting invoice'
+                : receivables
+                  ? 'Outstanding invoices'
+                  : 'Accounts Management'}
+            </h2>
+            {!queue && receivables && (
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Outstanding: <span className="text-blue-600 dark:text-blue-400">{money(list.filter((r) => r.committed).reduce((s, r) => s + r.balance, 0))}</span>
+              </div>
+            )}
+          </div>
+
           {!queue && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2 pt-1">
               {['All', ...states].map((k) => (
                 <button
                   key={k}
@@ -278,84 +309,178 @@ export default function Accounts({
                   }
                 </button>
               ))}
-              <strong className="p-2">
-                Outstanding ·{' '}
-                {money(
-                  list
-                    .filter((r) => r.committed)
-                    .reduce((s, r) => s + r.balance, 0),
-                )}
-              </strong>
             </div>
           )}
-          <div className="flex flex-wrap gap-2 items-center">
-            <input {...bind('search')} placeholder="Search orders or customers" />
-            <select {...bind('type')}>
+
+          <div className="flex flex-wrap gap-2 items-center pt-2">
+            <div className="relative flex-1 min-w-[240px]">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input {...bind('search')} placeholder={receivables ? "Search by order, invoice or customer..." : "Search orders, customer, quotation, or sales person..."} className={control + ' w-full pl-9'} />
+            </div>
+            <select {...bind('type')} className={control}>
               <option value="">All Payment Types</option>
               {types.map((t) => (
                 <option key={t}>{t}</option>
               ))}
             </select>
-            <label>
-              From <input type="date" {...bind('from')} />
+            <label className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
+              From <input type="date" {...bind('from')} className={control} />
             </label>
-            <label>
-              To <input type="date" {...bind('to')} />
+            <label className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
+              To <input type="date" {...bind('to')} className={control} />
             </label>
             {receivables && (
-              <label>
+              <label className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={!!q.late}
                   onChange={(e) => filter({ ...q, late: e.target.checked })}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />{' '}
-                Overdue
+                Overdue only
               </label>
             )}
-            <button className={control} onClick={() => reload((v) => v + 1)}>
-              Refresh
+            <button className={control + ' inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 font-semibold shadow-xs'} onClick={() => reload((v) => v + 1)}>
+              <RefreshCw size={13} /> Refresh
             </button>
           </div>
-          <Table
-            cols={[
-              'Order',
-              'Customer',
-              'Accounts',
-              'Type',
-              'Amount',
-              'Received',
-              'Balance',
-              'Due',
-              'Order date',
-              'Quotation',
-              'Sales person',
-              'Previous',
-              'Invoice',
-              ...(receivables ? ['Customer balance'] : []),
-            ]}
-            rows={list.map((r) => [
-              <button
-                key={r.id}
-                className="font-semibold text-blue-600 underline"
-                onClick={() => selectOrder(r.id)}
-              >
-                {r.id}
-              </button>,
-              r.order['Customer Name'],
-              r.stale ? 'Review required' : r.account.status,
-              r.account.type,
-              money(r.total),
-              money(r.paid),
-              money(r.balance),
-              (r.overdue ? 'Overdue · ' : '') + (r.account.due || '—'),
-              r.order['Order Date'],
-              r.order['Quotation No'],
-              r.order['Sales Person'],
-              money(r.previous),
-              r.account.invoiceId,
-              ...(receivables ? [money(totals.get(r.customerKey || r.id))] : []),
-            ])}
-          />
+
+          {/* Rectangular Record Cards List */}
+          <div className="space-y-3 pt-2">
+            {list.map((r) => {
+              const isOverdue = r.overdue;
+              const paymentStatus = r.paymentStatus || (r.balance === 0 ? 'Paid' : r.paid > 0 ? 'Partially Paid' : 'Pending');
+              const statusColor = receivables ?
+                (r.balance === 0 ? 'border-l-4 border-l-emerald-500' : isOverdue ? 'border-l-4 border-l-rose-500' : 'border-l-4 border-l-amber-500') :
+                '';
+
+              return (
+                <div key={r.id} className={cn("rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:shadow-md transition-all duration-150 space-y-3 dark:border-slate-800 dark:bg-slate-900", statusColor)}>
+                  {/* Row 1 */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400">
+                        <Building2 size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-slate-100 text-sm truncate">{r.order['Customer Name'] || r.customer || '—'}</span>
+                          <button
+                            onClick={() => selectOrder(r.id)}
+                            className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 underline cursor-pointer"
+                          >
+                            {r.id} <ExternalLink size={12} />
+                          </button>
+                          {receivables && r.account.invoiceId && (
+                            <span className="font-mono text-xs text-slate-500">| {r.account.invoiceId}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 mt-1 flex-wrap">
+                          <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                            r.account.status === 'Approved' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800' :
+                            r.account.status === 'On Hold' ? 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800' :
+                            'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:ring-blue-800'
+                          )}>
+                            {r.stale ? 'Review required' : r.account.status}
+                          </span>
+                          {isOverdue && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200 px-2.5 py-0.5 text-[11px] font-semibold dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800">
+                              Overdue {r.account.due ? `(${r.account.due})` : ''}
+                            </span>
+                          )}
+                          {receivables && (
+                            <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                              paymentStatus === 'Paid' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' :
+                              paymentStatus === 'Partially Paid' ? 'bg-amber-50 text-amber-700 ring-amber-200' :
+                              'bg-slate-100 text-slate-700 ring-slate-200'
+                            )}>
+                              {paymentStatus}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                      <div className="text-left sm:text-right">
+                        <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">{receivables ? 'Outstanding Amount' : 'Order Value'}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{money(receivables ? r.balance : r.total)}</p>
+                      </div>
+                      <button
+                        onClick={() => selectOrder(r.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors cursor-pointer"
+                      >
+                        <Eye size={14} /> View Details <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Details grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 pt-1 text-xs text-slate-600 dark:text-slate-300">
+                    <div className="flex items-center gap-2">
+                      <Calendar size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Order Date</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{r.order['Order Date'] || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Layers size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Division</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{r.order['Division'] || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <FileText size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Quotation No</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200 truncate">{r.order['Quotation No'] || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <CreditCard size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Payment Terms</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200">{r.account.type || r.order['Payment Terms'] || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 col-span-2 sm:col-span-1">
+                      <User size={14} className="text-slate-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-wide">Sales Person</p>
+                        <p className="font-medium text-slate-800 dark:text-slate-200 truncate">{r.order['Sales Person'] || '—'}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Additional metadata info */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                    <div className="flex items-center gap-4 flex-wrap">
+                      <span>Received: <strong className="text-slate-800 dark:text-slate-200">{money(r.paid)}</strong></span>
+                      <span>Balance: <strong className="text-slate-800 dark:text-slate-200">{money(r.balance)}</strong></span>
+                      <span>Due: <strong className={cn(isOverdue ? 'text-rose-600 font-bold' : 'text-slate-800 dark:text-slate-200')}>{r.account.due || '—'}</strong></span>
+                      {r.account.invoiceId && <span>Invoice: <strong className="text-blue-600 dark:text-blue-400 font-mono">{r.account.invoiceId}</strong></span>}
+                    </div>
+                    {receivables && (
+                      <div>
+                        Customer Balance: <strong className="text-slate-900 dark:text-slate-100">{money(totals.get(r.customerKey || r.id))}</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {!list.length && (
+              <div className="p-8 text-center text-slate-500">
+                No matching records found.
+              </div>
+            )}
+          </div>
         </section>
       </div>
     );
@@ -457,94 +582,110 @@ export default function Accounts({
       {warning}
 
       <section className={panel}>
-        <div className="flex flex-wrap justify-between items-center gap-2">
-          <h2 className="text-sm font-semibold">
-            {id} · {o['Customer Name']} · Stage: <span className="text-blue-600 font-bold">{r.stage}</span>
-          </h2>
-          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-            a.status === 'Approved' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' :
-            a.status === 'On Hold' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' :
-            'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200'
+        <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <span>Order Details: {id}</span>
+              <span className="text-slate-500 font-normal">· {o['Customer Name']}</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Current Stage: <span className="text-blue-600 dark:text-blue-400 font-bold">{r.stage}</span>
+            </p>
+          </div>
+          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+            a.status === 'Approved' ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300' :
+            a.status === 'On Hold' ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300' :
+            'bg-blue-50 text-blue-700 ring-1 ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300'
           }`}>
             Accounts: {a.status}
           </span>
         </div>
 
-        <Grid
-          values={{
-            Customer: r.customerKey,
-            Contact: r.contact,
-            ...Object.fromEntries(
-              [
-                'Division',
-                'Order Date',
-                'Quotation No',
-                'Sales Person',
-                'Payment Terms',
-                'Terms Of Delivery',
-                'Order Remark',
-              ].map((k) => [k, o[k]]),
-            ),
-          }}
-        />
+        <div className="pt-1">
+          <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-2">Customer & Order Information</h3>
+          <Grid
+            values={{
+              Customer: r.customerKey,
+              Contact: r.contact,
+              ...Object.fromEntries(
+                [
+                  'Division',
+                  'Order Date',
+                  'Quotation No',
+                  'Sales Person',
+                  'Payment Terms',
+                  'Terms Of Delivery',
+                  'Order Remark',
+                ].map((k) => [k, o[k]]),
+              ),
+            }}
+          />
+        </div>
 
-        <Table
-          cols={[
-            'Item',
-            'Part',
-            'Ordered',
-            'Reserved',
-            'Rate',
-            'GST',
-            'Total',
-            'Availability',
-          ]}
-          rows={lines.map((i) => [
-            i.Description,
-            i['Part No'],
-            i['Ordered Qty'],
-            i['Reserved Qty'],
-            money(i['Unit Price']),
-            money(i['GST Amount']),
-            money(i['Total Amount']),
-            i['Item Status'],
-          ])}
-        />
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+          <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-2">Order Line Items</h3>
+          <Table
+            cols={[
+              'Item',
+              'Part',
+              'Ordered',
+              'Reserved',
+              'Rate',
+              'GST',
+              'Total',
+              'Availability',
+            ]}
+            rows={lines.map((i) => [
+              i.Description,
+              i['Part No'],
+              i['Ordered Qty'],
+              i['Reserved Qty'],
+              money(i['Unit Price']),
+              money(i['GST Amount']),
+              money(i['Total Amount']),
+              i['Item Status'],
+            ])}
+          />
+        </div>
       </section>
 
       <section className={panel}>
-        <h2 className="font-semibold text-sm">Financial Summary</h2>
-        {summary}
-        <Grid
-          values={{
-            Amount: money(r.total),
-            Previous: money(r.previous),
-            Overdue: money(r.overdueAmount),
-            Projected: money((r.previous || 0) + r.balance),
-            Remarks: a.remarks,
-            'Hold reason': a.hold,
-          }}
-        />
+        <h2 className="font-bold text-sm text-slate-900 dark:text-slate-100 border-b border-slate-100 dark:border-slate-800 pb-2">Financial Summary</h2>
+        <div className="space-y-3">
+          {summary}
+          <Grid
+            values={{
+              'Order Value (Total)': money(r.total),
+              Previous: money(r.previous),
+              Overdue: money(r.overdueAmount),
+              Projected: money((r.previous || 0) + r.balance),
+              Remarks: a.remarks,
+              'Hold reason': a.hold,
+            }}
+          />
+        </div>
 
         {r.stale && (
-          <p className="p-2 rounded bg-amber-50 text-amber-700 font-semibold border border-amber-200">
+          <p className="p-3 rounded-lg bg-amber-50 text-amber-800 font-semibold border border-amber-200 dark:bg-amber-950/60 dark:text-amber-200">
             ⚠ Order items or quotation amounts changed. Reopen verification before invoicing.
           </p>
         )}
-        {invoice &&
-          r.stage === 'Invoice' &&
-          !a.invoiceId &&
-          !r.stale &&
-          act('invoice', 'Create Invoice')}{' '}
-        {dispatch}{' '}
-        {invoice && a.invoiceId && (
-          <a
-            className="text-blue-600 underline font-semibold"
-            href={'/invoices/' + a.invoiceId}
-          >
-            View invoice →
-          </a>
-        )}
+        <div className="flex flex-wrap gap-2 pt-2">
+          {invoice &&
+            r.stage === 'Invoice' &&
+            !a.invoiceId &&
+            !r.stale &&
+            act('invoice', 'Create Invoice')}
+          {dispatch}
+          {invoice && a.invoiceId && (
+            <a
+              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 underline font-semibold py-1.5"
+              href={'/invoices/' + a.invoiceId}
+            >
+              View invoice →
+            </a>
+          )}
+        </div>
       </section>
 
       {/* Main Accounts Verification Form */}
