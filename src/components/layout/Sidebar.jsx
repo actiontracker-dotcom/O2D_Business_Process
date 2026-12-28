@@ -23,8 +23,8 @@ const ICON_MAP = {
 
 const SECTION_ORDER = [
   { title: 'OTD', modules: ['otd', 'order'] },
-  { title: 'ACCOUNTS', modules: ['accounts','receivables'] },
-  { title: 'FULFILLMENT', modules: ['invoice', 'payment', 'dispatch', 'delivery', 'partialDeliver', 'status'] },
+  { title: 'ACCOUNTS', modules: ['accounts', 'receivables'] },
+  { title: 'FULFILLMENT', modules: ['invoice', 'dispatch', 'delivery', 'partialDeliver', 'status'] },
   { title: 'INVENTORY', modules: ['inventory'] },
   { title: 'ADMINISTRATION', modules: ['admin'] },
 ];

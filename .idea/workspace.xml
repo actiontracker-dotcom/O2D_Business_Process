@@ -6,24 +6,7 @@
   <component name="ChangeListManager">
     <list default="true" id="7eb39be2-50f6-4cd5-b9a1-cc4656a58bf1" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/scripts/accounts-credit-migration.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/scripts/accounts-credit-migration.mjs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/api/accounts/credit-policy/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/accounts/credit-policy/route.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/app/purchase/history/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/purchase/history/page.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/accounts/Accounts.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/accounts/Accounts.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/admin/ImportClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/admin/ImportClient.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/admin/SettingsClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/admin/SettingsClient.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/inventory/EditRecordModal.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/inventory/EditRecordModal.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/orders/TransferReservationModal.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/TransferReservationModal.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/payments/PaymentsPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/payments/PaymentsPageClient.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/accounts/rules.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/accounts/rules.mjs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/accounts/service.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/accounts/service.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsClient.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsClient.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsService.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/googleSheets/sheetConfig.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/googleSheets/sheetConfig.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/inventory/inventoryService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/inventory/inventoryService.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/users/usersService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/users/usersService.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/accounts-http.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/accounts-http.mjs" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/accounts.test.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/accounts.test.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/layout/Sidebar.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/layout/Sidebar.jsx" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
