@@ -14,6 +14,7 @@ async function request(path, body, expected = 200, auth = cookie) {
 }
 const view = async () => (await request('/api/fulfillment?orderId=HTTP-PARTIAL')).orders[0];
 const command = (action, fields = {}, expected = 200) => request('/api/fulfillment', { action, orderId: 'HTTP-PARTIAL', operationId: randomUUID(), ...fields }, expected);
+const rows = name => fixture.db[name].slice(1).map(cells => Object.fromEntries(fixture.db[name][0].map((header, index) => [header, cells[index]])));
 await request('/api/orders/check-stock', {}, 200);
 fixture.db.Inventory[1][2] = 8; // external Tally update
 const refreshed = await request('/api/inventory?partNo=HP0');
@@ -64,7 +65,11 @@ fixture.add('Order_Items', { 'Order ID': 'OM-ORDER', 'Order Item ID': 'OM-2', 'P
 fixture.add('Inventory', { 'Parts No': '0070 6002 15', 'A RAIPUR': 6 });
 fixture.add('Inventory', { 'Parts No': '0070 6002 10', 'A RAIPUR': 0 });
 fixture.add('Material_Requests', { 'Material Request ID': 'OM-MR', 'Order ID': 'OM-ORDER', 'Order Item ID': 'OM-2', 'Part No': '0070 6002 10', 'Required Qty': 2, 'Short Qty': 2, Status: 'Pending' });
+fixture.add('Order_Items', { 'Order ID': 'UNRELATED-1', 'Order Item ID': 'UNRELATED-DUP', 'Part No': 'OTHER-1', 'Ordered Qty': 1 });
+fixture.add('Order_Items', { 'Order ID': 'UNRELATED-2', 'Order Item ID': 'UNRELATED-DUP', 'Part No': 'OTHER-2', 'Ordered Qty': 1 });
+assert.deepEqual((await request('/api/fulfillment?orderId=OM-ORDER')).orders[0].issues, []);
 await request('/api/fulfillment', { action: 'request', orderId: 'OM-ORDER', operationId: randomUUID(), mode: 'Partial', deliveryTermsConfirmed: true, items: [{ id: 'OM-1', qty: 2 }] });
+assert.equal(JSON.parse(rows('Orders').find(row => row['Order ID'] === 'OM-ORDER')['Accounts Approval Scope']).total, 776.44);
 const accountsBatch = (await request('/api/accounts?id=OM-ORDER')).rows[0];
 assert.equal((await request('/api/accounts')).rows.find(row => row.id === 'OM-ORDER').total, 776.44);
 assert.equal(accountsBatch.account.status, 'Pending Verification');
@@ -72,11 +77,18 @@ assert.equal(accountsBatch.total, 776.44);
 assert.deepEqual(accountsBatch.lines.map(line => [line['Part No'], Number(line['Ordered Qty'])]), [['0070 6002 15', 2]]);
 assert.ok(fixture.db.Material_Requests.some(row => row[0] === 'OM-MR'));
 await request('/api/accounts', { action: 'approve', orderId: 'OM-ORDER', operationId: randomUUID(), type: 'Credit Payment', due: '2027-01-10', remarks: 'Approved selected batch' });
+assert.equal(JSON.parse(rows('Orders').find(row => row['Order ID'] === 'OM-ORDER')['Accounts Approval Scope']).status, 'Approved');
 const omInvoice = await request('/api/invoices', { orderId: 'OM-ORDER', operationId: randomUUID() });
 assert.equal(fixture.db.Invoices.find(row => row[0] === omInvoice.invoiceId)[fixture.db.Invoices[0].indexOf('Total Invoice Amount')], 776.44);
+assert.deepEqual(rows('Invoice_Items').filter(row => row['Invoice ID'] === omInvoice.invoiceId).map(row => [row['Order Item ID'], Number(row.Quantity)]), [['OM-1', 2]]);
+const omPayment = await request('/api/accounts', { action: 'record', orderId: 'OM-ORDER', invoiceId: omInvoice.invoiceId, operationId: randomUUID(), amount: 776.44, reference: 'OM-FIRST-BATCH', date: new Date().toISOString().slice(0, 10), mode: 'UPI' });
+await request('/api/accounts', { action: 'verify', orderId: 'OM-ORDER', operationId: randomUUID(), paymentId: omPayment.paymentId });
+assert.equal(rows('Payments').find(row => row['Payment ID'] === omPayment.paymentId)['Payment Status'], 'Verified');
 const omDispatch = await request('/api/dispatch', { orderId: 'OM-ORDER', invoiceId: omInvoice.invoiceId, operationId: randomUUID() });
+assert.deepEqual(rows('Dispatch_Items').filter(row => row['Dispatch ID'] === omDispatch.dispatchId).map(row => [row['Order Item ID'], Number(row['Dispatched Qty'])]), [['OM-1', 2]]);
 assert.equal(fixture.db.Inventory.at(-2)[2], 6, 'O2D does not deduct Tally inventory');
 const omReceipt = await request('/api/delivery', { dispatchId: omDispatch.dispatchId, receivedBy: 'OM', podNumber: 'POD-OM', operationId: randomUUID() });
+assert.deepEqual(rows('Delivery_Items').filter(row => row['Delivery ID'] === omReceipt.deliveryId).map(row => [row['Order Item ID'], Number(row['Delivered Qty'])]), [['OM-1', 2]]);
 const verifiedOm = await fetch(root + '/api/delivery/' + omReceipt.deliveryId, { method: 'PATCH', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ operationId: randomUUID(), updates: { 'Delivery Status': 'Completed' } }) });
 assert.equal(verifiedOm.status, 200, await verifiedOm.text());
 const om = (await request('/api/fulfillment?orderId=OM-ORDER')).orders[0];
@@ -86,9 +98,13 @@ assert.equal(om.materialRequests[0]['Material Request ID'], 'OM-MR');
 assert.equal(om.financial.unbilledAmount, 4302.28);
 fixture.db.Inventory.at(-2)[2] = 4; // Tally records the first dispatch
 fixture.db.Inventory.at(-1)[2] = 2; // Tally records new warehouse material
+fixture.db.Inventory[4][2] = 0; fixture.db.Inventory[5][2] = 0; // Tally records the other fixture order's dispatch
 await request('/api/orders/check-stock', {});
+assert.equal((await request('/api/fulfillment?orderId=OM-ORDER')).orders[0].items[1].eligibleInvoiceQty, 2);
 await request('/api/fulfillment', { action: 'request', orderId: 'OM-ORDER', operationId: randomUUID(), mode: 'Partial', deliveryTermsConfirmed: true, items: [{ id: 'OM-2', qty: 2 }] });
-assert.equal((await request('/api/accounts?id=OM-ORDER')).rows[0].previous, 776.44);
+const secondAccounts = (await request('/api/accounts?id=OM-ORDER')).rows[0];
+assert.equal(secondAccounts.previous, 0, 'verified first-batch payment clears previous outstanding');
+assert.ok(rows('Payments').some(row => row['Payment ID'] === omPayment.paymentId && row['Payment Status'] === 'Verified'));
 await request('/api/accounts', { action: 'approve', orderId: 'OM-ORDER', operationId: randomUUID(), type: 'Credit Payment', due: '2027-01-10', remarks: 'Second batch' });
 const secondOmInvoice = await request('/api/invoices', { orderId: 'OM-ORDER', operationId: randomUUID() });
 assert.equal(fixture.db.Invoices.find(row => row[0] === secondOmInvoice.invoiceId)[fixture.db.Invoices[0].indexOf('Total Invoice Amount')], 4302.28);

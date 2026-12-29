@@ -1,5 +1,6 @@
 import { ID_COLUMNS, ID_PREFIXES, SHEET_NAMES } from './googleSheets/sheetConfig.js';
 import { getRows } from './googleSheets/googleSheetsService.js';
+import { randomUUID } from 'node:crypto';
 
 /**
  * Generates a stable, human-readable unique ID in the project's convention:
@@ -21,6 +22,15 @@ export async function generateId(sheetName, existingIds) {
   const prefix = ID_PREFIXES[sheetName];
   if (!prefix) {
     throw new Error(`No ID prefix is configured for tab "${sheetName}". Its IDs are managed by the sheet itself.`);
+  }
+
+  // Order items can be created by quotation sync, imports, and manual edits in
+  // separate workers. A read-max-write sequence can issue the same ID twice.
+  // Keep the familiar prefix/date while making new line IDs independent of
+  // concurrent sheet reads; existing numeric IDs remain valid.
+  if (sheetName === SHEET_NAMES.ORDER_ITEMS) {
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return `${prefix}-${today}-${randomUUID()}`;
   }
 
   let ids = existingIds;

@@ -30,10 +30,6 @@ export function fulfillmentView(db, orderId) {
   const orders = (db.Orders || []).filter(r => r['Order ID'] === orderId);
   requireCondition(orders.length === 1, 'Unique order required', 404);
   const order = orders[0];
-  for (const [sheet, field] of [['Orders', 'Order ID'], ['Order_Items', 'Order Item ID'], ['Invoices', 'Invoice ID'], ['Invoice_Items', 'Invoice Item ID'], ['Dispatch', 'Dispatch ID'], ['Dispatch_Items', 'Dispatch Item ID'], ['Delivery', 'Delivery ID'], ['Delivery_Items', 'Delivery Item ID'], ['Payments', 'Payment ID']]) {
-    const ids = (db[sheet] || []).map(r => key(r[field])).filter(Boolean);
-    if (new Set(ids).size !== ids.length) issues.push(`${sheet}: duplicate transaction identifiers require reconciliation`);
-  }
   const lines = (db.Order_Items || []).filter(r => r['Order ID'] === orderId);
   const orderMap = byId(lines, 'Order Item ID', issues);
   const invoices = (db.Invoices || []).filter(r => r['Order ID'] === orderId);
@@ -113,6 +109,18 @@ export function fulfillmentView(db, orderId) {
   const validInvoices = invoices.filter(i => !inactive(i['Invoice Status']));
   const payments = (db.Payments || []).filter(p => p['Order ID'] === orderId || invoiceMap.has(p['Invoice ID']));
   byId(payments, 'Payment ID', issues);
+  // A duplicate in another order cannot make this order ambiguous. A collision
+  // involving any linked row still blocks mutations until it is reconciled.
+  for (const [sheet, field, linkedRows] of [['Orders', 'Order ID', orders], ['Order_Items', 'Order Item ID', lines], ['Invoices', 'Invoice ID', invoices], ['Invoice_Items', 'Invoice Item ID', invoiceItems], ['Dispatch', 'Dispatch ID', dispatches], ['Dispatch_Items', 'Dispatch Item ID', dispatchItems], ['Delivery', 'Delivery ID', deliveries], ['Delivery_Items', 'Delivery Item ID', deliveryItems], ['Payments', 'Payment ID', payments]]) {
+    const linkedIds = new Set(linkedRows.map(r => key(r[field])).filter(Boolean));
+    if (!linkedIds.size) continue;
+    const counts = new Map();
+    for (const row of db[sheet] || []) {
+      const id = key(row[field]);
+      if (linkedIds.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    if ([...counts.values()].some(count => count > 1)) issues.push(`${sheet}: duplicate transaction identifiers require reconciliation`);
+  }
   for (const inv of validInvoices) {
     const paid = sum(payments.filter(p => p['Invoice ID'] === inv['Invoice ID'] && verified(p['Payment Status'])), 'Payment Amount');
     if (paid > quantity(inv['Total Invoice Amount'])) issues.push(`Invoice ${inv['Invoice ID']}: overpayment allocation`);

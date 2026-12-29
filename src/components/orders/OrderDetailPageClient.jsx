@@ -220,14 +220,29 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const [selectedItemIds, setSelectedItemIds] = useState(new Set());
   const [partialSelectionActive, setPartialSelectionActive] = useState(false);
   const [showPartialSubmit, setShowPartialSubmit] = useState(false);
-  const startPartialSelection = () => {
-    setSelectedItemIds(new Set());
+  const [partialEligibleIds, setPartialEligibleIds] = useState(new Set());
+  const handlePartialDeliverSubmit = async () => {
+    if (!selectedItemIds.size) return;
     setShowPartialSubmit(false);
-    setPartialSelectionActive(true);
-    document.getElementById('order-items-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActionError('');
+    setActionLoading(true);
+    try {
+      const response = await fetch(`/api/fulfillment?orderId=${encodeURIComponent(orderId)}`, { cache: 'no-store' });
+      const preview = await response.json();
+      if (!response.ok) throw Error(preview.error || 'Could not check available fulfillment quantities');
+      const eligible = new Set((preview.orders?.[0]?.items || []).filter(item => Number(item.eligibleInvoiceQty) > 0).map(item => item.orderItemId));
+      if (Array.from(selectedItemIds).some(id => !eligible.has(id))) throw Error('One or more selected items have no reserved quantity ready for partial delivery. Select only available items.');
+      setPartialEligibleIds(eligible);
+      setPartialSelectionActive(true);
+      setShowPartialSubmit(true);
+      setTimeout(() => document.getElementById('partial-submit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+    } catch (error) { setActionError(error.message); }
+    finally { setActionLoading(false); }
   };
 
   const handleToggleSelectItem = (orderItemId) => {
+    setShowPartialSubmit(false);
+    setPartialSelectionActive(false);
     setSelectedItemIds((prev) => {
       const next = new Set(prev);
       if (next.has(orderItemId)) {
@@ -241,7 +256,9 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
   const handleToggleSelectAllItems = () => {
     if (!items || items.length === 0) return;
-    const allIds = items.filter(i => !partialSelectionActive || (Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0))).map((i) => i.orderItemId).filter(Boolean);
+    setShowPartialSubmit(false);
+    setPartialSelectionActive(false);
+    const allIds = items.filter(i => !partialSelectionActive || partialEligibleIds.has(i.orderItemId)).map((i) => i.orderItemId).filter(Boolean);
     if (selectedItemIds.size >= allIds.length) {
       setSelectedItemIds(new Set());
     } else {
@@ -434,7 +451,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const currentStatus = normalizeLifecycle(order?.orderStatus || '');
   const isCancelled = currentStatus === LIFECYCLE.CANCELLED;
   const isDelivered = currentStatus === LIFECYCLE.DELIVERED || currentStatus === LIFECYCLE.CLOSED;
-  const hasPartialQuantity = items.some(i => Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0));
 
   const hasMaterialShortage =
     Boolean(summary?.hasShortage) ||
@@ -992,12 +1008,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <Plus size={14} /> Add Item
                     </button>
                   )}
-                  {selectedItemIds.size > 0 && partialSelectionActive && !isCancelled && (
-                    <button type="button" onClick={() => { setShowPartialSubmit(true); setTimeout(() => document.getElementById('partial-submit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); }} disabled={actionLoading} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50">
-                      <Package size={14} /> Partial Deliver ({selectedItemIds.size} selected)
-                    </button>
-                  )}
-                  {partialSelectionActive && <button type="button" onClick={() => { setPartialSelectionActive(false); setShowPartialSubmit(false); setSelectedItemIds(new Set()); }} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Cancel selection</button>}
                   {selectedItemIds.size > 0 && !partialSelectionActive && !isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
                     <button
                       type="button"
@@ -1006,6 +1016,11 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-violet-700 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       <Building2 size={14} /> Order to Company ({selectedItemIds.size} selected)
+                    </button>
+                  )}
+                  {selectedItemIds.size > 0 && !isCancelled && !isDelivered && (
+                    <button type="button" onClick={handlePartialDeliverSubmit} disabled={actionLoading} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50">
+                      <Package size={14} /> Partial Deliver ({selectedItemIds.size} selected)
                     </button>
                   )}
                 </div>
@@ -1021,11 +1036,11 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
-                      {!isCancelled && (partialSelectionActive || currentStatus !== LIFECYCLE.MATERIAL_REQUIRED) && (
+                      {!isCancelled && !isDelivered && (
                         <th className="px-2.5 py-2.5 text-center w-8">
                           <input
                             type="checkbox"
-                            checked={selectedItemIds.size > 0 && selectedItemIds.size >= items.filter(i => !partialSelectionActive || (Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0))).length}
+                            checked={selectedItemIds.size > 0 && selectedItemIds.size >= items.filter(i => !partialSelectionActive || partialEligibleIds.has(i.orderItemId)).length}
                             onChange={handleToggleSelectAllItems}
                             className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
                             title="Select all items"
@@ -1053,12 +1068,12 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       const isOrderToCompany = item.itemStatus === 'Order to Company' || item.orderToCompanyStatus === 'Order to Company';
                       return (
                         <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                          {!isCancelled && (partialSelectionActive || currentStatus !== LIFECYCLE.MATERIAL_REQUIRED) && (
+                          {!isCancelled && !isDelivered && (
                             <td className="px-2.5 py-2.5 text-center">
                               <input
                                 type="checkbox"
                                 checked={selectedItemIds.has(item.orderItemId)}
-                                disabled={partialSelectionActive && Number(item.availableQty || 0) <= 0 && Number(item.reservedQty || 0) <= Number(item.invoicedQty || 0)}
+                                disabled={partialSelectionActive && !partialEligibleIds.has(item.orderItemId)}
                                 onChange={() => handleToggleSelectItem(item.orderItemId)}
                                 className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
                               />
@@ -1299,13 +1314,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                           {actionLoading ? <RefreshCw size={14} className="animate-spin" /> : <Building2 size={14} />}
                           {actionLoading ? 'Creating MR...' : 'Create MR & Purchase Order'}
                         </button>
-                        {hasPartialQuantity && (
-                          <button type="button" onClick={startPartialSelection}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
-                          >
-                            <Package size={14} /> Partial Deliver
-                          </button>
-                        )}
                       </>
                     ) : (
                       <>
@@ -1327,13 +1335,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                               <Building2 size={14} /> Order to Company ({materialRequest.mrId})
                             </a>
                           )
-                        )}
-                        {hasMaterialShortage && hasPartialQuantity && (
-                          <button type="button" onClick={startPartialSelection}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
-                          >
-                            <Package size={14} /> Partial Deliver
-                          </button>
                         )}
                         {!hasMaterialShortage && !invoice && summary?.totalRequired>0 && summary.totalReserved>=summary.totalRequired && (
                           <button
@@ -1373,13 +1374,6 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                         >
                           <ClipboardList size={14} /> View MR ({materialRequest.mrId})
                         </a>
-                      )}
-                      {hasPartialQuantity && (
-                        <button type="button" onClick={startPartialSelection}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
-                        >
-                          <Package size={14} /> Partial Deliver
-                        </button>
                       )}
                     </div>
                   </div>

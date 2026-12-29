@@ -6,6 +6,7 @@ import { fulfillmentView } from '../src/lib/fulfillment/model.mjs';
 import { schemaPreview } from '../src/lib/fulfillment/schema.mjs';
 import { TAB_SCHEMAS } from '../src/lib/googleSheets/sheetConfig.js';
 import { computeStockReconciliationPlan } from '../src/lib/orders/reservationService.js';
+import { generateId } from '../src/lib/ids.js';
 
 const user = { sub: 'tester', role: 'Admin', moduleAccess: 'all' };
 const now = '2026-12-28T12:00:00Z';
@@ -46,6 +47,22 @@ function fixture(count = 5, qty = 10, available = 3) {
   }
   return { run, stock, view, bill, pay, dispatch, receive, get db() { return db; } };
 }
+
+test('unrelated duplicate order item IDs do not block this order, linked collisions still block', () => {
+  const f = fixture(2, 2, 1);
+  f.db.Order_Items.push({ ...f.db.Order_Items[0], _index: 100, 'Order ID': 'OTHER-1', 'Order Item ID': 'DUP' });
+  f.db.Order_Items.push({ ...f.db.Order_Items[0], _index: 101, 'Order ID': 'OTHER-2', 'Order Item ID': 'DUP' });
+  assert.equal(f.view().issues.length, 0);
+  f.run('request', { mode: 'Partial', deliveryTermsConfirmed: true, items: [{ id: 'L0', qty: 2 }] });
+  f.db.Order_Items.push({ ...f.db.Order_Items[0], _index: 102, 'Order ID': 'OTHER-3', 'Order Item ID': 'L0' });
+  assert.match(f.view().issues.join('; '), /Order_Items: duplicate transaction identifiers/);
+});
+
+test('concurrent order item creation receives distinct IDs without a sheet sequence read', async () => {
+  const ids = await Promise.all(Array.from({ length: 100 }, () => generateId('Order_Items', [])));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every(id => /^ITEM-\d{8}-[0-9a-f-]{36}$/.test(id)));
+});
 
 test('30 + 20 quantities use one master order, separate approvals/invoices and final verified delivery', () => {
   const f = fixture(); f.stock();

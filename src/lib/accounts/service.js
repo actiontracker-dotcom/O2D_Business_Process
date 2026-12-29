@@ -158,7 +158,7 @@ async function transactAccounts(body, user) {
     const actions = { record: 'payment', verify: 'verifyPayment', reverse: 'cancelPayment' };
     const action = actions[body.action] || body.action;
     check(['payment', 'verifyPayment', 'cancelPayment', 'approve', 'hold', 'reject', 'resume'].includes(action), 'Unsupported scoped Accounts action');
-    return mutateFulfillment({ action, orderId: body.orderId, operationId: body.operationId || crypto.randomUUID(), type: body.type, due: body.due, reason: body.remarks, amount: Number(body.amount), reference: body.reference, date: body.date, mode: body.mode, paymentId: body.paymentId }, user);
+    return mutateFulfillment({ action, orderId: body.orderId, operationId: body.operationId || crypto.randomUUID(), type: body.type, due: body.due, reason: body.remarks, amount: Number(body.amount), reference: body.reference, date: body.date, mode: body.mode, paymentId: body.paymentId, invoiceId: body.invoiceId }, user);
   }
   return stockReservationMutex.runExclusive(async () => {
     const { rows, commit } = await read(true);

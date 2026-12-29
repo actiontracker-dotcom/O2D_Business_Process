@@ -1,0 +1,37 @@
+(node:17464) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/fulfillment/service.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ two independent transaction snapshots cannot both commit; stale batch leaves no partial rows (12.6803ms)
+✔ lost response after successful commit is resolved by Operation ID without duplicate records (33.485ms)
+✔ missing schema and unauthorized users cannot mutate (2.9465ms)
+✔ replenishment updates item summaries in the same batch and the next check writes nothing (3.6101ms)
+✔ fresh Tally quantity must reflect dispatch before FIFO can allocate again (3.1393ms)
+✔ Inventory writes are rejected by generic and inventory services (2.9012ms)
+✔ Inventory page loader and FIFO transaction see external Tally 10 to 8 change (2.6418ms)
+✔ failed forced Inventory refresh never serves an old cached quantity (1.1066ms)
+✔ fresh Inventory read does not join an older in-flight read (8.6869ms)
+✔ selected 776.44 batch enters normal Accounts while 4302.28 remains in MR (55.414ms)
+(node:17680) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/permissions.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ unrelated duplicate order item IDs do not block this order, linked collisions still block (15.6254ms)
+✔ 30 + 20 quantities use one master order, separate approvals/invoices and final verified delivery (39.1953ms)
+✔ full order regression, multiple dispatches, receipt 8 of 10, payment and receipt idempotency (15.5787ms)
+✔ exact duplicate part lines, decimal quantities, rounding and additional charges reconcile (14.0324ms)
+✔ invalid quantities, duplicate lines, unavailable stock, permissions and operation reuse fail closed (3.8747ms)
+✔ cancel invoice releases unused reservation; dispatch reversal restores exactly once; delivery never deducts (4.5804ms)
+✔ legacy ambiguity is reported without inventing quantities or modifying data (1.397ms)
+✔ schema gate detects missing and duplicate headers and supports all 16 required tables (1.3387ms)
+✔ managed stock protects commitments, preserves manual allocations and is idempotent after partial dispatch (7.4082ms)
+✔ manual release preserves invoiced stock, and held scopes can resume without losing advances (5.0021ms)
+✔ different UOM lines must each be delivered; dashboard keeps partial orders active (15.0317ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6178.1409

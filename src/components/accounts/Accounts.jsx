@@ -111,7 +111,10 @@ export default function Accounts({
     setError('');
     try {
       const payload = payloadOverride || { ...form, orderId: id, action, paymentId };
-      if (data?.rows[0]?.scoped) payload.operationId = crypto.randomUUID();
+      if (data?.rows[0]?.scoped) {
+        payload.operationId = crypto.randomUUID();
+        if (action === 'record') payload.invoiceId = data.rows[0].account.invoiceId || '';
+      }
       const res = await fetch(
         action === 'invoice' ? '/api/invoices' : '/api/accounts',
         {

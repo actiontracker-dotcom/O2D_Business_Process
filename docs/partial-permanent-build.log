@@ -1,0 +1,22 @@
+
+> inventory-stock-management@1.0.0 build
+> next build
+
+  ▲ Next.js 14.2.35
+  - Environments: .env.local
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully
+   Linting and checking validity of types ...
+   Collecting page data ...
+unhandledRejection Error [PageNotFoundError]: Cannot find module for page: /_document
+    at getPagePath (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:94:15)
+    at requirePage (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:99:22)
+    at C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:72:65
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Promise.all (index 0)
+    at async loadComponentsImpl (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:71:33)
+    at async Object.getDefinedNamedExports (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\build\utils.js:1291:24) {
+  type: 'PageNotFoundError',
+  code: 'ENOENT'
+}
