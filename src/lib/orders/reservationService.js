@@ -94,9 +94,11 @@ export function computeStockReconciliationPlan({
   const physicalStockMap = new Map();
   const displayPartMap = new Map();
 
+const normalizePartKey = (p) => String(p || '').replace(/\s+/g, '').toLowerCase();
+
   for (const record of inventoryRecords) {
     if (record.hasPartNo) {
-      const key = String(record.partNo).trim().toLowerCase();
+      const key = normalizePartKey(record.partNo);
       if (!physicalStockMap.has(key)) {
         physicalStockMap.set(key, Math.max(0, parseNumberOrZero(record.calc?.totalQty)));
         displayPartMap.set(key, String(record.partNo).trim());
@@ -194,22 +196,23 @@ export function computeStockReconciliationPlan({
     if (isStockCheckProtected(ord.status) && ord.status !== LIFECYCLE.WON && !ord['Fulfillment Mode']) {
       const items = itemsByOrder.get(ord.orderId) || [];
       for (const item of items) {
-        const partNo = parseText(item['Part No'] || item['part no']).trim().toLowerCase();
-        if (!partNo) continue;
+        const partNo = parseText(item['Part No'] || item['part no']);
+        const partNoKey = normalizePartKey(partNo);
+        if (!partNoKey) continue;
         const reqQty = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
-        const resQty = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']) || reqQty;
-        const currentUnreserved = remainingStockMap.get(partNo) || 0;
-        remainingStockMap.set(partNo, Math.max(0, currentUnreserved - Math.max(0,resQty - parseNumberOrZero(item['Dispatched Qty']))));
+        const resQty = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']);
+        const currentUnreserved = remainingStockMap.get(partNoKey) || 0;
+        remainingStockMap.set(partNoKey, Math.max(0, currentUnreserved - Math.max(0, resQty - parseNumberOrZero(item['Dispatched Qty']))));
       }
     }
   }
 
   // Pass 2: Honor persistent Manual Reservation Overrides
-  const preInvoiceOrders = activeOrders.filter((ord) => !!ord['Fulfillment Mode'] || !isStockCheckProtected(ord.status) || ord.status === LIFECYCLE.WON);
+  const preInvoiceOrders = activeOrders.filter((ord) => !!ord['Fulfillment Mode'] || !isStockCheckProtected(ord.status) || ord.status === LIFECYCLE.WON || (itemsByOrder.get(ord.orderId) || []).some(i => parseNumberOrZero(i['Ordered Qty'] || i['ordered qty']) > parseNumberOrZero(i['Dispatched Qty'] || i['dispatched qty'])));
   const committedAllocations = new Map();
   for (const ord of preInvoiceOrders.filter(o => o['Fulfillment Mode'])) {
     for (const item of itemsByOrder.get(ord.orderId) || []) {
-      const part = parseText(item['Part No']).toLowerCase();
+      const part = normalizePartKey(item['Part No']);
       const committed = Math.max(0, parseNumberOrZero(item['Invoiced Qty']) - parseNumberOrZero(item['Dispatched Qty']));
       const available = remainingStockMap.get(part) || 0;
       if (committed > available) throw new Error(`Committed stock shortage for ${item['Order Item ID']}; reconcile inventory before allocation.`);
@@ -223,14 +226,14 @@ export function computeStockReconciliationPlan({
     const items = itemsByOrder.get(ord.orderId) || [];
     for (const item of items) {
       const itemId = parseText(item['Order Item ID'] || item['order item id']);
-      const partNo = parseText(item['Part No'] || item['part no']).trim().toLowerCase();
+      const partNoKey = normalizePartKey(item['Part No'] || item['part no']);
       const manualQty = parseNumberOrZero(item['Manual Reserved Qty'] || item['manual reserved qty']);
-      if (itemId && partNo && manualQty > 0) {
+      if (itemId && partNoKey && manualQty > 0) {
         const reqQty = ord['Fulfillment Mode'] ? Math.max(0, parseNumberOrZero(item['Ordered Qty']) - parseNumberOrZero(item['Dispatched Qty']) - (committedAllocations.get(itemId) || 0)) : parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
-        const currentUnreserved = remainingStockMap.get(partNo) || 0;
+        const currentUnreserved = remainingStockMap.get(partNoKey) || 0;
         const lockQty = Math.min(reqQty, Math.min(manualQty, currentUnreserved));
         manualAllocations.set(itemId, lockQty);
-        remainingStockMap.set(partNo, Math.max(0, currentUnreserved - lockQty));
+        remainingStockMap.set(partNoKey, Math.max(0, currentUnreserved - lockQty));
       }
     }
   }
@@ -256,12 +259,12 @@ export function computeStockReconciliationPlan({
     for (const item of items) {
       const itemId = parseText(item['Order Item ID'] || item['order item id']);
       const partNoOriginal = parseText(item['Part No'] || item['part no']);
-      const partNo = partNoOriginal.trim().toLowerCase();
+      const partNoKey = normalizePartKey(partNoOriginal);
       const description = parseText(item['Description'] || item['description']);
       const requiredQty = ord['Fulfillment Mode'] ? Math.max(0, parseNumberOrZero(item['Ordered Qty']) - parseNumberOrZero(item['Dispatched Qty'])) : parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
 
       const manualLock = (manualAllocations.get(itemId) || 0) + (committedAllocations.get(itemId) || 0);
-      const currentUnreserved = partNo ? (remainingStockMap.get(partNo) || 0) : 0;
+      const currentUnreserved = partNoKey ? (remainingStockMap.get(partNoKey) || 0) : 0;
 
       const neededBeyondManual = Math.max(requiredQty - manualLock, 0);
       const fifoAllocated = Math.min(neededBeyondManual, currentUnreserved);
@@ -269,8 +272,8 @@ export function computeStockReconciliationPlan({
       const reservedQty = manualLock + fifoAllocated;
       const shortQty = Math.max(requiredQty - reservedQty, 0);
 
-      if (partNo) {
-        remainingStockMap.set(partNo, Math.max(0, currentUnreserved - fifoAllocated));
+      if (partNoKey) {
+        remainingStockMap.set(partNoKey, Math.max(0, currentUnreserved - fifoAllocated));
       }
 
       const existingStatus = parseText(item['Item Status'] || item['item status']);
@@ -278,17 +281,17 @@ export function computeStockReconciliationPlan({
 
       const arrangement = (mrsByOrder.get(ord.orderId) || []).map(mr => parseJsonSafe(mr.row['Item Arrangement Data'])[itemId]).filter(Boolean);
       const arrangedQty = Math.min(shortQty, Math.max(0, ...arrangement.map(a => parseNumberOrZero(a.arrangedQty))));
-      const isOrderToCompanyItem = ord['Fulfillment Mode'] ? arrangedQty >= shortQty && shortQty > 0 : existingStatus === 'Order to Company' || existingOtcStatus === 'Order to Company';
+      const isOrderToCompanyItem = shortQty > 0 && arrangedQty > 0 && (arrangedQty >= shortQty || existingStatus === 'Order to Company' || existingOtcStatus === 'Order to Company');
 
       let fulfillmentType = '';
       let itemStatus = '';
-      let otcStatus = existingOtcStatus;
+      let otcStatus = isOrderToCompanyItem ? 'Order to Company' : (arrangedQty > 0 ? 'Partially Arranged' : '');
 
       if (shortQty === 0) {
         fulfillmentType = 'Full Stock';
         itemStatus = 'Ready';
         otcStatus = '';
-      } else if (isOrderToCompanyItem || (!ord['Fulfillment Mode'] && ord.status === LIFECYCLE.ORDER_TO_COMPANY)) {
+      } else if (isOrderToCompanyItem) {
         fulfillmentType = reservedQty > 0 ? 'Partial Stock' : 'Material Required';
         itemStatus = 'Order to Company';
         otcStatus = 'Order to Company';
@@ -308,7 +311,7 @@ export function computeStockReconciliationPlan({
       evaluatedItems.push({
         itemId,
         partNo: partNoOriginal,
-        partNoKey: partNo,
+        partNoKey,
         description,
         requiredQty,
         availableQty,

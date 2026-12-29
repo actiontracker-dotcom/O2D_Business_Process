@@ -1009,17 +1009,10 @@ export async function updateMaterialRequest(targetMrId, updates, user = 'System'
           const itemKey = item.orderItemId || item.partNo;
           const arrData = submittedArrangements[itemKey] || submittedArrangements[item.orderItemId] || submittedArrangements[item.partNo];
 
-          // Explicit item arrangement submitted in form
+          // Explicit item arrangement submitted in form with arrangedQty > 0
           if (arrData) {
             const arrQty = parseNumberOrZero(arrData.arrangedQty);
-            if (arrQty > 0 || arrData.arranged === true || (parseText(arrData.remark) !== '' && parseText(arrData.remark) !== '—')) {
-              return true;
-            }
-          }
-
-          // If PO Number / Vendor Name / Procurement details submitted and item has shortage
-          if (hasProcurementDetails && (item.shortQty > 0 || item.itemStatus === 'Material Required')) {
-            if (!updates.itemArrangements || Object.keys(updates.itemArrangements).length === 0) {
+            if (arrQty > 0) {
               return true;
             }
           }

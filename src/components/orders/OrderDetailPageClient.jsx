@@ -230,8 +230,25 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       const response = await fetch(`/api/fulfillment?orderId=${encodeURIComponent(orderId)}`, { cache: 'no-store' });
       const preview = await response.json();
       if (!response.ok) throw Error(preview.error || 'Could not check available fulfillment quantities');
-      const eligible = new Set((preview.orders?.[0]?.items || []).filter(item => Number(item.eligibleInvoiceQty) > 0).map(item => item.orderItemId));
-      if (Array.from(selectedItemIds).some(id => !eligible.has(id))) throw Error('One or more selected items have no reserved quantity ready for partial delivery. Select only available items.');
+
+      const eligibleItems = (preview.orders?.[0]?.items || []);
+      const eligible = new Set(eligibleItems.filter(item => Number(item.eligibleInvoiceQty) > 0).map(item => item.orderItemId));
+
+      for (const id of selectedItemIds) {
+        const itemInfo = items.find(i => i.orderItemId === id);
+        const partName = itemInfo ? itemInfo.partNo : id;
+        const reqQty = itemInfo ? (itemInfo.orderedQty || itemInfo.requiredQty || 1) : 1;
+        if ((itemInfo?.deliveredQty || 0) >= reqQty) {
+          throw Error(`Part "${partName}" has already been fully delivered (${itemInfo.deliveredQty}/${reqQty}). Select only unbilled available items.`);
+        }
+        if ((itemInfo?.invoicedQty || 0) >= reqQty) {
+          throw Error(`Part "${partName}" has already been invoiced (${itemInfo.invoicedQty}/${reqQty}). Select only unbilled available items.`);
+        }
+        if (!eligible.has(id)) {
+          throw Error(`Part "${partName}" has no reserved quantity ready for partial delivery. Select only available items.`);
+        }
+      }
+
       setPartialEligibleIds(eligible);
       setPartialSelectionActive(true);
       setShowPartialSubmit(true);
@@ -258,8 +275,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     if (!items || items.length === 0) return;
     setShowPartialSubmit(false);
     setPartialSelectionActive(false);
-    const allIds = items.filter(i => !partialSelectionActive || partialEligibleIds.has(i.orderItemId)).map((i) => i.orderItemId).filter(Boolean);
-    if (selectedItemIds.size >= allIds.length) {
+    const allIds = items.filter(i => {
+      const reqQty = i.orderedQty || i.requiredQty || 1;
+      const isFullyFulfilled = (i.invoicedQty || 0) >= reqQty || (i.deliveredQty || 0) >= reqQty;
+      return !isFullyFulfilled && (!partialSelectionActive || partialEligibleIds.has(i.orderItemId));
+    }).map((i) => i.orderItemId).filter(Boolean);
+
+    if (selectedItemIds.size >= allIds.length && allIds.length > 0) {
       setSelectedItemIds(new Set());
     } else {
       setSelectedItemIds(new Set(allIds));
@@ -1066,6 +1088,12 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     {items.map((item) => {
                       const hasHistory = (item.invoicedQty || 0) > 0 || (item.dispatchedQty || 0) > 0 || (item.deliveredQty || 0) > 0;
                       const isOrderToCompany = item.itemStatus === 'Order to Company' || item.orderToCompanyStatus === 'Order to Company';
+                      const reqQty = item.orderedQty || item.requiredQty || 1;
+                      const isItemDelivered = (item.deliveredQty || 0) >= reqQty;
+                      const isItemDispatched = (item.dispatchedQty || 0) >= reqQty;
+                      const isItemInvoiced = (item.invoicedQty || 0) >= reqQty;
+                      const isFullyFulfilled = isItemInvoiced || isItemDelivered;
+
                       return (
                         <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
                           {!isCancelled && !isDelivered && (
@@ -1073,9 +1101,10 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                               <input
                                 type="checkbox"
                                 checked={selectedItemIds.has(item.orderItemId)}
-                                disabled={partialSelectionActive && !partialEligibleIds.has(item.orderItemId)}
+                                disabled={isFullyFulfilled || (partialSelectionActive && !partialEligibleIds.has(item.orderItemId))}
+                                title={isItemDelivered ? 'Item already delivered' : isItemInvoiced ? 'Item already invoiced' : ''}
                                 onChange={() => handleToggleSelectItem(item.orderItemId)}
-                                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
+                                className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed dark:border-slate-700 dark:bg-slate-900"
                               />
                             </td>
                           )}
@@ -1089,7 +1118,19 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                           <td className="px-3 py-2.5 text-left font-medium text-teal-700 dark:text-teal-400">{item.deliveredQty || 0}</td>
                           <td className="px-3 py-2.5 whitespace-nowrap">
                             <div className="flex flex-col gap-1">
-                              {isOrderToCompany ? (
+                              {isItemDelivered ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700 ring-1 ring-inset ring-teal-200 dark:bg-teal-950 dark:text-teal-300">
+                                  <CheckCircle2 size={10} /> Delivered ({item.deliveredQty}/{reqQty})
+                                </span>
+                              ) : isItemDispatched ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200 dark:bg-indigo-950 dark:text-indigo-300">
+                                  <CheckCircle2 size={10} /> Dispatched ({item.dispatchedQty}/{reqQty})
+                                </span>
+                              ) : isItemInvoiced ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950 dark:text-blue-300">
+                                  <CheckCircle2 size={10} /> Invoiced ({item.invoicedQty}/{reqQty})
+                                </span>
+                              ) : isOrderToCompany ? (
                                 <span
                                   title={item.orderToCompanyDate ? `Submitted: ${item.orderToCompanyDate}` : 'Submitted to Company'}
                                   className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950 dark:text-amber-300"

@@ -43,7 +43,9 @@ export function stockOperations(db, headers, inventorySheet, user, now = new Dat
   const inventoryRecords = current[inventorySheet].map(row => {
     const raw = mapRowToRecord(headers[inventorySheet].map(k => row[k]), buildHeaderIndex(headers[inventorySheet]));
     const partNo = raw.partNo || raw.partNoAlt;
-    return { partNo, hasPartNo: !!partNo, calc: calculateInventoryFields(raw) };
+    const cleanKey = String(partNo || '').replace(/\s+/g, '').toLowerCase();
+    const isPending = pending.has(cleanKey) || pending.has(String(partNo || '').trim().toLowerCase());
+    return { partNo, hasPartNo: !!partNo && !isPending, calc: isPending ? { totalQty: 0 } : calculateInventoryFields(raw) };
   });
   const plan = computeStockReconciliationPlan({ inventoryRecords, orderRows: current.Orders.map(o => ({ ...o, __rowIndex: o._index - 1 })), itemRows: current.Order_Items.map(i => ({ ...i, __rowIndex: i._index - 1 })), mrRows: current.Material_Requests.map(i => ({ ...i, __rowIndex: i._index - 1 })), previousSnapshot, nowIso: now, user });
   const ops = derived.filter(op => Object.entries(op.values).some(([k, v]) => !['Last Fulfillment Update', 'Updated Date', 'Updated By'].includes(k) && db[op.sheet].find(r => r._index === op.index)?.[k] !== v));

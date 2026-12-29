@@ -119,7 +119,11 @@ export function fulfillmentView(db, orderId) {
       const id = key(row[field]);
       if (linkedIds.has(id)) counts.set(id, (counts.get(id) || 0) + 1);
     }
-    if ([...counts.values()].some(count => count > 1)) issues.push(`${sheet}: duplicate transaction identifiers require reconciliation`);
+    const dupes = [...counts.entries()].filter(([_, count]) => count > 1);
+    if (dupes.length > 0) {
+      const details = dupes.map(([id, c]) => `${id} (${c} rows)`).join(', ');
+      issues.push(`${sheet}: duplicate transaction identifiers require reconciliation [${details}]`);
+    }
   }
   for (const inv of validInvoices) {
     const paid = sum(payments.filter(p => p['Invoice ID'] === inv['Invoice ID'] && verified(p['Payment Status'])), 'Payment Amount');

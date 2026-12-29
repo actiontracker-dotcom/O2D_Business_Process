@@ -76,7 +76,7 @@ export function planFulfillment(db, body, user, { now = new Date().toISOString()
       return { row, qty, values };
     });
     const lineTotal = sum(view.items, 'Total Amount');
-    check(lineTotal > 0 && lineTotal <= view.financial.originalAmount, 'Reconcile original line amounts and order charges');
+    check(lineTotal > 0 && money(lineTotal) <= money(view.financial.originalAmount), 'Reconcile original line amounts and order charges');
     const extra = money(view.financial.originalAmount - lineTotal);
     const already = sum(active(view.invoices, 'Invoice Status'), 'Other Amount');
     const progress = view.items.reduce((total, i) => total + n(i['Total Amount']) * i.invoicedQty / i.orderedQty, 0) + rows.reduce((t, i) => t + n(i.row['Total Amount']) * i.qty / i.row.orderedQty, 0);
