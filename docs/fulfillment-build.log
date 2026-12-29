@@ -1,0 +1,138 @@
+
+> inventory-stock-management@1.0.0 build
+> next build
+
+  ▲ Next.js 14.2.35
+  - Environments: .env.local
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/51) ...
+   Generating static pages (12/51) 
+   Generating static pages (25/51) 
+   Generating static pages (38/51) 
+ ✓ Generating static pages (51/51)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                    Size     First Load JS
+┌ ○ /                                          152 B          87.8 kB
+├ ○ /_not-found                                880 B          88.6 kB
+├ ○ /accounts                                  952 B           129 kB
+├ ○ /admin/activity-logs                       2.82 kB         118 kB
+├ ○ /admin/export                              1.21 kB         117 kB
+├ ○ /admin/import                              2.69 kB         118 kB
+├ ○ /admin/settings                            1.49 kB         117 kB
+├ ○ /admin/users                               3.95 kB         119 kB
+├ ○ /all-orders                                152 B          87.8 kB
+├ ƒ /api/accounts                              0 B                0 B
+├ ƒ /api/accounts/credit-policy                0 B                0 B
+├ ƒ /api/activity-logs                         0 B                0 B
+├ ƒ /api/admin/test-email                      0 B                0 B
+├ ƒ /api/admin/users                           0 B                0 B
+├ ƒ /api/admin/users/[userId]                  0 B                0 B
+├ ƒ /api/auth/login                            0 B                0 B
+├ ƒ /api/auth/logout                           0 B                0 B
+├ ƒ /api/auth/session                          0 B                0 B
+├ ƒ /api/cron/process-email-notifications      0 B                0 B
+├ ƒ /api/cron/recheck-stock                    0 B                0 B
+├ ƒ /api/delivery                              0 B                0 B
+├ ƒ /api/delivery/[deliveryId]                 0 B                0 B
+├ ƒ /api/dispatch                              0 B                0 B
+├ ƒ /api/dispatch/[dispatchId]                 0 B                0 B
+├ ƒ /api/fulfillment                           0 B                0 B
+├ ƒ /api/inventory                             0 B                0 B
+├ ƒ /api/inventory/[partNo]                    0 B                0 B
+├ ƒ /api/inventory/export                      0 B                0 B
+├ ƒ /api/inventory/groups                      0 B                0 B
+├ ƒ /api/inventory/import                      0 B                0 B
+├ ƒ /api/inventory/locations                   0 B                0 B
+├ ƒ /api/inventory/low-stock                   0 B                0 B
+├ ƒ /api/inventory/need-to-order               0 B                0 B
+├ ƒ /api/inventory/out-of-stock                0 B                0 B
+├ ƒ /api/inventory/pending-orders              0 B                0 B
+├ ƒ /api/inventory/refresh                     0 B                0 B
+├ ƒ /api/inventory/stats                       0 B                0 B
+├ ƒ /api/invoices                              0 B                0 B
+├ ƒ /api/invoices/[invoiceId]                  0 B                0 B
+├ ƒ /api/invoices/[invoiceId]/items            0 B                0 B
+├ ƒ /api/invoices/[invoiceId]/items/[itemId]   0 B                0 B
+├ ƒ /api/invoices/[invoiceId]/send-to-payment  0 B                0 B
+├ ƒ /api/material-requests                     0 B                0 B
+├ ƒ /api/material-requests/[mrId]              0 B                0 B
+├ ƒ /api/orders                                0 B                0 B
+├ ƒ /api/orders/[orderId]                      0 B                0 B
+├ ƒ /api/orders/[orderId]/check-stock          0 B                0 B
+├ ƒ /api/orders/[orderId]/close                0 B                0 B
+├ ƒ /api/orders/[orderId]/items                0 B                0 B
+├ ƒ /api/orders/[orderId]/items/[itemId]       0 B                0 B
+├ ƒ /api/orders/[orderId]/order-to-company     0 B                0 B
+├ ƒ /api/orders/[orderId]/recheck-stock        0 B                0 B
+├ ƒ /api/orders/[orderId]/timeline             0 B                0 B
+├ ƒ /api/orders/check-stock                    0 B                0 B
+├ ƒ /api/orders/sync                           0 B                0 B
+├ ƒ /api/orders/transfer-reservation           0 B                0 B
+├ ƒ /api/otd-dashboard                         0 B                0 B
+├ ƒ /api/partial-deliver                       0 B                0 B
+├ ƒ /api/partial-deliver/[orderId]             0 B                0 B
+├ ƒ /api/payments                              0 B                0 B
+├ ƒ /api/payments/[paymentId]                  0 B                0 B
+├ ƒ /api/payments/[paymentId]/cancel           0 B                0 B
+├ ƒ /api/payments/[paymentId]/verify           0 B                0 B
+├ ƒ /api/sync/quotations                       0 B                0 B
+├ ○ /dashboard                                 163 B           232 kB
+├ ○ /delivery                                  4.31 kB         130 kB
+├ ƒ /delivery/[deliveryId]                     6.21 kB         125 kB
+├ ○ /dispatch                                  4.28 kB         130 kB
+├ ƒ /dispatch/[dispatchId]                     6.01 kB         125 kB
+├ ○ /inventory                                 228 B           131 kB
+├ ƒ /inventory/[partNo]                        3.73 kB         123 kB
+├ ○ /inventory/dashboard                       14.5 kB         227 kB
+├ ○ /inventory/in-stock                        227 B           131 kB
+├ ○ /inventory/low-stock                       228 B           131 kB
+├ ○ /inventory/need-to-order                   154 B           119 kB
+├ ○ /inventory/out-of-stock                    228 B           131 kB
+├ ○ /invoices                                  4.81 kB         139 kB
+├ ƒ /invoices/[invoiceId]                      4.75 kB         277 kB
+├ ƒ /locations/[locationCode]                  1.76 kB         133 kB
+├ ○ /login                                     4.92 kB        95.5 kB
+├ ○ /masters/groups                            2.43 kB         118 kB
+├ ○ /masters/hsn                               2.43 kB         118 kB
+├ ○ /masters/locations                         1.98 kB         117 kB
+├ ○ /masters/subgroups                         2.43 kB         118 kB
+├ ○ /no-access                                 2.61 kB        99.8 kB
+├ ○ /orders                                    9.64 kB         139 kB
+├ ƒ /orders/[orderId]                          224 B           291 kB
+├ ○ /orders/all                                152 B          87.8 kB
+├ ƒ /orders/all/[orderId]                      218 B           286 kB
+├ ○ /orders/material-requests                  3.33 kB         125 kB
+├ ƒ /orders/material-requests/[mrId]           7.87 kB         127 kB
+├ ○ /orders/status                             6.84 kB         125 kB
+├ ○ /otd-dashboard                             163 B           232 kB
+├ ○ /partial-deliver                           4.12 kB         130 kB
+├ ƒ /partial-deliver/[orderId]                 6.2 kB          126 kB
+├ ○ /payments                                  9.39 kB         135 kB
+├ ƒ /payments/[paymentId]                      6.1 kB          125 kB
+├ ○ /purchase/history                          186 B           116 kB
+├ ○ /purchase/pending-orders                   228 B           131 kB
+├ ○ /purchase/reorder                          154 B           119 kB
+├ ○ /receivables                               952 B           129 kB
+├ ○ /reports/aging                             2.16 kB         118 kB
+├ ○ /reports/group                             1.9 kB          117 kB
+├ ○ /reports/hsn                               2.49 kB         118 kB
+├ ○ /reports/location                          1.95 kB         117 kB
+├ ○ /reports/stock                             228 B           131 kB
+└ ○ /reports/value                             228 B           131 kB
++ First Load JS shared by all                  87.7 kB
+  ├ chunks/2117-d30d74eee94e27ad.js            31.9 kB
+  ├ chunks/fd9d1056-090dbd75ccc859d6.js        53.6 kB
+  └ other shared chunks (total)                2.14 kB
+
+
+ƒ Middleware                                   27.2 kB
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

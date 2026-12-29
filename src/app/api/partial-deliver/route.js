@@ -26,7 +26,7 @@ export async function GET(request) {
 
     // Load all orders
     const [all,engine] = await Promise.all([getOrders({status:'all'}),getFinancialSummaryEngine()]);
-    const allOrders = all.filter(o=>['Dispatch','Delivery','Partially Delivered'].includes(o.orderStatus));
+    const allOrders = all.filter(o=>o.fulfillmentMode || ['Dispatch','Delivery','Partially Delivered'].includes(o.orderStatus));
 
     // Calculate partial delivery summaries
     const summaries = await Promise.all(
@@ -41,7 +41,7 @@ export async function GET(request) {
 
     // Filter orders that have partial deliveries (delivered > 0 AND pending > 0 OR orderStatus === 'Partially Delivered')
     const partialDeliverOrders = summaries.filter(({ order, summary }) => {
-      const isPartiallyDelivered =
+      const isPartiallyDelivered = !!order.fulfillmentMode ||
         order.orderStatus === 'Partially Delivered' ||
         (summary.totalDelivered > 0 && summary.totalPendingDelivery > 0) ||
         (summary.totalDispatched > 0 && summary.totalPendingDelivery > 0);

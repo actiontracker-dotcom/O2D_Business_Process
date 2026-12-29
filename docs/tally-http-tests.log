@@ -1,0 +1,56 @@
+/api/orders/check-stock  200 124 ms
+/api/inventory?partNo=HP0  200 84 ms
+/api/orders/check-stock  200 28 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 41 ms
+/api/orders/check-stock  200 24 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 22 ms
+/api/fulfillment request 200 39 ms
+/api/fulfillment payment 200 36 ms
+/api/fulfillment verifyPayment 200 31 ms
+/api/fulfillment payment 200 27 ms
+/api/fulfillment verifyPayment 200 24 ms
+/api/fulfillment approve 200 25 ms
+/api/fulfillment invoice 200 26 ms
+/api/fulfillment invoice 200 20 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 19 ms
+/api/fulfillment dispatch 200 26 ms
+/api/orders/check-stock  200 19 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 19 ms
+/api/fulfillment receipt 200 25 ms
+/api/fulfillment verifyReceipt 200 24 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 19 ms
+/api/orders/check-stock  200 21 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 18 ms
+/api/fulfillment request 200 24 ms
+/api/fulfillment payment 200 23 ms
+/api/fulfillment verifyPayment 200 20 ms
+/api/fulfillment approve 200 21 ms
+/api/fulfillment invoice 200 24 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 18 ms
+/api/fulfillment dispatch 200 22 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 18 ms
+/api/fulfillment receipt 200 20 ms
+/api/fulfillment verifyReceipt 200 28 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 15 ms
+/api/orders  200 34 ms
+/api/accounts  200 27 ms
+/api/partial-deliver  200 75 ms
+/api/fulfillment  200 13 ms
+/api/invoices  200 28 ms
+/api/dispatch  200 24 ms
+/api/delivery  200 20 ms
+/api/payments  200 34 ms
+/api/fulfillment  401 26 ms
+Route rendered /orders
+Route rendered /accounts
+Route rendered /receivables
+Route rendered /invoices
+Route rendered /payments
+Route rendered /dispatch
+Route rendered /delivery
+Route rendered /partial-deliver
+Route rendered /orders/status
+Route rendered /inventory
+Route rendered /otd-dashboard
+Route rendered /admin/users
+HTTP full partial cycle, read-only GETs and route regression PASSED

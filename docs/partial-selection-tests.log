@@ -1,0 +1,22 @@
+(node:18100) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/fulfillment/service.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ two independent transaction snapshots cannot both commit; stale batch leaves no partial rows (47.9117ms)
+✔ lost response after successful commit is resolved by Operation ID without duplicate records (89.4254ms)
+✔ missing schema and unauthorized users cannot mutate (5.9154ms)
+✔ replenishment updates item summaries in the same batch and the next check writes nothing (8.8019ms)
+✔ fresh Tally quantity must reflect dispatch before FIFO can allocate again (11.929ms)
+✔ Inventory writes are rejected by generic and inventory services (6.4006ms)
+✔ Inventory page loader and FIFO transaction see external Tally 10 to 8 change (6.6999ms)
+✔ failed forced Inventory refresh never serves an old cached quantity (3.2987ms)
+✔ fresh Inventory read does not join an older in-flight read (24.651ms)
+✔ selected 776.44 batch enters normal Accounts while 4302.28 remains in MR (196.1197ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 16499.3071

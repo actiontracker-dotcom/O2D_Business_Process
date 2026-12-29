@@ -27,6 +27,8 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [showCompleteDispatchModal, setShowCompleteDispatchModal] = useState(false);
+  const [receiptForm, setReceiptForm] = useState({ receivedBy: '', podNumber: '' });
+  const [receiptQuantities, setReceiptQuantities] = useState({});
   const [dispatchForm, setDispatchForm] = useState({
     transporter: '',
     vehicleNumber: '',
@@ -211,7 +213,7 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
             </button>
           )}
 
-          {showMoveToDeliveryBtn && (
+          {showMoveToDeliveryBtn && !dispatchId?.startsWith('FD-') && (
             <button
               type="button"
               onClick={handleMoveToDeliverySubmit}
@@ -229,6 +231,23 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
           )}
         </div>
       </div>
+
+      {dispatchId?.startsWith('FD-') && isDispatchCompleted && <section className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+        {items.map(item => <label key={item.dispatchItemId} className="flex items-center gap-2">{item.partNo}<input type="number" min="0" max={item.dispatchedQty} step="1" className="w-20 rounded border p-1" value={receiptQuantities[item.dispatchItemId] ?? item.dispatchedQty} onChange={event => setReceiptQuantities(values => ({ ...values, [item.dispatchItemId]: event.target.value }))} /></label>)}
+        <label>Received by<input className="ml-2 rounded border p-1" value={receiptForm.receivedBy} onChange={event => setReceiptForm(form => ({ ...form, receivedBy: event.target.value }))} /></label>
+        <label>POD number<input className="ml-2 rounded border p-1" value={receiptForm.podNumber} onChange={event => setReceiptForm(form => ({ ...form, podNumber: event.target.value }))} /></label>
+        <button type="button" disabled={actionLoading} className="rounded bg-teal-600 px-3 py-2 font-semibold text-white disabled:opacity-50" onClick={async () => {
+          setActionLoading(true); setActionError('');
+          try {
+            const selectedItems = items.map(item => ({ dispatchItemId: item.dispatchItemId, qty: Number(receiptQuantities[item.dispatchItemId] ?? item.dispatchedQty) })).filter(item => item.qty > 0);
+            if (!selectedItems.length || selectedItems.some(item => !Number.isInteger(item.qty))) throw Error('Select a whole quantity to deliver.');
+            const response = await fetch('/api/delivery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dispatchId, ...receiptForm, items: selectedItems, operationId: crypto.randomUUID() }) });
+            const result = await response.json(); if (!response.ok) throw Error(result.error);
+            router.push('/delivery/' + result.deliveryId);
+          } catch (error) { setActionError(error.message); }
+          finally { setActionLoading(false); }
+        }}>Record delivery and POD</button>
+      </section>}
 
       {/* Action Messages */}
       {actionMessage && (

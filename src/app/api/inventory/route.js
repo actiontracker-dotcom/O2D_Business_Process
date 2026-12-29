@@ -52,6 +52,7 @@ export async function GET(request) {
 }
 
 export async function PUT(request) {
+  return jsonError('Inventory is read-only; Tally owns physical stock.', 405);
   const session = requireModuleAccess('inventory');
   if (!session) return jsonError('Inventory module access required.', 403);
 

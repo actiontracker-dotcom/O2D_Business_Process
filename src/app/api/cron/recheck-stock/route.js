@@ -51,8 +51,8 @@ async function handleCronRecheck(req) {
   }
 }
 
-export async function GET(req) {
-  return handleCronRecheck(req);
+export async function GET() {
+  return NextResponse.json({ error: 'Use authorized POST for stock recalculation.' }, { status: 405, headers: { Allow: 'POST' } });
 }
 
 export async function POST(req) {

@@ -19,6 +19,7 @@ import {
 } from '@/lib/orders/orderLifecycle';
 import TrackerTimeline from './TrackerTimeline';
 import TransferReservationModal from './TransferReservationModal';
+import FulfillmentPanel from '@/components/partialDeliver/FulfillmentPanel';
 
 const FULFILLMENT_BADGE = {
   'Full Stock': 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -217,6 +218,14 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
   // Order to Company Selection & Submit Handlers
   const [selectedItemIds, setSelectedItemIds] = useState(new Set());
+  const [partialSelectionActive, setPartialSelectionActive] = useState(false);
+  const [showPartialSubmit, setShowPartialSubmit] = useState(false);
+  const startPartialSelection = () => {
+    setSelectedItemIds(new Set());
+    setShowPartialSubmit(false);
+    setPartialSelectionActive(true);
+    document.getElementById('order-items-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleToggleSelectItem = (orderItemId) => {
     setSelectedItemIds((prev) => {
@@ -232,7 +241,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
   const handleToggleSelectAllItems = () => {
     if (!items || items.length === 0) return;
-    const allIds = items.map((i) => i.orderItemId).filter(Boolean);
+    const allIds = items.filter(i => !partialSelectionActive || (Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0))).map((i) => i.orderItemId).filter(Boolean);
     if (selectedItemIds.size >= allIds.length) {
       setSelectedItemIds(new Set());
     } else {
@@ -425,6 +434,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const currentStatus = normalizeLifecycle(order?.orderStatus || '');
   const isCancelled = currentStatus === LIFECYCLE.CANCELLED;
   const isDelivered = currentStatus === LIFECYCLE.DELIVERED || currentStatus === LIFECYCLE.CLOSED;
+  const hasPartialQuantity = items.some(i => Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0));
 
   const hasMaterialShortage =
     Boolean(summary?.hasShortage) ||
@@ -969,7 +979,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
             })()}
 
             {/* Order Items Table */}
-            <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
+            <div id="order-items-section" className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden dark:border-slate-800 dark:bg-slate-900">
               <div className="p-4 border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Order Items ({items.length})</h2>
@@ -982,7 +992,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       <Plus size={14} /> Add Item
                     </button>
                   )}
-                  {selectedItemIds.size > 0 && !isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
+                  {selectedItemIds.size > 0 && partialSelectionActive && !isCancelled && (
+                    <button type="button" onClick={() => { setShowPartialSubmit(true); setTimeout(() => document.getElementById('partial-submit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); }} disabled={actionLoading} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50">
+                      <Package size={14} /> Partial Deliver ({selectedItemIds.size} selected)
+                    </button>
+                  )}
+                  {partialSelectionActive && <button type="button" onClick={() => { setPartialSelectionActive(false); setShowPartialSubmit(false); setSelectedItemIds(new Set()); }} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Cancel selection</button>}
+                  {selectedItemIds.size > 0 && !partialSelectionActive && !isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
                     <button
                       type="button"
                       onClick={handleOrderToCompanySubmit}
@@ -1005,11 +1021,11 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 border-b border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
                     <tr>
-                      {!isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
+                      {!isCancelled && (partialSelectionActive || currentStatus !== LIFECYCLE.MATERIAL_REQUIRED) && (
                         <th className="px-2.5 py-2.5 text-center w-8">
                           <input
                             type="checkbox"
-                            checked={items.length > 0 && selectedItemIds.size >= items.length}
+                            checked={selectedItemIds.size > 0 && selectedItemIds.size >= items.filter(i => !partialSelectionActive || (Number(i.availableQty || 0) > 0 || Number(i.reservedQty || 0) > Number(i.invoicedQty || 0))).length}
                             onChange={handleToggleSelectAllItems}
                             className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
                             title="Select all items"
@@ -1037,11 +1053,12 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       const isOrderToCompany = item.itemStatus === 'Order to Company' || item.orderToCompanyStatus === 'Order to Company';
                       return (
                         <tr key={item.orderItemId || item.partNo} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition-colors">
-                          {!isCancelled && currentStatus !== LIFECYCLE.MATERIAL_REQUIRED && (
+                          {!isCancelled && (partialSelectionActive || currentStatus !== LIFECYCLE.MATERIAL_REQUIRED) && (
                             <td className="px-2.5 py-2.5 text-center">
                               <input
                                 type="checkbox"
                                 checked={selectedItemIds.has(item.orderItemId)}
+                                disabled={partialSelectionActive && Number(item.availableQty || 0) <= 0 && Number(item.reservedQty || 0) <= Number(item.invoicedQty || 0)}
                                 onChange={() => handleToggleSelectItem(item.orderItemId)}
                                 className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
                               />
@@ -1109,6 +1126,10 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 </table>
               </div>
             </div>
+
+            {showPartialSubmit && selectedItemIds.size > 0 && (
+              <div id="partial-submit"><FulfillmentPanel key={Array.from(selectedItemIds).sort().join('|')} orderId={orderId} module="partialDeliver" selectedItemIds={Array.from(selectedItemIds)} onSubmitted={() => router.push('/accounts')} /></div>
+            )}
 
             {/* Dedicated Submitted Order to Company & Procurement History Section */}
             {(() => {
@@ -1268,15 +1289,24 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                 {PRE_INVOICE_STAGE(currentStatus) && (
                   <div className="flex flex-wrap items-center gap-2.5">
                     {currentStatus === LIFECYCLE.MATERIAL_REQUIRED ? (
-                      <button
-                        type="button"
-                        onClick={handleCreateMRAndPurchaseOrder}
-                        disabled={actionLoading}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
-                      >
-                        {actionLoading ? <RefreshCw size={14} className="animate-spin" /> : <Building2 size={14} />}
-                        {actionLoading ? 'Creating MR...' : 'Create MR & Purchase Order'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleCreateMRAndPurchaseOrder}
+                          disabled={actionLoading}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {actionLoading ? <RefreshCw size={14} className="animate-spin" /> : <Building2 size={14} />}
+                          {actionLoading ? 'Creating MR...' : 'Create MR & Purchase Order'}
+                        </button>
+                        {hasPartialQuantity && (
+                          <button type="button" onClick={startPartialSelection}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
+                          >
+                            <Package size={14} /> Partial Deliver
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <>
                         {hasMaterialShortage && (
@@ -1297,6 +1327,13 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                               <Building2 size={14} /> Order to Company ({materialRequest.mrId})
                             </a>
                           )
+                        )}
+                        {hasMaterialShortage && hasPartialQuantity && (
+                          <button type="button" onClick={startPartialSelection}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
+                          >
+                            <Package size={14} /> Partial Deliver
+                          </button>
                         )}
                         {!hasMaterialShortage && !invoice && summary?.totalRequired>0 && summary.totalReserved>=summary.totalRequired && (
                           <button
@@ -1328,14 +1365,23 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                         Material procurement initiated through the company-order workflow. Invoice generation remains disabled until required materials are available.
                       </p>
                     </div>
-                    {materialRequest?.mrId && (
-                      <a
-                        href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
-                      >
-                        <ClipboardList size={14} /> View MR ({materialRequest.mrId})
-                      </a>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {materialRequest?.mrId && (
+                        <a
+                          href={`/orders/material-requests/${encodeURIComponent(materialRequest.mrId)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 transition-colors cursor-pointer"
+                        >
+                          <ClipboardList size={14} /> View MR ({materialRequest.mrId})
+                        </a>
+                      )}
+                      {hasPartialQuantity && (
+                        <button type="button" onClick={startPartialSelection}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-blue-700 transition-colors cursor-pointer"
+                        >
+                          <Package size={14} /> Partial Deliver
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 

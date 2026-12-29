@@ -104,6 +104,9 @@ function orderPageNextAction(status) {
 }
 
 export default function OrdersPageClient() {
+  const [checkingAllStock, setCheckingAllStock] = useState(false);
+  const checkingAllRef = useRef(false);
+  const [stockSummary, setStockSummary] = useState('');
   const router = useRouter();
   const { role } = useSession();
   const [orders, setOrders] = useState(null);
@@ -847,8 +850,31 @@ export default function OrdersPageClient() {
     return null;
   };
 
+  async function checkAllStock() {
+    if (checkingAllRef.current) return;
+    checkingAllRef.current = true;
+    setCheckingAllStock(true); setStockSummary('');
+    try {
+      const res = await fetch('/api/orders/check-stock', { method: 'POST' });
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.error || 'Stock check failed');
+      setStockSummary(`${r.checkedOrders} orders checked; ${r.ordersUpdated} updated; ${r.movedToAvailable.length} became available; ${r.partialImprovements} partially improved; ${r.unchangedOrders} unchanged; ${r.failedRecords} failed. ${r.timingMs.totalMs} ms.`);
+      await loadOrders(page, activeTab);
+      router.refresh();
+      window.dispatchEvent(new Event('o2d-data-updated'));
+    } catch (e) { setStockSummary(`Stock check failed: ${e.message}`); }
+    finally { checkingAllRef.current = false; setCheckingAllStock(false); }
+  }
+
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <button type="button" onClick={checkAllStock} disabled={checkingAllStock} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-100">
+          {checkingAllStock ? <Loader2 size={16} className="animate-spin" /> : <Package size={16} />}
+          {checkingAllStock ? 'Checking Stock...' : 'Check Stock'}
+        </button>
+      </div>
+      {stockSummary && <p role="status" className="rounded-lg border border-slate-200 p-3 text-sm">{stockSummary}</p>}
       {role === 'Admin' && (
         <div className="flex items-center justify-end">
           <button

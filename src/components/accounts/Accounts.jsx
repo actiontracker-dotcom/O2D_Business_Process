@@ -111,6 +111,7 @@ export default function Accounts({
     setError('');
     try {
       const payload = payloadOverride || { ...form, orderId: id, action, paymentId };
+      if (data?.rows[0]?.scoped) payload.operationId = crypto.randomUUID();
       const res = await fetch(
         action === 'invoice' ? '/api/invoices' : '/api/accounts',
         {
@@ -245,7 +246,7 @@ export default function Accounts({
       );
     });
 
-    const states = ['Pending Verification', 'Approved', 'On Hold'];
+    const states = ['Pending Verification', 'Approved', 'On Hold', 'Rejected'];
     const totals = new Map();
     for (const r of list)
       totals.set(
@@ -530,6 +531,7 @@ export default function Accounts({
 
   const handleApprove = () => {
     setError('');
+    if (r.scoped) { run('approve'); return; }
     const selectedType = form.type || types[0];
 
     if (selectedType === 'Immediate Payment') {
@@ -568,6 +570,10 @@ export default function Accounts({
       return;
     }
     run('hold');
+  };
+  const handleReject = () => {
+    if (!form.remarks?.trim()) { setError('Accounts Remarks / Reason is required for rejection.'); return; }
+    run('reject');
   };
 
   const remainingBalanceAfterUpfront = Math.max(
@@ -871,6 +877,7 @@ export default function Accounts({
               >
                 Place on Hold
               </button>
+              {r.scoped && <button type="button" className="rounded-lg bg-rose-700 px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-50" disabled={busy} onClick={handleReject}>Reject batch</button>}
             </div>
           </div>
         </section>
@@ -968,7 +975,7 @@ export default function Accounts({
           </details>
 
           {/* Standalone payment entry for already-invoiced/outstanding collections */}
-          {!review && r.balance > 0 && (
+          {(r.scoped || !review) && r.balance > 0 && (
             <div className="pt-3 border-t dark:border-slate-800 space-y-2">
               <h3 className="font-semibold text-slate-700 dark:text-slate-300">
                 Record Additional Receipt / Collection

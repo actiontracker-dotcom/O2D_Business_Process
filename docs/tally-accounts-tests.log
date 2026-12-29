@@ -1,0 +1,25 @@
+(node:20332) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/orders/orderLifecycle.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ immediate, multiple receipts, duplicate clicks, verified allocation, dispatch (68.2049ms)
+✔ credit exposure and delivered receipt 0 (3.5004ms)
+✔ credit exposure and delivered receipt 25000 (3.558ms)
+✔ credit exposure and delivered receipt 12345.67 (3.1738ms)
+✔ hold, roles, shortage, invalid credit, failed batch and retry (2.5772ms)
+✔ approval invalidation, timeline and pipeline (232.3294ms)
+✔ protected stock, cancellation and already deducted dispatch (47.9713ms)
+✔ credit date validation and unblocked credit approval (1.6875ms)
+✔ legacy invoices remain separate, verified receipts counted once and missing due dates block credit (1.0242ms)
+✔ shared financial summary excludes pending and reversed receipts from verified totals (41.3873ms)
+✔ named range revision protects batch and cell writes preserve surrounding columns (5.3353ms)
+✔ coordinated single-click verify & send to invoice for immediate and partial payments (2.0577ms)
+✔ customer without credit policy (e.g. HARSH MINERALS) can be approved directly for credit payment (0.9504ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6119.5499

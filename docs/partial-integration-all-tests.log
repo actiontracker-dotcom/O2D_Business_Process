@@ -1,0 +1,104 @@
+
+> inventory-stock-management@1.0.0 test
+> node --test tests/*.test.mjs
+
+(node:24252) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/orders/orderLifecycle.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ immediate, multiple receipts, duplicate clicks, verified allocation, dispatch (40.697ms)
+✔ credit exposure and delivered receipt 0 (6.9397ms)
+✔ credit exposure and delivered receipt 25000 (3.3309ms)
+✔ credit exposure and delivered receipt 12345.67 (3.7004ms)
+✔ hold, roles, shortage, invalid credit, failed batch and retry (3.6725ms)
+✔ approval invalidation, timeline and pipeline (132.6252ms)
+✔ protected stock, cancellation and already deducted dispatch (14.4529ms)
+✔ credit date validation and unblocked credit approval (1.9683ms)
+✔ legacy invoices remain separate, verified receipts counted once and missing due dates block credit (1.2107ms)
+✔ shared financial summary excludes pending and reversed receipts from verified totals (42.0612ms)
+✔ named range revision protects batch and cell writes preserve surrounding columns (3.6959ms)
+✔ coordinated single-click verify & send to invoice for immediate and partial payments (2.8889ms)
+✔ customer without credit policy (e.g. HARSH MINERALS) can be approved directly for credit payment (1.9222ms)
+(node:21932) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/fulfillment/service.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ two independent transaction snapshots cannot both commit; stale batch leaves no partial rows (23.0323ms)
+✔ lost response after successful commit is resolved by Operation ID without duplicate records (58.2713ms)
+✔ missing schema and unauthorized users cannot mutate (4.3024ms)
+✔ replenishment updates item summaries in the same batch and the next check writes nothing (6.0117ms)
+✔ fresh Tally quantity must reflect dispatch before FIFO can allocate again (11.6406ms)
+✔ Inventory writes are rejected by generic and inventory services (4.4859ms)
+✔ Inventory page loader and FIFO transaction see external Tally 10 to 8 change (4.2314ms)
+✔ failed forced Inventory refresh never serves an old cached quantity (1.2619ms)
+✔ fresh Inventory read does not join an older in-flight read (15.2491ms)
+✔ selected 776.44 batch enters normal Accounts while 4302.28 remains in MR (74.9182ms)
+(node:25460) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/permissions.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 30 + 20 quantities use one master order, separate approvals/invoices and final verified delivery (96.1047ms)
+✔ full order regression, multiple dispatches, receipt 8 of 10, payment and receipt idempotency (20.6268ms)
+✔ exact duplicate part lines, decimal quantities, rounding and additional charges reconcile (41.0624ms)
+✔ invalid quantities, duplicate lines, unavailable stock, permissions and operation reuse fail closed (13.392ms)
+✔ cancel invoice releases unused reservation; dispatch reversal restores exactly once; delivery never deducts (9.1679ms)
+✔ legacy ambiguity is reported without inventing quantities or modifying data (2.1015ms)
+✔ schema gate detects missing and duplicate headers and supports all 16 required tables (1.9658ms)
+✔ managed stock protects commitments, preserves manual allocations and is idempotent after partial dispatch (14.4863ms)
+✔ manual release preserves invoiced stock, and held scopes can resume without losing advances (28.2017ms)
+✔ different UOM lines must each be delivered; dashboard keeps partial orders active (42.428ms)
+(node:21020) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/orders/orderLifecycle.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Draft invoice is rejected even when Order Status is Invoice (ORD-20261225-0003 / INV-20261225-0001) (3.4626ms)
+✔ Blank or missing Invoice Status defaults to Draft and is rejected (0.5169ms)
+✔ Cancelled or non-finalized invoice statuses are rejected (0.5502ms)
+✔ Eligible finalized/approved/sent invoice becomes eligible when Order Status is Invoice (1.2294ms)
+✔ Send to Payment requires Order Status Invoice, while invoice-only payment recording allows already-Sent invoices (0.5951ms)
+(node:14492) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/notifications/notificationTemplates.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Email validation checks format correctly (2.7679ms)
+✔ Email normalization trims and lowercases (0.5254ms)
+✔ generateEmailTemplate generates correct subject and content for Order Created (60.7663ms)
+✔ generateEmailTemplate generates correct subject and content for Invoice Stage (0.8968ms)
+✔ generateEmailTemplate generates correct subject and content for Material Required (0.6642ms)
+✔ generateEmailTemplate generates correct subject for Delivery and Delivered stages (0.6136ms)
+✔ a completed Delivery keeps the order out of Processing even if Order Status is stale (4.3749ms)
+✔ Delivered status without a completed Delivery record logs a note and falls back to Processing (2.0219ms)
+✔ Closed is final: it is never counted as Delivered even with a completed Delivery (0.5432ms)
+✔ Cancelled is excluded from the active pipeline but still reported separately (0.5979ms)
+✔ Dispatch, Delivery and Delivered are distinct lifecycle stages when actual records exist (0.7678ms)
+✔ Ready for Billing and Material Required are mutually exclusive pre-invoice states (0.6623ms)
+✔ Pre-invoice stage is decided by Order Status, not item readiness (0.7904ms)
+✔ Ready for Dispatch requires Dispatch lifecycle and a pending Dispatch record (0.6641ms)
+✔ Pipeline is mutually exclusive and exhaustive over the eligible population (1.3593ms)
+✔ Pending Orders excludes Delivered, Closed and Cancelled (1.0275ms)
+✔ Missing related records are classified by lifecycle and reported as notes (1.3757ms)
+✔ Invoice and payment activity use their own business dates, not parent Order Date (5.6585ms)
+✔ Pending MR metrics use Request Date and handle parent Order Date differences (0.6569ms)
+✔ Partial payments and overpayments are handled per invoice (3.6314ms)
+✔ Duplicate-looking records are reported but never removed from metrics (1.2227ms)
+✔ Empty data and malformed dates are handled without inventing values (4.3358ms)
+(node:23028) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/orders/reservationService.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Scenario A: Full Stock Received transitions Order to Company -> Available and MR -> Available (8.8097ms)
+✔ Scenario B: Partial Stock Received updates MR to Partially Available and keeps Order as Order to Company (1.5599ms)
+✔ Scenario C: Multiple items where one is available and one remains short keeps Order & MR non-Available (1.1872ms)
+✔ Scenario D: FIFO prevents double allocation across multiple orders sharing same part (37.9968ms)
+✔ Scenario F: Repeated execution with unchanged inventory is completely idempotent (1.913ms)
+✔ Scenario G: Stock reduction never reverses Invoiced/Dispatched/Delivered orders (1.1196ms)
+✔ Arranged Qty is procurement-only and never treated as physical warehouse stock (2.2248ms)
+✔ Order History Timeline records Order to Company -> Available transition and source (31.4867ms)
+ℹ tests 68
+ℹ suites 0
+ℹ pass 68
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12356.951

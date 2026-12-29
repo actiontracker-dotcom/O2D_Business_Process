@@ -1,4 +1,4 @@
-import { readSheet, updateRow, updateRows, appendRows, ensureColumns, invalidateAllSheetsCache } from '../googleSheets/googleSheetsService.js';
+import { getRows, readSheet, updateRow, updateRows, appendRows, ensureColumns, invalidateAllSheetsCache } from '../googleSheets/googleSheetsService.js';
 import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
 import { parseNumberOrZero, parseText, normalizeExcelDate } from '../googleSheets/sheetHelpers.js';
 import { generateId } from '../ids.js';
@@ -37,6 +37,8 @@ export async function ensureReservationColumns() {
  */
 function parseDateForSort(dateStr, fallbackId = '') {
   if (!dateStr) return `9999-99-99_${fallbackId}`;
+  const normalized = normalizeExcelDate(dateStr);
+  if (normalized) return `${normalized}_${fallbackId}`;
   const s = String(dateStr).trim();
   if (!s) return `9999-99-99_${fallbackId}`;
 
@@ -189,7 +191,7 @@ export function computeStockReconciliationPlan({
 
   // Pass 1: Deduct committed stock for post-invoice protected orders
   for (const ord of activeOrders) {
-    if (isStockCheckProtected(ord.status) && ord.status !== LIFECYCLE.WON) {
+    if (isStockCheckProtected(ord.status) && ord.status !== LIFECYCLE.WON && !ord['Fulfillment Mode']) {
       const items = itemsByOrder.get(ord.orderId) || [];
       for (const item of items) {
         const partNo = parseText(item['Part No'] || item['part no']).trim().toLowerCase();
@@ -203,7 +205,18 @@ export function computeStockReconciliationPlan({
   }
 
   // Pass 2: Honor persistent Manual Reservation Overrides
-  const preInvoiceOrders = activeOrders.filter((ord) => !isStockCheckProtected(ord.status) || ord.status === LIFECYCLE.WON);
+  const preInvoiceOrders = activeOrders.filter((ord) => !!ord['Fulfillment Mode'] || !isStockCheckProtected(ord.status) || ord.status === LIFECYCLE.WON);
+  const committedAllocations = new Map();
+  for (const ord of preInvoiceOrders.filter(o => o['Fulfillment Mode'])) {
+    for (const item of itemsByOrder.get(ord.orderId) || []) {
+      const part = parseText(item['Part No']).toLowerCase();
+      const committed = Math.max(0, parseNumberOrZero(item['Invoiced Qty']) - parseNumberOrZero(item['Dispatched Qty']));
+      const available = remainingStockMap.get(part) || 0;
+      if (committed > available) throw new Error(`Committed stock shortage for ${item['Order Item ID']}; reconcile inventory before allocation.`);
+      committedAllocations.set(item['Order Item ID'], committed);
+      remainingStockMap.set(part, available - committed);
+    }
+  }
   const manualAllocations = new Map();
 
   for (const ord of preInvoiceOrders) {
@@ -213,7 +226,7 @@ export function computeStockReconciliationPlan({
       const partNo = parseText(item['Part No'] || item['part no']).trim().toLowerCase();
       const manualQty = parseNumberOrZero(item['Manual Reserved Qty'] || item['manual reserved qty']);
       if (itemId && partNo && manualQty > 0) {
-        const reqQty = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
+        const reqQty = ord['Fulfillment Mode'] ? Math.max(0, parseNumberOrZero(item['Ordered Qty']) - parseNumberOrZero(item['Dispatched Qty']) - (committedAllocations.get(itemId) || 0)) : parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
         const currentUnreserved = remainingStockMap.get(partNo) || 0;
         const lockQty = Math.min(reqQty, Math.min(manualQty, currentUnreserved));
         manualAllocations.set(itemId, lockQty);
@@ -245,9 +258,9 @@ export function computeStockReconciliationPlan({
       const partNoOriginal = parseText(item['Part No'] || item['part no']);
       const partNo = partNoOriginal.trim().toLowerCase();
       const description = parseText(item['Description'] || item['description']);
-      const requiredQty = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
+      const requiredQty = ord['Fulfillment Mode'] ? Math.max(0, parseNumberOrZero(item['Ordered Qty']) - parseNumberOrZero(item['Dispatched Qty'])) : parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
 
-      const manualLock = manualAllocations.get(itemId) || 0;
+      const manualLock = (manualAllocations.get(itemId) || 0) + (committedAllocations.get(itemId) || 0);
       const currentUnreserved = partNo ? (remainingStockMap.get(partNo) || 0) : 0;
 
       const neededBeyondManual = Math.max(requiredQty - manualLock, 0);
@@ -263,9 +276,9 @@ export function computeStockReconciliationPlan({
       const existingStatus = parseText(item['Item Status'] || item['item status']);
       const existingOtcStatus = parseText(item['Order to Company Status'] || item['order to company status']);
 
-      const isOrderToCompanyItem =
-        existingStatus === 'Order to Company' ||
-        existingOtcStatus === 'Order to Company';
+      const arrangement = (mrsByOrder.get(ord.orderId) || []).map(mr => parseJsonSafe(mr.row['Item Arrangement Data'])[itemId]).filter(Boolean);
+      const arrangedQty = Math.min(shortQty, Math.max(0, ...arrangement.map(a => parseNumberOrZero(a.arrangedQty))));
+      const isOrderToCompanyItem = ord['Fulfillment Mode'] ? arrangedQty >= shortQty && shortQty > 0 : existingStatus === 'Order to Company' || existingOtcStatus === 'Order to Company';
 
       let fulfillmentType = '';
       let itemStatus = '';
@@ -275,7 +288,7 @@ export function computeStockReconciliationPlan({
         fulfillmentType = 'Full Stock';
         itemStatus = 'Ready';
         otcStatus = '';
-      } else if (isOrderToCompanyItem || ord.status === LIFECYCLE.ORDER_TO_COMPANY) {
+      } else if (isOrderToCompanyItem || (!ord['Fulfillment Mode'] && ord.status === LIFECYCLE.ORDER_TO_COMPANY)) {
         fulfillmentType = reservedQty > 0 ? 'Partial Stock' : 'Material Required';
         itemStatus = 'Order to Company';
         otcStatus = 'Order to Company';
@@ -290,7 +303,7 @@ export function computeStockReconciliationPlan({
         orderHasShortage = true;
       }
 
-      const availableQty = currentUnreserved;
+      const availableQty = reservedQty;
 
       evaluatedItems.push({
         itemId,
@@ -303,6 +316,8 @@ export function computeStockReconciliationPlan({
         shortQty,
         fulfillmentType,
         itemStatus,
+        arrangedQty,
+        unarrangedQty: shortQty - arrangedQty,
       });
 
       const existingAvailable = parseNumberOrZero(item['Available Qty'] || item['available qty']);
@@ -318,7 +333,7 @@ export function computeStockReconciliationPlan({
         existingFulfillment !== fulfillmentType ||
         existingStatus !== itemStatus ||
         existingOtcStatus !== otcStatus ||
-        existingManual !== manualLock;
+        existingManual !== (manualAllocations.get(itemId) || 0);
 
       if (changed) {
         itemUpdates.push({
@@ -331,7 +346,7 @@ export function computeStockReconciliationPlan({
             'Fulfillment Type': fulfillmentType,
             'Item Status': itemStatus,
             'Order to Company Status': otcStatus,
-            'Manual Reserved Qty': manualLock > 0 ? manualLock : '',
+            'Manual Reserved Qty': manualAllocations.get(itemId) || '',
           },
         });
       }
@@ -440,6 +455,7 @@ export function computeStockReconciliationPlan({
             requiredQty: mi.requiredQty,
             availableQty: mi.reservedQty,
             shortQty: mi.shortQty,
+            ...(ord['Fulfillment Mode'] ? { arrangedQty: mi.arrangedQty, unarrangedQty: mi.unarrangedQty } : {}),
             status: itemAvailStatus,
           };
         }
@@ -474,7 +490,7 @@ export function computeStockReconciliationPlan({
           });
         }
       }
-    } else if (targetStatus === LIFECYCLE.MATERIAL_REQUIRED && orderHasShortage) {
+    } else if (orderHasShortage && (targetStatus === LIFECYCLE.MATERIAL_REQUIRED || ord['Fulfillment Mode'])) {
       // No active MR exists yet for this Material Required order — create one
       const shortageItems = evaluatedItems.filter((ei) => ei.shortQty > 0);
       const targetItems = shortageItems.length > 0 ? shortageItems : evaluatedItems;
@@ -492,6 +508,7 @@ export function computeStockReconciliationPlan({
           requiredQty: si.requiredQty,
           availableQty: si.reservedQty,
           shortQty: si.shortQty,
+          ...(ord['Fulfillment Mode'] ? { arrangedQty: si.arrangedQty, unarrangedQty: si.unarrangedQty } : {}),
           status: si.shortQty === 0 ? 'Available' : (si.reservedQty > 0 ? 'Partially Available' : 'Pending'),
         };
       }
@@ -556,172 +573,36 @@ export function computeStockReconciliationPlan({
  */
 async function _executeStockRecalculation({ forceRefresh = false, user = 'System' } = {}) {
   const tStart = performance.now();
-  await ensureReservationColumns();
-  const today = todaySheetDate();
+  const { readTransaction } = await import('../fulfillment/service.js');
+  const { stockOperations } = await import('../fulfillment/stock.mjs');
+  const { INVENTORY_SHEET_NAME } = await import('../googleSheets/sheetConfig.js');
+  const tx = await readTransaction();
   const nowIso = new Date().toISOString();
-
-  if (forceRefresh) {
-    invalidateInventoryCache();
-    invalidateAllSheetsCache();
+  const { ops, plan, deferred, pendingParts = [] } = stockOperations(tx.db, tx.headers, INVENTORY_SHEET_NAME, user, nowIso, lastInventorySnapshot);
+  const updatedIds = new Set(plan.orderUpdates.map(u => u.orderId));
+  for (const op of ops) {
+    const row = tx.db[op.sheet]?.find(r => r._index === op.index);
+    const orderId = row?.['Order ID'] || op.values['Order ID'];
+    if (orderId) updatedIds.add(orderId);
   }
-
-  // 1 & 2. Load physical inventory, Orders, Order Items, and Material Requests in parallel
-  const [{ records: inventoryRecords }, orderHeaderRead, itemHeaderRead, mrHeaderRead] = await Promise.all([
-    loadInventory({ forceRefresh }),
-    readSheet(SHEET_NAMES.ORDERS, { forceRefresh: true }),
-    readSheet(SHEET_NAMES.ORDER_ITEMS, { forceRefresh: true }),
-    readSheet(SHEET_NAMES.MATERIAL_REQUESTS, { forceRefresh: true }).catch(() => ({ dataRows: [], headerIndex: [] })),
-  ]);
-  const tReads = performance.now();
-
-  const orderRows = orderHeaderRead.dataRows.map((r, idx) => {
-    const obj = {};
-    orderHeaderRead.headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-      if (original) obj[original] = r[colIndex];
-      if (baseNormalized) obj[baseNormalized] = r[colIndex];
-    });
-    return { ...obj, __rowIndex: idx };
-  });
-
-  const itemRows = itemHeaderRead.dataRows.map((r, idx) => {
-    const obj = {};
-    itemHeaderRead.headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-      if (original) obj[original] = r[colIndex];
-      if (baseNormalized) obj[baseNormalized] = r[colIndex];
-    });
-    return { ...obj, __rowIndex: idx };
-  });
-
-  const mrRows = (mrHeaderRead?.dataRows || []).map((r, idx) => {
-    const obj = {};
-    mrHeaderRead.headerIndex.forEach(({ colIndex, original, baseNormalized }) => {
-      if (original) obj[original] = r[colIndex];
-      if (baseNormalized) obj[baseNormalized] = r[colIndex];
-    });
-    return { ...obj, __rowIndex: idx };
-  });
-
-  const plan = computeStockReconciliationPlan({
-    inventoryRecords,
-    orderRows,
-    itemRows,
-    mrRows,
-    previousSnapshot: lastInventorySnapshot,
-    today,
-    nowIso,
-    user,
-  });
-  const tFifo = performance.now();
-
-  // 7. Write Item Updates to Order_Items Sheet in a single batch
-  let itemsUpdatedCount = 0;
-  if (plan.itemUpdates.length > 0) {
-    const itemUpdatesMap = new Map();
-    for (const u of plan.itemUpdates) {
-      itemUpdatesMap.set(u.rowIndex, u);
-    }
-    const res = await updateRows(SHEET_NAMES.ORDER_ITEMS, Array.from(itemUpdatesMap.values()), { expectedIdColumn: 'Order Item ID' });
-    itemsUpdatedCount = res.rowsUpdated;
-  }
-  const tItemWrites = performance.now();
-
-  // 8. Write Order Updates to Orders Sheet in a single batch
-  let ordersUpdatedCount = 0;
-  if (plan.orderUpdates.length > 0) {
-    const orderUpdatesMap = new Map();
-    for (const u of plan.orderUpdates) {
-      orderUpdatesMap.set(u.rowIndex, {
-        rowIndex: u.rowIndex,
-        expectedId: u.orderId,
-        values: u.values,
-      });
-    }
-    const res = await updateRows(SHEET_NAMES.ORDERS, Array.from(orderUpdatesMap.values()), { expectedIdColumn: 'Order ID' });
-    ordersUpdatedCount = res.rowsUpdated;
-  }
-  const tOrderWrites = performance.now();
-
-  // 9. Batched Material_Requests Updates and Creations
-  if (plan.mrUpdatesBatch.length > 0) {
-    try {
-      const mrUpdatesMap = new Map();
-      for (const u of plan.mrUpdatesBatch) {
-        mrUpdatesMap.set(u.rowIndex, u);
-      }
-      await updateRows(SHEET_NAMES.MATERIAL_REQUESTS, Array.from(mrUpdatesMap.values()), { expectedIdColumn: 'Material Request ID' });
-    } catch (err) {
-      console.warn('[reservation] Batch MR updates failed:', err.message);
-    }
-  }
-
-  if (plan.mrRowsToCreate.length > 0) {
-    try {
-      const generatedMRIds = [...plan.existingMRIds];
-      const rowsToAppend = [];
-      for (const item of plan.mrRowsToCreate) {
-        const mrId = await generateId(SHEET_NAMES.MATERIAL_REQUESTS, generatedMRIds);
-        generatedMRIds.push(mrId);
-        rowsToAppend.push({
-          'Material Request ID': mrId,
-          ...item.row,
-        });
-      }
-      if (rowsToAppend.length > 0) {
-        await appendRows(SHEET_NAMES.MATERIAL_REQUESTS, rowsToAppend);
-      }
-    } catch (err) {
-      console.warn('[reservation] Batch MR appends failed:', err.message);
-    }
-  }
-  const tEnd = performance.now();
-
-  // Update snapshot only after successful sheet reconciliation
-  lastInventorySnapshot = plan.physicalStockMap;
-
-  const totalMs = (tEnd - tStart).toFixed(1);
-  const readsMs = (tReads - tStart).toFixed(1);
-  const fifoMs = (tFifo - tReads).toFixed(1);
-  const itemWriteMs = (tItemWrites - tFifo).toFixed(1);
-  const orderWriteMs = (tOrderWrites - tItemWrites).toFixed(1);
-  const mrSyncMs = (tEnd - tOrderWrites).toFixed(1);
-
-  console.log(`[StockRecalc Metrics] Total: ${totalMs}ms | ChangedParts: ${plan.changedParts.length} | Reads: ${readsMs}ms | FIFO: ${fifoMs}ms | ItemWrites: ${itemWriteMs}ms | OrderWrites: ${orderWriteMs}ms | MRSync: ${mrSyncMs}ms`);
-
-  if (itemsUpdatedCount > 0 || ordersUpdatedCount > 0 || plan.mrUpdatedIds.length > 0) {
-    logActivity({
-      type: 'Stock Reservations Recalculated',
-      user,
-      message: `FIFO Stock reconciliation complete: ${plan.activeOrdersCount} active order(s) checked in ${totalMs}ms, ${itemsUpdatedCount} item(s) updated, ${ordersUpdatedCount} order status(es) changed, ${plan.mrUpdatedIds.length} MR(s) updated.`,
-      meta: {
-        entityType: 'Orders',
-        department: 'Orders',
-        movedToAvailable: plan.movedToAvailable,
-        movedToProcessing: plan.movedToProcessing,
-        movedToMR: plan.movedToMR,
-        mrUpdated: plan.mrUpdatedIds,
-        changedPartsCount: plan.changedParts.length,
-        timingMs: { totalMs, readsMs, fifoMs, itemWriteMs, orderWriteMs, mrSyncMs },
-      },
-    });
-  }
-
+  for (const u of plan.itemUpdates) updatedIds.add(tx.db.Order_Items.find(i => i.__rowIndex === u.rowIndex)['Order ID']);
+  const improvements = new Set(plan.itemUpdates.filter(u => u.values['Short Qty'] < Number(tx.db.Order_Items.find(i => i.__rowIndex === u.rowIndex)['Short Qty'] || 0)).map(u => tx.db.Order_Items.find(i => i.__rowIndex === u.rowIndex)['Order ID']));
+  if (ops.length) ops.push({ sheet: 'Activity_Log', values: { 'Activity ID': 'STOCK-' + crypto.randomUUID(), 'Entity Type': 'Orders', Action: 'Stock Reservations Recalculated', 'Performed By': user, Department: 'Orders', Timestamp: nowIso, Remark: `${plan.activeOrdersCount} checked; ${updatedIds.size} updated` } });
+  await tx.commit(ops);
+  if (!deferred) lastInventorySnapshot = plan.physicalStockMap;
+  const totalMs = Number((performance.now() - tStart).toFixed(1));
   return {
-    checkedOrders: plan.activeOrdersCount,
-    itemsUpdated: itemsUpdatedCount,
-    ordersUpdated: ordersUpdatedCount,
-    mrUpdated: plan.mrUpdatedIds,
-    mrCreatedCount: plan.mrRowsToCreate.length,
-    movedToAvailable: plan.movedToAvailable,
-    movedToProcessing: plan.movedToProcessing,
-    movedToMR: plan.movedToMR,
-    changedParts: plan.changedParts,
-    changedPartsCount: plan.changedParts.length,
-    isRecoveryRun: plan.isRecoveryRun,
-    orderStatusesMap: plan.orderStatusesMap,
-    orderStagesMap: plan.orderStagesMap,
-    orderShortagesMap: plan.orderShortagesMap,
-    orderItemsCountMap: plan.orderItemsCountMap,
-    timingMs: { totalMs, readsMs, fifoMs, itemWriteMs, orderWriteMs, mrSyncMs },
+    checkedOrders: plan.activeOrdersCount, ordersUpdated: updatedIds.size,
+    itemsUpdated: plan.itemUpdates.length, unchangedOrders: plan.activeOrdersCount - updatedIds.size,
+    partialImprovements: [...improvements].filter(id => !plan.movedToAvailable.includes(id)).length,
+    failedRecords: 0, movedToAvailable: plan.movedToAvailable, movedToMR: plan.movedToMR,
+    movedToProcessing: plan.movedToProcessing, mrUpdated: plan.mrUpdatedIds,
+    mrCreatedCount: plan.mrRowsToCreate.length, changedParts: plan.changedParts,
+    changedPartsCount: plan.changedParts.length, isRecoveryRun: plan.isRecoveryRun,
+    orderStatusesMap: plan.orderStatusesMap, orderStagesMap: plan.orderStagesMap,
+    orderShortagesMap: plan.orderShortagesMap, orderItemsCountMap: plan.orderItemsCountMap,
+    timingMs: { totalMs },
+    deferred: !!deferred, pendingParts,
   };
 }
 
@@ -789,6 +670,7 @@ export async function transferReservedStock({
       return { success: false, error: `Destination Order "${cleanDestId}" not found.` };
     }
 
+    if (sourceOrderRow['Fulfillment Mode'] || destOrderRow['Fulfillment Mode']) return { success: false, error: 'Managed fulfillment reservations cannot be transferred through the legacy form.' };
     const sourceStatus = normalizeLifecycle(parseText(sourceOrderRow['Order Status'] || sourceOrderRow['order status']));
     const destStatus = normalizeLifecycle(parseText(destOrderRow['Order Status'] || destOrderRow['order status']));
 
@@ -811,6 +693,7 @@ export async function transferReservedStock({
       return { success: false, error: `Destination Order "${cleanDestId}" does not contain Part No "${cleanPartNo}".` };
     }
 
+    if (sourceItems.length !== 1 || destItems.length !== 1) return { success: false, error: 'Duplicate part numbers require exact Order Item IDs; transfer is blocked.' };
     const sourceItem = sourceItems[0];
     const destItem = destItems[0];
 

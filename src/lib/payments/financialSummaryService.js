@@ -156,7 +156,7 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
 
     const isCancelled = pStatus === 'cancelled' || pStatus === 'rejected' || pStatus === 'reversed';
 
-    if (isCancelled) continue;
+    if (isCancelled || (invId && (!invoiceMap.has(invId) || (oid && invoiceMap.get(invId).orderId !== oid)))) continue;
 
     // Active (non-cancelled) payment counts as allocated received payment
     const paymentRecord = {
@@ -241,17 +241,8 @@ export async function getFinancialSummaryEngine({ ordersRows, invoiceRows, payme
         totalVerifiedPaid += invPay ? invPay.verifiedPaid : 0;
       }
     } else {
-      const postInvoiceStages = ['accounts','invoice', 'payment', 'dispatch', 'delivery','partially delivered', 'delivered', 'closed'];
-      if (postInvoiceStages.includes(order.orderStatus.toLowerCase())) {
-        totalBilled = order.orderValue;
-        const ordPay = orderPaymentsMap.get(oid);
-        totalVerifiedPaid = ordPay ? ordPay.verifiedPaid : 0;
-      } else {
-        // Pre-invoice stage (Processing, Material Required, Material Available, Won):
-        // Unbilled orders generate 0 receivable dues until an invoice is issued.
-        totalBilled = 0;
-        totalVerifiedPaid = 0;
-      }
+      totalBilled = 0;
+      totalVerifiedPaid = 0;
     }
 
     const orderFinancials = getFinancialStatus(totalBilled, totalVerifiedPaid);

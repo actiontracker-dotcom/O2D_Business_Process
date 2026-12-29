@@ -1,0 +1,51 @@
+/api/orders/check-stock  200 112 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 62 ms
+/api/fulfillment request 200 48 ms
+/api/fulfillment payment 200 38 ms
+/api/fulfillment verifyPayment 200 38 ms
+/api/fulfillment payment 200 23 ms
+/api/fulfillment verifyPayment 200 27 ms
+/api/fulfillment approve 200 28 ms
+/api/fulfillment invoice 200 35 ms
+/api/fulfillment invoice 200 19 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 21 ms
+/api/fulfillment dispatch 200 28 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 18 ms
+/api/fulfillment receipt 200 23 ms
+/api/fulfillment verifyReceipt 200 25 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 20 ms
+/api/orders/check-stock  200 25 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 19 ms
+/api/fulfillment request 200 24 ms
+/api/fulfillment payment 200 25 ms
+/api/fulfillment verifyPayment 200 21 ms
+/api/fulfillment approve 200 21 ms
+/api/fulfillment invoice 200 29 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 20 ms
+/api/fulfillment dispatch 200 24 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 16 ms
+/api/fulfillment receipt 200 22 ms
+/api/fulfillment verifyReceipt 200 19 ms
+/api/fulfillment?orderId=HTTP-PARTIAL  200 17 ms
+/api/orders  200 81 ms
+/api/accounts  200 25 ms
+/api/partial-deliver  200 54 ms
+/api/fulfillment  200 23 ms
+/api/invoices  200 27 ms
+/api/dispatch  200 20 ms
+/api/delivery  200 24 ms
+/api/payments  200 32 ms
+/api/fulfillment  401 23 ms
+Route rendered /orders
+Route rendered /accounts
+Route rendered /receivables
+Route rendered /invoices
+Route rendered /payments
+Route rendered /dispatch
+Route rendered /delivery
+Route rendered /partial-deliver
+Route rendered /orders/status
+Route rendered /inventory
+Route rendered /otd-dashboard
+Route rendered /admin/users
+HTTP full partial cycle, read-only GETs and route regression PASSED

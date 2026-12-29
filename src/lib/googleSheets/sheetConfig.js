@@ -1,3 +1,4 @@
+import { fulfillmentColumns } from '../fulfillment/schema.mjs';
 // Canonical Google Spreadsheet tab names. These are the exact tab (worksheet)
 // names the spreadsheet exposes; the app treats them as tables.
 export const SHEET_NAMES = {
@@ -11,6 +12,8 @@ export const SHEET_NAMES = {
   PAYMENTS: 'Payments',
   DISPATCH: 'Dispatch',
   DELIVERY: 'Delivery',
+  DISPATCH_ITEMS: 'Dispatch_Items',
+  DELIVERY_ITEMS: 'Delivery_Items',
   DOCUMENTS: 'Documents',
   ACTIVITY_LOG: 'Activity_Log',
   USERS: 'Users',
@@ -49,7 +52,7 @@ export const TAB_SCHEMAS = {
     'Terms Of Delivery', 'Order Value', 'GST Amount', 'Total Order Amount',
     'Order Status', 'Current Stage', 'Priority', 'Expected Delivery Date',
     'Order Remark', 'Created By', 'Created Date', 'Updated By', 'Updated Date',
-    'External Source', 'External Ref', 'Accounts Record',
+    'External Source', 'External Ref', 'Accounts Record', 'Previous Status', 'Reconciled At', 'Reconciled By',
   ],
   [SHEET_NAMES.ORDER_ITEMS]: [
     'Order Item ID', 'Order ID', 'Customer ID', 'Part No', 'Description', 'HSN Code',
@@ -57,7 +60,7 @@ export const TAB_SCHEMAS = {
     'Basic Amount', 'GST Amount', 'Total Amount', 'Availability', 'Required Qty',
     'Available Qty', 'Reserved Qty', 'Short Qty', 'Fulfillment Type', 'Item Status',
     'Expected Date', 'Remark', 'External Source', 'External Ref', 'External Item Index',
-    'Manual Reserved Qty',
+    'Manual Reserved Qty', 'Order to Company Status', 'Order to Company Date',
   ],
   [SHEET_NAMES.MATERIAL_REQUESTS]: [
     'Material Request ID', 'Order ID', 'Order Item ID', 'Part No', 'Description',
@@ -68,7 +71,7 @@ export const TAB_SCHEMAS = {
     'Arranging From', 'Arrangement Order Number', 'Arrangement Order Date',
     'Delivery Under', 'Tracking ID', 'Estimated Time Arrival',
     // MR form-completion flag (appended additively — NOT an approval status)
-    'Details Completed', 'Completed Date', 'Completed By',
+    'Details Completed', 'Completed Date', 'Completed By', 'Item Arrangement Data', 'Item Availability Data',
   ],
   [SHEET_NAMES.INVOICES]: [
     'Invoice ID', 'Invoice Number', 'Order ID', 'Customer ID', 'Invoice Date',
@@ -118,6 +121,10 @@ export const TAB_SCHEMAS = {
   ],
 };
 
+for (const [sheet, columns] of Object.entries(fulfillmentColumns)) {
+  TAB_SCHEMAS[sheet] = [...new Set([...(TAB_SCHEMAS[sheet] || []), ...columns])];
+}
+
 // The column within each tab that holds a stable unique identifier. Used by
 // findById / updates so records are never addressed by array index.
 export const ID_COLUMNS = {
@@ -131,6 +138,8 @@ export const ID_COLUMNS = {
   [SHEET_NAMES.PAYMENTS]: 'Payment ID',
   [SHEET_NAMES.DISPATCH]: 'Dispatch ID',
   [SHEET_NAMES.DELIVERY]: 'Delivery ID',
+  [SHEET_NAMES.DISPATCH_ITEMS]: 'Dispatch Item ID',
+  [SHEET_NAMES.DELIVERY_ITEMS]: 'Delivery Item ID',
   [SHEET_NAMES.DOCUMENTS]: 'Document ID',
   [SHEET_NAMES.ACTIVITY_LOG]: 'Activity ID',
   [SHEET_NAMES.USERS]: 'User ID',
@@ -152,6 +161,8 @@ export const ID_PREFIXES = {
   [SHEET_NAMES.PAYMENTS]: 'PAY',
   [SHEET_NAMES.DISPATCH]: 'DISP',
   [SHEET_NAMES.DELIVERY]: 'DLV',
+  [SHEET_NAMES.DISPATCH_ITEMS]: 'DI',
+  [SHEET_NAMES.DELIVERY_ITEMS]: 'LI',
   [SHEET_NAMES.DOCUMENTS]: 'DOC',
   [SHEET_NAMES.ACTIVITY_LOG]: 'ACT',
   [SHEET_NAMES.USERS]: 'USR',

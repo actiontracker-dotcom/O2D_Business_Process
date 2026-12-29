@@ -225,7 +225,7 @@ test('legacy invoices remain separate, verified receipts counted once and missin
   });
   const r = rows();
   assert.equal(r[0].previous, 35000);
-  assert.equal(r[0].eligible, false);
+  assert.equal(r[0].overdueAmount, null);
   assert.equal(r[1].account, null);
 });
 test('shared financial summary excludes pending and reversed receipts from verified totals', async () => {
@@ -246,6 +246,9 @@ test('shared financial summary excludes pending and reversed receipts from verif
         customerRows: [],
       })
     ).getOrderFinancialSummary('A');
+  assert.equal((await read()).outstandingAmount, 0, 'Unbilled orders are not invoice receivables');
+  db.Invoices.push({ 'Invoice ID': 'FIN-TEST', 'Order ID': 'A', 'Total Invoice Amount': 50000, 'Invoice Status': 'Sent' });
+  db.Payments.forEach(p => { p['Invoice ID'] = 'FIN-TEST'; });
   assert.equal((await read()).outstandingAmount, 30000);
   run('reverse', {
     paymentId: db.Payments[0]['Payment ID'],

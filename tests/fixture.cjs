@@ -8,10 +8,6 @@ Object.assign(process.env, {
   GOOGLE_SERVICE_ACCOUNT_EMAIL: 'fixture@example.invalid',
   GOOGLE_PRIVATE_KEY: 'fixture',
   AUTH_SECRET: require('crypto').randomUUID(),
-  O2D_CREDIT_POLICY: JSON.stringify({
-    D: { eligible: true, limit: 50000, days: 30 },
-    C: { eligible: true, limit: 200000, days: 30 },
-  }),
   O2D_SYNC_SECRET: 'local-fixture',
   RESEND_API_KEY: '',
   SENDGRID_API_KEY: '',
@@ -22,12 +18,8 @@ Object.assign(process.env, {
   SMTP_USER: '',
   SMTP_PASS: '',
 });
-dbHeaders.Order_Items.push('Invoiced Qty', 'Dispatched Qty', 'Delivered Qty');
-dbHeaders.Orders.push('Previous Status', 'Reconciled At', 'Reconciled By');
-dbHeaders.Order_Items.push('Order to Company Status', 'Order to Company Date');
-dbHeaders.Material_Requests.push('Item Availability Data');
 dbHeaders.Inventory = ['Parts No', 'Description', 'A RAIPUR'];
-dbHeaders.Dispatch.push('Items Detail');
+
 const db = Object.fromEntries(
   Object.entries(dbHeaders).map(([k, v]) => [k, [v]]),
 );
@@ -162,13 +154,13 @@ const spreadsheets = {
       sheets: names.map((title, sheetId) => ({
         properties: { title, sheetId },
       })),
-      namedRanges,
+      namedRanges: structuredClone(namedRanges),
     },
   }),
   values: {
-    get: async ({ range }) => ({ data: { values: values(range) } }),
+    get: async ({ range }) => ({ data: { values: structuredClone(values(range)) } }),
     batchGet: async ({ ranges }) => ({
-      data: { valueRanges: ranges.map((range) => ({ values: values(range) })) },
+      data: { valueRanges: ranges.map((range) => ({ values: structuredClone(values(range)) })) },
     }),
     append: async ({ range, requestBody }) => {
       values(range).push(...requestBody.values);

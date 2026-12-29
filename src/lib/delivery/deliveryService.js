@@ -171,7 +171,6 @@ async function ensureDeliveryRecordsForDeliveryStageOrders() {
 }
 
 export async function getDeliveries({ status, orderId, dispatchId, forceRefresh = true } = {}) {
-  await ensureDeliveryRecordsForDeliveryStageOrders();
 
   let list = [];
   try {
@@ -368,7 +367,9 @@ export async function getDelivery(deliveryId) {
   let items = [];
   if (orderId) {
     try {
-      items = await getOrderItems(orderId);
+      items = /^FV-/.test(deliveryId)
+        ? (await getRows(SHEET_NAMES.DELIVERY_ITEMS)).filter(item => item['Delivery ID'] === deliveryId).map(item => ({ orderItemId: item['Order Item ID'], partNo: item['Part No'], dispatchedQty: Number(item['Delivered Qty']), deliveredQty: item['Delivery Status'] === 'Verified' ? Number(item['Delivered Qty']) : 0, uom: item.UOM }))
+        : await getOrderItems(orderId);
     } catch { /* omit */ }
   }
   return { ...delivery, items };
@@ -440,6 +441,7 @@ export async function checkDeliveryEligibility(dispatchId) {
 }
 
 export async function createDelivery(deliveryData, user = 'System') {
+  if (/^FD-/.test(deliveryData.dispatchId || '')) throw new Error('Use the order fulfillment controls for this dispatch.');
   const today = todaySheetDate();
 
   const dispatchId = deliveryData.dispatchId;
@@ -528,6 +530,7 @@ export async function createDelivery(deliveryData, user = 'System') {
 }
 
 export async function updateDelivery(deliveryId, updates, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(deliveryId))) throw new Error('Use the order fulfillment controls for this record.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.DELIVERY, { forceRefresh: true });
 
   let rowIndex = -1;

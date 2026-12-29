@@ -149,6 +149,13 @@ export function classifyOrderForPipeline(ord, context = {}) {
     return { bucket: 'Cancelled', notes };
   }
 
+  if (ord.fulfillmentMode || ord['Fulfillment Mode']) {
+    if (status === 'delivered') return { bucket: 'Delivered', notes };
+    if (status === 'partially delivered') return { bucket: 'Delivery', notes };
+    const managed = { accounts: 'Accounts', invoice: 'Invoice', payment: 'Payment', dispatch: 'Dispatch', delivery: 'Delivery', 'material required': 'Material Required', 'order to company': 'Material Required', available: 'Processing' };
+    if (managed[status]) return { bucket: managed[status], notes };
+  }
+
   // 2. Delivery completed
   if (hasDelivery) {
     return { bucket: 'Delivered', notes };
@@ -271,6 +278,7 @@ export function computeInvoiceBalances(invoices = [], payments = []) {
   const overpayments = [];
 
   for (const inv of invoices) {
+    if (/^(cancelled|canceled|reversed|invalid)$/i.test(inv.invoiceStatus || inv['Invoice Status'] || '')) continue;
     const iid = inv.invoiceId || inv['Invoice ID'];
     const amt = Number(inv.totalInvoiceAmount || inv['Total Invoice Amount']) || 0;
     totalInvoiceAmount += amt;

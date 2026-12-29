@@ -71,6 +71,8 @@ const transfer = await request(
   200,
   'PATCH',
 );
+assert.equal(fixture.db.Inventory[1][2], 10, 'O2D dispatch leaves Tally inventory unchanged');
+fixture.db.Inventory[1][2] = 9; // Tally synchronization fixture
 const deliveryId = transfer.deliveryId || transfer.data?.deliveryId;
 assert.ok(deliveryId);
 await request(
@@ -154,6 +156,7 @@ for (const [id, full] of [
     200,
     'PATCH',
   );
+  fixture.db.Inventory[1][2] -= 1; // Tally synchronization fixture
   await request(
     'delivery/' + d.deliveryId,
     { updates: { 'Delivery Status': 'Completed', 'Received By': 'Fixture' } },
@@ -261,7 +264,7 @@ const { db, add } = fixture;
 assert.equal(
   db.Inventory[1][2],
   7,
-  'three completed dispatches deduct exactly three units',
+  'three external Tally updates follow completed dispatches',
 );
 const forOrder = (sheet, id) =>
   db[sheet]

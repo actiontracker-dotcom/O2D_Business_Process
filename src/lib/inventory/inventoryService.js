@@ -4,7 +4,7 @@ import { mapRowToRecord, parseText, normalizeExcelDate } from '../googleSheets/s
 import { calculateInventoryFields } from '../calculations/inventoryCalculations.js';
 import { REQUIRED_COLUMNS } from '../../constants/inventory.js';
 
-export function invalidateCache() {}
+export function invalidateCache() { invalidateSheetCache(INVENTORY_SHEET_NAME); }
 
 /**
  * Loads and normalizes every inventory row directly from the Google
@@ -204,6 +204,7 @@ function serializeDateForSheet(isoDate) {
  * full-sheet rewrite, and unrecognized columns are preserved.
  */
 export async function updateInventoryRecord(partNo, updates) {
+  throw new Error('Inventory is read-only; Tally owns physical stock.');
   const { headerRow, headerIndex, dataRows } = await readSheet(INVENTORY_SHEET_NAME, { forceRefresh: true });
   const target = headerIndex.find((h) => h.baseNormalized === 'part no.' || h.baseNormalized === 'part no' || h.baseNormalized === 'parts no');
   if (!target) {

@@ -9,7 +9,24 @@ import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { createDelivery, getDeliveries } from '@/lib/delivery/deliveryService';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
-import { loadInventory, updateInventoryRecord, invalidateCache as invalidateInventoryCache } from '@/lib/inventory/inventoryService';
+import { loadInventory, invalidateCache as invalidateInventoryCache } from '@/lib/inventory/inventoryService';
+import { INVENTORY_SHEET_NAME } from '@/lib/googleSheets/sheetConfig';
+
+async function tallyHoldsFor(items) {
+  const { readTransaction } = await import('@/lib/fulfillment/service');
+  const { db } = await readTransaction([INVENTORY_SHEET_NAME]);
+  const totals = new Map();
+  for (const item of items) {
+    const part = String(item.partNo || '').trim().toLowerCase();
+    totals.set(part, (totals.get(part) || 0) + Number(item.dispatchQty || 0));
+  }
+  return [...totals].map(([part, qty]) => {
+    const rows = db[INVENTORY_SHEET_NAME].filter(row => String(row['Parts No'] || row['Part No.'] || row['Part No'] || '').trim().toLowerCase() === part);
+    const before = Number(rows[0]?.['A RAIPUR']);
+    if (rows.length !== 1 || !Number.isFinite(before) || before < qty) throw new Error('Fresh Tally stock is insufficient for ' + part);
+    return { part, location: 'A RAIPUR', expected: before - qty };
+  });
+}
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -170,23 +187,6 @@ export async function getOrderDispatchSummary(orderId) {
 /**
  * Deducts physical stock from Inventory sheet for a dispatched product.
  */
-async function deductInventoryStock(partNo, qty) {
-  if (!partNo || qty <= 0) return;
-  try {
-    const { records } = await loadInventory({ forceRefresh: true });
-    const needle = partNo.trim().toLowerCase();
-    const record = records.find((r) => r.partNo.trim().toLowerCase() === needle);
-
-    if (record) {
-      const currentStock = parseNumberOrZero(record.aRaipur) || parseNumberOrZero(record.calc?.totalQty);
-      const newStock = Math.max(currentStock - qty, 0);
-      await updateInventoryRecord(partNo, { 'A (Raipur)': newStock });
-      invalidateInventoryCache();
-    }
-  } catch (err) {
-    console.warn(`[dispatch] Error deducting stock for ${partNo}:`, err.message);
-  }
-}
 
 export async function getDispatches({ status, orderId, invoiceId, forceRefresh = true } = {}) {
   let list = [];
@@ -388,7 +388,9 @@ export async function getDispatch(dispatchId) {
   let items = [];
   if (orderId) {
     try {
-      items = await getOrderItems(orderId);
+      items = /^FD-/.test(dispatchId)
+        ? (await getRows(SHEET_NAMES.DISPATCH_ITEMS)).filter(item => item['Dispatch ID'] === dispatchId).map(item => ({ dispatchItemId: item['Dispatch Item ID'], orderItemId: item['Order Item ID'], partNo: item['Part No'], dispatchedQty: Number(item['Dispatched Qty']), uom: item.UOM }))
+        : await getOrderItems(orderId);
     } catch { /* omit */ }
   }
   return { ...dispatch, items };
@@ -460,6 +462,7 @@ export async function checkDispatchEligibility(orderId, invoiceId) {
 }
 
 export async function createDispatch(dispatchData, user = 'System') {
+  if (/^FI-/.test(dispatchData.invoiceId || '')) throw new Error('Use the order fulfillment controls for this invoice.');
   const today = todaySheetDate();
 
   const orderId = dispatchData.orderId;
@@ -534,13 +537,13 @@ export async function createDispatch(dispatchData, user = 'System') {
       }
 
       // Deduct stock from physical inventory only when actually dispatched/completed
-      await deductInventoryStock(matchedItem.partNo, itemQty);
     }
   }
 
   if (totalDispatchQty <= 0) {
     return { success: false, errors: ['Total dispatch quantity must be greater than zero'] };
   }
+  const tallyHolds = isPending ? [] : await tallyHoldsFor(itemsDetailJSON);
 
   // Update Order_Items sheet only for completed dispatches
   if (!isPending && itemUpdates.length > 0) {
@@ -567,7 +570,7 @@ export async function createDispatch(dispatchData, user = 'System') {
     'Dispatch Address': dispatchData.dispatchAddress || '',
     'Prepared By': dispatchData.preparedBy || user,
     'Approved By': isPending ? '' : user,
-    'Remark': dispatchData.remark || '',
+    'Remark': isPending ? (dispatchData.remark || '') : JSON.stringify({ note: dispatchData.remark || '', tallyHolds }),
     'Items Detail': JSON.stringify(itemsDetailJSON),
   };
 
@@ -643,6 +646,7 @@ export async function createDispatch(dispatchData, user = 'System') {
 }
 
 export async function updateDispatch(dispatchId, updates, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(dispatchId))) throw new Error('Use the order fulfillment controls for this record.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.DISPATCH, { forceRefresh: true });
 
   const target = String(dispatchId || '').trim().toLowerCase();
@@ -723,6 +727,8 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
               partNo: item.partNo,
               dispatchQty: Math.max((item.requiredQty || item.orderedQty || 0) - (item.dispatchedQty || 0), 0),
             }));
+        const tallyHolds = await tallyHoldsFor(candidates);
+        safeUpdates.Remark = JSON.stringify({ note: safeUpdates.Remark || matchedRowObj.Remark || '', tallyHolds });
 
         for (const planned of candidates) {
           const existingItem = existingItems.find(
@@ -740,14 +746,13 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
             values: { 'Dispatched Qty': alreadyDispatched + qtyToApply },
             expectedId: existingItem.orderItemId,
           });
-          await deductInventoryStock(existingItem.partNo, qtyToApply);
         }
 
         if (itemUpdates.length > 0) {
           await updateRows(SHEET_NAMES.ORDER_ITEMS, itemUpdates, { expectedIdColumn: 'Order Item ID' });
         }
       } catch (err) {
-        console.warn('[dispatch] Error applying dispatch stock/item updates on complete:', err.message);
+        throw new Error('Cannot complete dispatch until fresh Tally stock and order quantities are valid: ' + err.message);
       }
     }
   }
@@ -772,6 +777,7 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
 }
 
 export async function moveToDelivery(dispatchId, user = 'Admin') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(dispatchId))) throw new Error('Use the order fulfillment controls for this record.');
   const dispatchObj = await getDispatch(dispatchId);
   if (!dispatchObj) {
     return { success: false, error: 'Dispatch record not found' };

@@ -34,7 +34,7 @@ export function useInventoryQuery(endpoint, params) {
     setError(null);
 
     const qs = buildQuery(params);
-    fetch(`${endpoint}${qs ? `?${qs}` : ''}`)
+    fetch(`${endpoint}${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Failed to load data');

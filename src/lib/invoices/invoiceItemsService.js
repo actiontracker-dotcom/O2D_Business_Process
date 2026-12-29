@@ -35,14 +35,6 @@ export async function getInvoiceItems(invoiceId) {
   try {
     ({ headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true }));
   } catch {
-    // Sheet may not exist yet — ensure it exists and return empty
-    try {
-      await ensureSheetExists(SHEET_NAMES.INVOICE_ITEMS, [
-        'Invoice Item ID', 'Invoice ID', 'Part No', 'Description', 'HSN Code', 'UOM',
-        'Quantity', 'Unit Price', 'Discount', 'GST Rate',
-        'Basic Amount', 'GST Amount', 'Total Amount', 'Source',
-      ]);
-    } catch { /* ignore */ }
     return [];
   }
   const results = [];
@@ -63,6 +55,7 @@ export async function getInvoiceItems(invoiceId) {
 }
 
 export async function addInvoiceItem(invoiceId, itemData, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const existingIds = [];
   try {
@@ -104,6 +97,7 @@ export async function addInvoiceItem(invoiceId, itemData, user = 'System') {
 }
 
 export async function updateInvoiceItem(invoiceItemId, updates, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceItemId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(invoiceItemId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
 
@@ -157,6 +151,7 @@ export async function updateInvoiceItem(invoiceItemId, updates, user = 'System')
 }
 
 export async function deleteInvoiceItem(invoiceItemId) {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceItemId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(invoiceItemId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.INVOICE_ITEMS, { forceRefresh: true });
 
@@ -186,6 +181,7 @@ export async function deleteInvoiceItem(invoiceItemId) {
 }
 
 export async function deleteAllInvoiceItems(invoiceId) {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceId))) throw new Error('Use the order fulfillment controls for this record.');
   const items = await getInvoiceItems(invoiceId);
   for (const item of items) {
     await deleteInvoiceItem(item.invoiceItemId);

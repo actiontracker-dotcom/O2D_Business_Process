@@ -30,6 +30,7 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
   const [actionError, setActionError] = useState('');
   const [showSendToPaymentModal, setShowSendToPaymentModal] = useState(false);
   const [showAddItemModal, setShowAddItemModal] = useState(false);
+  const [batchDispatch, setBatchDispatch] = useState({});
 
   const [paymentForm, setPaymentForm] = useState({ paymentAmount: '', paymentMode: 'Bank Transfer', transactionReference: '', bank: '', remark: '' });
   const [newItemForm, setNewItemForm] = useState({ partNo: '', description: '', hsnCode: '', uom: 'Nos', quantity: 1, unitPrice: 0, gstRate: 18 });
@@ -89,6 +90,16 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
 
   const invoice = invoiceDetail?.invoice || invoiceDetail;
   const items = invoiceDetail?.items || [];
+  const sendBatchToDispatch = async () => {
+    setActionLoading(true); setActionError('');
+    try {
+      const selected = items.filter(item => Number(batchDispatch[item.invoiceItemId] ?? item.quantity) > 0).map(item => ({ invoiceItemId: item.invoiceItemId, dispatchQty: Number(batchDispatch[item.invoiceItemId] ?? item.quantity) }));
+      const res = await fetch('/api/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: invoice.orderId, invoiceId, operationId: crypto.randomUUID(), items: selected }) });
+      const json = await res.json(); if (!res.ok) throw Error(json.error);
+      router.push('/dispatch/' + json.dispatchId);
+    } catch (err) { setActionError(err.message); }
+    finally { setActionLoading(false); }
+  };
 
   const openSendToPaymentModal = () => {
     setPaymentForm({
@@ -268,6 +279,11 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
       </div>
 
       {invoice?.invoiceId?.startsWith('AI-') && <Accounts invoiceOrder={invoice.orderId} onDispatched={loadData}/>}
+      {invoice?.invoiceId?.startsWith('FI-') && <section className="rounded-xl border border-slate-200 p-4 text-sm dark:border-slate-700">
+        <h2 className="font-semibold">Dispatch this invoice batch</h2>
+        {items.map(item => <label key={item.invoiceItemId} className="mt-2 flex items-center gap-3">{item.partNo} · {item.quantity} {item.uom}<input aria-label={`Dispatch quantity ${item.invoiceItemId}`} className="w-24 rounded border p-1" type="number" min="0" max={item.quantity} step="any" value={batchDispatch[item.invoiceItemId] ?? item.quantity} onChange={event => setBatchDispatch(previous => ({ ...previous, [item.invoiceItemId]: event.target.value }))} /></label>)}
+        <button type="button" disabled={actionLoading} onClick={sendBatchToDispatch} className="mt-3 rounded bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">Confirm dispatch</button>
+      </section>}
       {/* Action Messages */}
       {actionMessage && (
         <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-800 flex items-center justify-between dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300">

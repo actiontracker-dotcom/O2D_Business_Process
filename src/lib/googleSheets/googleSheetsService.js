@@ -24,6 +24,11 @@ function isCacheFresh(entry) {
 function a1(sheetName, range) {
   return `'${sheetName}'!${range}`;
 }
+function assertWritableSheet(sheetName) {
+  if (String(sheetName).toLowerCase() === 'inventory' || String(sheetName).toLowerCase() === String(process.env.INVENTORY_SHEET_NAME || 'Inventory').toLowerCase()) {
+    throw new GoogleSheetsError('Inventory is read-only; Tally owns physical stock.', 'READ_ONLY_SHEET');
+  }
+}
 
 async function getGridRows(sheetName, { forceRefresh = false } = {}) {
   const cached = gridCache.get(sheetName);
@@ -32,7 +37,7 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
   }
 
   // Return in-flight promise if an identical API request is currently pending
-  if (inflightReads.has(sheetName)) {
+  if (!forceRefresh && inflightReads.has(sheetName)) {
     return inflightReads.get(sheetName);
   }
 
@@ -69,7 +74,7 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
           continue;
         }
 
-        if (isQuota && cached && cached.rows) {
+        if (!forceRefresh && isQuota && cached && cached.rows) {
           console.warn(`[GoogleSheets] API Quota limit hit for "${sheetName}", serving safety cache fallback.`);
           return cached.rows;
         }
@@ -82,7 +87,7 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
       throw new GoogleSheetsError(`Worksheet "${sheetName}" was not found in the spreadsheet.`, 'SHEET_NOT_FOUND');
     }
 
-    if (cached && cached.rows) {
+    if (!forceRefresh && cached && cached.rows) {
       console.warn(`[GoogleSheets] API error for "${sheetName}", serving safety cache fallback:`, lastError?.message);
       return cached.rows;
     }
@@ -90,11 +95,11 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
     throw new GoogleSheetsError(`Failed to read worksheet "${sheetName}": ${lastError?.message || 'Unknown error'}`, 'READ_FAILED');
   })();
 
-  inflightReads.set(sheetName, promise);
+  if (!forceRefresh) inflightReads.set(sheetName, promise);
   try {
     return await promise;
   } finally {
-    inflightReads.delete(sheetName);
+    if (!forceRefresh) inflightReads.delete(sheetName);
   }
 }
 
@@ -209,6 +214,7 @@ export async function appendRow(sheetName, row) {
  * rows; purely additive. Returns { appended, sheetName }.
  */
 export async function appendRows(sheetName, rows) {
+  assertWritableSheet(sheetName);
   if (!Array.isArray(rows) || rows.length === 0) return { appended: 0, sheetName };
 
   return withWriteLock(async () => {
@@ -280,6 +286,7 @@ export async function appendRows(sheetName, rows) {
  * Returns { updated: <cells written>, rowsUpdated: <rows touched>, sheetName }.
  */
 export async function updateRows(sheetName, updates, { expectedIdColumn } = {}) {
+  assertWritableSheet(sheetName);
   if (!Array.isArray(updates) || updates.length === 0) {
     return { updated: 0, rowsUpdated: 0, sheetName };
   }
@@ -368,6 +375,7 @@ export async function updateRow(sheetName, rowIndex, values, { expectedIdColumn,
  * "Import Data" bulk flow and never for routine per-row edits.
  */
 export async function replaceSheetGrid(sheetName, gridRows) {
+  assertWritableSheet(sheetName);
   return withWriteLock(async () => {
     const client = await getSheetsClient();
     const spreadsheetId = getConfiguredSheetId();
@@ -396,6 +404,7 @@ export async function replaceSheetGrid(sheetName, gridRows) {
  * not already exist.  Safe to call repeatedly; no-ops when the sheet is present.
  */
 export async function ensureSheetExists(sheetName, headers) {
+  assertWritableSheet(sheetName);
   const client = await getSheetsClient();
   const spreadsheetId = getConfiguredSheetId();
 
@@ -444,6 +453,7 @@ export async function ensureSheetExists(sheetName, headers) {
  * present). Returns { added, sheetName }.
  */
 export async function ensureColumns(sheetName, columns) {
+  assertWritableSheet(sheetName);
   if (!Array.isArray(columns) || columns.length === 0) return { added: 0, sheetName };
 
   return withWriteLock(async () => {

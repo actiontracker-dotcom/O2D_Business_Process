@@ -1,0 +1,38 @@
+
+> inventory-stock-management@1.0.0 build
+> next build
+
+  ▲ Next.js 14.2.35
+  - Environments: .env.local
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully
+   Linting and checking validity of types ...
+   Collecting page data ...
+PageNotFoundError: Cannot find module for page: /admin/export
+    at getPagePath (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:94:15)
+    at requirePage (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:99:22)
+    at C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:103:84
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async loadComponentsImpl (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:103:26)
+    at async C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\build\utils.js:1116:32
+    at async Span.traceAsyncFn (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\trace\trace.js:154:20) {
+  code: 'ENOENT'
+}
+PageNotFoundError: Cannot find module for page: /api/accounts
+    at getPagePath (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:94:15)
+    at requirePage (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\require.js:99:22)
+    at C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:103:84
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async loadComponentsImpl (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\server\load-components.js:103:26)
+    at async C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\build\utils.js:1116:32
+    at async Span.traceAsyncFn (C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\trace\trace.js:154:20) {
+  code: 'ENOENT'
+}
+
+> Build error occurred
+Error: Failed to collect page data for /admin/export
+    at C:\Users\dell\Desktop\O2D_Business_Process\node_modules\next\dist\build\utils.js:1269:15
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  type: 'Error'
+}

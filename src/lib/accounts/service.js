@@ -50,6 +50,7 @@ export function requestsFor(ops, headers, ids, version) {
     },
   });
   for (const { sheet, index, values } of ops) {
+    check(sheet !== (process.env.INVENTORY_SHEET_NAME || 'Inventory') && sheet !== 'Inventory', 'Inventory is read-only');
     const sheetId = ids[sheet],
       cols = headers[sheet];
     for (const [key, value] of Object.entries(values)) {
@@ -146,6 +147,19 @@ async function read(write = false, detail = false, stock = false) {
   };
 }
 export function transact(body, user) {
+  return transactAccounts(body, user);
+}
+
+async function transactAccounts(body, user) {
+  const { readTransaction, mutateFulfillment } = await import('../fulfillment/service.js');
+  const order = (await readTransaction(['Orders'])).db.Orders.find(r => r['Order ID'] === body.orderId);
+  const scope = order?.['Accounts Approval Scope'] ? JSON.parse(order['Accounts Approval Scope']) : null;
+  if (order?.['Fulfillment Mode'] && scope) {
+    const actions = { record: 'payment', verify: 'verifyPayment', reverse: 'cancelPayment' };
+    const action = actions[body.action] || body.action;
+    check(['payment', 'verifyPayment', 'cancelPayment', 'approve', 'hold', 'reject', 'resume'].includes(action), 'Unsupported scoped Accounts action');
+    return mutateFulfillment({ action, orderId: body.orderId, operationId: body.operationId || crypto.randomUUID(), type: body.type, due: body.due, reason: body.remarks, amount: Number(body.amount), reference: body.reference, date: body.date, mode: body.mode, paymentId: body.paymentId }, user);
+  }
   return stockReservationMutex.runExclusive(async () => {
     const { rows, commit } = await read(true);
     const ops = plan(rows, body, user);
@@ -167,14 +181,48 @@ export async function accountsView(user, id) {
   const { rows, db } = await read(false, !!id && finance);
   const visible = rows.filter(
     (r) =>
-      r.account &&
+      r.account && !r.order['Fulfillment Mode'] &&
       (finance || r.account.status === 'Approved') &&
       (!id || r.id === id),
   );
+  const scopedRows = db.Orders.filter(order => {
+    if (!order['Fulfillment Mode'] || (id && order['Order ID'] !== id)) return false;
+    const scope = JSON.parse(order['Accounts Approval Scope'] || 'null');
+    return scope && (finance || scope.status === 'Approved' || scope.status === 'Invoiced');
+  }).map(order => {
+    const scope = JSON.parse(order['Accounts Approval Scope']);
+    const orderId = order['Order ID'];
+    const lines = scope.items.map(selection => {
+      const original = db.Order_Items.find(item => item['Order ID'] === orderId && item['Order Item ID'] === selection.id);
+      if (!original) return null;
+      const ratio = Number(selection.qty) / Number(original['Ordered Qty']);
+      return { ...original, 'Ordered Qty': selection.qty, 'Reserved Qty': selection.qty, 'GST Amount': Math.round(Number(original['GST Amount'] || 0) * ratio * 100) / 100, 'Total Amount': Math.round(Number(original['Total Amount'] || 0) * ratio * 100) / 100 };
+    }).filter(Boolean);
+    const history = db.Payments.filter(payment => {
+      if (payment['Order ID'] !== orderId) return false;
+      if (scope.invoiceId) return payment['Invoice ID'] === scope.invoiceId;
+      try { return JSON.parse(payment.Remark || '{}').scopeId === scope.id; } catch { return false; }
+    });
+    const paid = history.filter(payment => /^(verified|cleared)$/i.test(payment['Payment Status'])).reduce((sum, payment) => sum + Number(payment['Payment Amount'] || 0), 0);
+    const previousOrders = db.Orders.filter(other => other['Customer ID'] === order['Customer ID'] && other['Order ID'] !== orderId).map(other => {
+      const invoices = db.Invoices.filter(invoice => invoice['Order ID'] === other['Order ID'] && !/^cancel/i.test(invoice['Invoice Status']));
+      const receipts = db.Payments.filter(payment => payment['Order ID'] === other['Order ID'] && /^(verified|cleared)$/i.test(payment['Payment Status']));
+      return { id: other['Order ID'], balance: Math.max(0, invoices.reduce((sum, invoice) => sum + Number(invoice['Total Invoice Amount'] || 0), 0) - receipts.reduce((sum, payment) => sum + Number(payment['Payment Amount'] || 0), 0)), invoices: invoices.map(invoice => invoice['Invoice ID']), history: receipts };
+    });
+    const earlierInvoices = db.Invoices.filter(invoice => invoice['Order ID'] === orderId && invoice['Invoice ID'] !== scope.invoiceId && !/^cancel/i.test(invoice['Invoice Status']));
+    if (earlierInvoices.length) {
+      const earlierIds = new Set(earlierInvoices.map(invoice => invoice['Invoice ID']));
+      const earlierPayments = db.Payments.filter(payment => earlierIds.has(payment['Invoice ID']) && /^(verified|cleared)$/i.test(payment['Payment Status']));
+      previousOrders.push({ id: orderId + ' (earlier batches)', balance: Math.max(0, earlierInvoices.reduce((sum, invoice) => sum + Number(invoice['Total Invoice Amount'] || 0), 0) - earlierPayments.reduce((sum, payment) => sum + Number(payment['Payment Amount'] || 0), 0)), invoices: [...earlierIds], history: earlierPayments });
+    }
+    const previous = previousOrders.reduce((sum, other) => sum + other.balance, 0);
+    const stage = scope.status === 'Approved' ? 'Invoice' : scope.status === 'Invoiced' ? 'Dispatch' : 'Accounts';
+    return { scoped: true, id: orderId, customer: order['Customer ID'], customerKey: order['Customer ID'], stage, order, account: { ...scope, remarks: scope.remarks || '', hold: scope.reason, invoiceId: scope.invoiceId || '' }, total: scope.total, paid, balance: Math.max(0, scope.total - paid), previous, overdueAmount: 0, overdue: false, committed: scope.status === 'Invoiced', paymentStatus: paid >= scope.total ? 'Fully Paid' : paid > 0 ? 'Partially Paid' : 'Unpaid', lines: id ? lines : [], history: finance && id ? history : [], previousOrders, contact: '' };
+  });
   return {
     finance,
     invoice,
-    rows: visible.map(({ lines, history, inv, order, ...row }) => {
+    rows: [...visible.map(({ lines, history, inv, order, ...row }) => {
       const { ['Accounts Record']: unused, ...fields } = order;
       fields['Order Date'] =
         normalizeExcelDate(fields['Order Date']) || fields['Order Date'];
@@ -201,7 +249,7 @@ export async function accountsView(user, id) {
           history: p.history,
         })),
       };
-    }),
+    }), ...scopedRows],
   };
 }
 
@@ -227,6 +275,7 @@ export function completeReservedDispatch(id, fields, user) {
       ['A RAIPUR', 'B RAIGARH', 'C AMBIKAPUR', 'D SATNA'].includes(source),
       'Invalid dispatch location',
     );
+    const tallyHolds = [];
     const ops = [],
       totals = new Map();
     const key = (p) =>
@@ -262,17 +311,14 @@ export function completeReservedDispatch(id, fields, user) {
         Number.isFinite(current) && current >= qty,
         'Insufficient ' + source + ' stock for ' + part,
       );
-      ops.push({
-        sheet,
-        index: matches[0]._index,
-        values: { [source]: current - qty },
-      });
+      tallyHolds.push({ part, location: source, expected: current - qty });
     }
     ops.push({
       sheet: 'Dispatch',
       index: dispatch._index,
       values: {
         ...fields,
+        Remark: JSON.stringify({ note: fields.Remark || dispatch.Remark || '', tallyHolds }),
         'Approved By': user,
         'Dispatch Status': 'Completed',
       },

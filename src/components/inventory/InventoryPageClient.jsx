@@ -129,8 +129,8 @@ export default function InventoryPageClient({ endpoint = '/api/inventory', extra
         onSort={handleSort}
         onPageChange={setPage}
         onRetry={refetch}
-        onEdit={setEditingRecord}
-        isAdmin={isAdmin}
+        onEdit={undefined}
+        isAdmin={false}
       />
 
       <FilterDrawer
@@ -140,7 +140,6 @@ export default function InventoryPageClient({ endpoint = '/api/inventory', extra
         onApply={(f) => { setFilters(f); setPage(1); setFilterDrawerOpen(false); }}
       />
 
-      <EditRecordModal record={editingRecord} onClose={() => setEditingRecord(null)} onSaved={refetch} />
     </div>
   );
 }

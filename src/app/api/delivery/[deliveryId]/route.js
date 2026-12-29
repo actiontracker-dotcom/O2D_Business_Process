@@ -38,6 +38,13 @@ export async function PATCH(request, { params }) {
 
     const body = await request.json();
     const { updates } = body;
+    if (/^FV-/.test(deliveryId)) {
+      const { readTransaction, mutateFulfillment } = await import('@/lib/fulfillment/service');
+      const tx = await readTransaction(['Delivery']);
+      const delivery = tx.db.Delivery.find(row => row['Delivery ID'] === deliveryId);
+      if (!delivery) return jsonError('Delivery not found', 404);
+      return NextResponse.json(await mutateFulfillment({ action: 'verifyReceipt', orderId: delivery['Order ID'], deliveryId, operationId: body.operationId || crypto.randomUUID() }, session));
+    }
 
     if (!updates || typeof updates !== 'object') {
       return jsonError('Request must include an "updates" object.', 400);

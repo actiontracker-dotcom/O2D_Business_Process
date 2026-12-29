@@ -37,6 +37,7 @@ function serializeOrder(row) {
   const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
+    fulfillmentMode: parseText(row['Fulfillment Mode']),
     accounts: JSON.parse(row['Accounts Record'] || 'null'),
     orderNumber: parseText(row['Order Number']) || parseText(row['Customer PO No']) || parseText(row['Order ID']) || '',
     customerId: parseText(row['Customer ID']),

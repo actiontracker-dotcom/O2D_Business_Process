@@ -45,7 +45,7 @@ const snapshot = (order, items) =>
     )
     .digest('hex');
 
-export function records(db, policies = {}, date = today()) {
+export function records(db, _policies = {}, date = today()) {
   const items = group(db.Order_Items, 'Order ID');
   const invoices = db.Invoices.filter(
     (i) => !/^cancel/i.test(i['Invoice Status']),
@@ -57,7 +57,7 @@ export function records(db, policies = {}, date = today()) {
   );
   const bills = group(invoices, 'Order ID');
   // Optional order-level mapping for sync sources without stable customer IDs.
-  const mapped = policies.byOrder || {};
+  const mapped = {};
   const rows = db.Orders.filter((o) => o['Order ID']).map((order) => {
     const id = order['Order ID'],
       customer = order['Customer ID'],
@@ -148,9 +148,6 @@ export function records(db, policies = {}, date = today()) {
     exposure.set(r.customerKey, e);
   }
   for (const r of rows) {
-    const policy = Object.hasOwn(policies, r.customerKey)
-      ? policies[r.customerKey]
-      : null;
     const e = exposure.get(r.customerKey);
     const peers = (e?.count || 0) - Number(r.committed);
     const known = !!r.customerKey && !missingIds.has(name(r)) && !e?.invalid;
@@ -162,20 +159,6 @@ export function records(db, policies = {}, date = today()) {
       known && peers && e.unknown === Number(r.committed && unknownDue(r))
         ? (e.late - (r.committed && r.overdue ? cents(r.balance) : 0)) / 100
         : null;
-    r.limit = policy?.limit;
-    r.days = policy?.days;
-    r.available =
-      known && Number.isFinite(r.limit)
-        ? (cents(r.limit) - cents(r.previous)) / 100
-        : null;
-    r.eligible =
-      known &&
-      policy?.eligible === true &&
-      Number.isInteger(r.days) &&
-      r.days > 0 &&
-      r.available !== null &&
-      r.balance <= r.available &&
-      (!peers || r.overdueAmount === 0);
   }
   return rows;
 }
@@ -259,6 +242,7 @@ export function plan(
     actor && r && rows.filter((x) => x.id === id).length === 1,
     'Unique order and authenticated user required',
   );
+  check(!r.order['Fulfillment Mode'], 'Use the order fulfillment controls for this order');
   const ops = [];
   const put = (sheet, row, values) =>
     ops.push({ sheet, index: row?._index, values });
@@ -647,8 +631,6 @@ export function plan(
               total: r.total,
               paid: r.paid,
               balance: r.balance,
-              limit: r.limit,
-              days: r.days,
               previous: r.previous,
               approvedBy: actor,
               approvedAt: now,

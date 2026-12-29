@@ -1,0 +1,52 @@
+(node:4052) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/orders/orderLifecycle.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ immediate, multiple receipts, duplicate clicks, verified allocation, dispatch (21.8148ms)
+✔ credit exposure and delivered receipt 0 (3.7773ms)
+✔ credit exposure and delivered receipt 25000 (2.5194ms)
+✔ credit exposure and delivered receipt 12345.67 (2.8939ms)
+✔ hold, roles, shortage, invalid credit, failed batch and retry (2.8037ms)
+✔ approval invalidation, timeline and pipeline (69.614ms)
+✔ protected stock, cancellation and already deducted dispatch (7.7799ms)
+✔ credit date validation and unblocked credit approval (1.6257ms)
+✔ legacy invoices remain separate, verified receipts counted once and missing due dates block credit (0.7721ms)
+✔ shared financial summary excludes pending and reversed receipts from verified totals (28.4262ms)
+✔ named range revision protects batch and cell writes preserve surrounding columns (2.8288ms)
+✔ coordinated single-click verify & send to invoice for immediate and partial payments (1.6096ms)
+✔ customer without credit policy (e.g. HARSH MINERALS) can be approved directly for credit payment (0.9123ms)
+(node:20156) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/fulfillment/service.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ two independent transaction snapshots cannot both commit; stale batch leaves no partial rows (17.9131ms)
+✔ lost response after successful commit is resolved by Operation ID without duplicate records (50.2521ms)
+✔ missing schema and unauthorized users cannot mutate (3.5404ms)
+✔ replenishment updates item summaries in the same batch and the next check writes nothing (10.8472ms)
+✔ fresh Tally quantity must reflect dispatch before FIFO can allocate again (5.1451ms)
+✔ Inventory writes are rejected by generic and inventory services (4.3088ms)
+✔ Inventory page loader and FIFO transaction see external Tally 10 to 8 change (3.3996ms)
+✔ failed forced Inventory refresh never serves an old cached quantity (0.9764ms)
+✔ fresh Inventory read does not join an older in-flight read (14.3519ms)
+(node:13836) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/dell/Desktop/O2D_Business_Process/src/lib/permissions.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\dell\Desktop\O2D_Business_Process\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 30 + 20 quantities use one master order, separate approvals/invoices and final verified delivery (73.4027ms)
+✔ full order regression, multiple dispatches, receipt 8 of 10, payment and receipt idempotency (23.2576ms)
+✔ exact duplicate part lines, decimal quantities, rounding and additional charges reconcile (45.4178ms)
+✔ invalid quantities, duplicate lines, unavailable stock, permissions and operation reuse fail closed (10.4483ms)
+✔ cancel invoice releases unused reservation; dispatch reversal restores exactly once; delivery never deducts (8.7786ms)
+✔ legacy ambiguity is reported without inventing quantities or modifying data (3.0106ms)
+✔ schema gate detects missing and duplicate headers and supports all 16 required tables (1.9087ms)
+✔ managed stock protects commitments, preserves manual allocations and is idempotent after partial dispatch (11.0571ms)
+✔ manual release preserves invoiced stock, and held scopes can resume without losing advances (7.5811ms)
+✔ different UOM lines must each be delivered; dashboard keeps partial orders active (20.6097ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8052.7953

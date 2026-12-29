@@ -611,6 +611,7 @@ export async function getInvoicePaymentSummary(invoiceId) {
 }
 
 export async function createPayment(invoiceId, paymentData, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
 
@@ -709,6 +710,7 @@ export async function createPayment(invoiceId, paymentData, user = 'System') {
 }
 
 export async function updatePayment(paymentId, updates, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(paymentId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const { headerRow, headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
 
@@ -882,6 +884,7 @@ async function ensureDispatchAfterPaymentVerify({ orderId, invoiceId, paymentId,
  * record exists (idempotent — never duplicates Dispatch rows).
  */
 export async function verifyPayment(paymentId, user = 'System', { remark } = {}) {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(paymentId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
   const { headerIndex, dataRows } = await readSheet(SHEET_NAMES.PAYMENTS, { forceRefresh: true });
@@ -1027,6 +1030,7 @@ export async function verifyPayment(paymentId, user = 'System', { remark } = {})
  * and logs activity. Does NOT alter operational order lifecycle stage.
  */
 export async function cancelPayment(paymentId, user = 'System', { reason } = {}) {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(paymentId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(paymentId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const cleanReason = String(reason || '').trim();
   if (!cleanReason) {

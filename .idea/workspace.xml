@@ -5,8 +5,48 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="7eb39be2-50f6-4cd5-b9a1-cc4656a58bf1" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.data/email-queue.json" beforeDir="false" afterPath="$PROJECT_DIR$/.data/email-queue.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/orders/StatusPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/StatusPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/accounts/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/accounts/page.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/admin/import/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/admin/import/page.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/cron/recheck-stock/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/cron/recheck-stock/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/delivery/[deliveryId]/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/delivery/[deliveryId]/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/delivery/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/delivery/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/dispatch/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/dispatch/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/inventory/import/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/inventory/import/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/inventory/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/inventory/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/invoices/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/invoices/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/partial-deliver/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/partial-deliver/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/partial-deliver/[orderId]/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/partial-deliver/[orderId]/page.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/partial-deliver/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/partial-deliver/page.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/receivables/page.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/receivables/page.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/accounts/Accounts.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/accounts/Accounts.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/dispatch/DispatchDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/dispatch/DispatchDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/inventory/InventoryPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/inventory/InventoryPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/invoices/InvoiceDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/invoices/InvoiceDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/orders/OrdersPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/OrdersPageClient.jsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/hooks/useInventoryQuery.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/hooks/useInventoryQuery.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/accounts/rules.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/accounts/rules.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/accounts/service.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/accounts/service.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/delivery/deliveryService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/delivery/deliveryService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/dispatch/dispatchService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/dispatch/dispatchService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/googleSheets/googleSheetsService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/googleSheets/sheetConfig.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/googleSheets/sheetConfig.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/inventory/inventoryService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/inventory/inventoryService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/invoices/invoiceItemsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/invoices/invoiceItemsService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/invoices/invoicesService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/invoices/invoicesService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/ordersService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/ordersService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/orders/reservationService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/reservationService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/otdDashboard/otdDashboardService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/otdDashboard/otdDashboardService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/otdDashboard/otdMetrics.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/otdDashboard/otdMetrics.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/payments/financialSummaryService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/payments/financialSummaryService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/payments/paymentsService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/payments/paymentsService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/sync/quotationSyncService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/sync/quotationSyncService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/accounts-http.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/accounts-http.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/accounts.test.mjs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/accounts.test.mjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/fixture.cjs" beforeDir="false" afterPath="$PROJECT_DIR$/tests/fixture.cjs" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

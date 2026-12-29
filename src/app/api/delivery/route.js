@@ -39,6 +39,15 @@ export async function POST(request) {
     if (!dispatchId) {
       return jsonError('dispatchId is required.', 400);
     }
+    if (/^FD-/.test(dispatchId)) {
+      const { readTransaction, mutateFulfillment } = await import('@/lib/fulfillment/service');
+      const tx = await readTransaction(['Dispatch', 'Dispatch_Items']);
+      const dispatch = tx.db.Dispatch.find(row => row['Dispatch ID'] === dispatchId);
+      if (!dispatch) return jsonError('Dispatch not found', 404);
+      const available = tx.db.Dispatch_Items.filter(item => item['Dispatch ID'] === dispatchId && item.Status === 'Completed');
+      const selected = Array.isArray(body.items) && body.items.length ? body.items.map(entry => ({ id: entry.dispatchItemId || entry.id, qty: Number(entry.qty ?? entry.deliveredQty) })) : available.map(item => ({ id: item['Dispatch Item ID'], qty: Number(item['Dispatched Qty']) }));
+      return NextResponse.json(await mutateFulfillment({ action: 'receipt', orderId: dispatch['Order ID'], dispatchId, operationId: body.operationId || crypto.randomUUID(), receivedBy, contact: receiverContact, podNumber, podFile, reason: deliveryRemark, items: selected }, session));
+    }
 
     const result = await createDelivery({
       dispatchId,

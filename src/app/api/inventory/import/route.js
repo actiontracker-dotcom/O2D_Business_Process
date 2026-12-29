@@ -116,6 +116,7 @@ export async function POST(request) {
     }
 
     if (mode === 'confirm') {
+      return jsonError('Inventory is read-only; Tally owns physical stock.', 405);
       const result = await replaceSheetGrid(INVENTORY_SHEET_NAME, gridRows);
       invalidateCache();
       logActivity({

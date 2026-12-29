@@ -260,6 +260,7 @@ export async function validateInvoiceForSendToPayment(invoiceId) {
  * Common lifecycle: Invoice → Payment.
  */
 export async function sendInvoiceToPayment(invoiceId, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceId))) throw new Error('Use the order fulfillment controls for this record.');
   const validation = await validateInvoiceForSendToPayment(invoiceId);
   if (!validation.success) {
     return { success: false, error: validation.error };
@@ -367,6 +368,7 @@ export async function sendInvoiceToPayment(invoiceId, user = 'System') {
 }
 
 export async function updateInvoice(invoiceId, updates, user = 'System') {
+  if (/^(FI|FL|FP|FD|FV)-/.test(String(invoiceId))) throw new Error('Use the order fulfillment controls for this record.');
   if (/^(AI|AL|AP)-/i.test(String(invoiceId).trim())) throw new Error('Managed by Accounts. Use the Accounts workflow.');
   const today = todaySheetDate();
 

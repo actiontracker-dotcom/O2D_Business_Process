@@ -50,8 +50,11 @@ export async function POST(request) {
   const session = requireModuleAccess('invoice');
   if (!session) return jsonError('Invoice module access required.', 403);
   try {
-    const { orderId } = await request.json();
+    const { orderId, operationId } = await request.json();
     if (!orderId) return jsonError('Order ID required', 400);
+    const { readTransaction, mutateFulfillment } = await import('@/lib/fulfillment/service');
+    const order = (await readTransaction(['Orders'])).db.Orders.find(row => row['Order ID'] === orderId);
+    if (order?.['Fulfillment Mode']) return NextResponse.json(await mutateFulfillment({ action: 'invoice', orderId, operationId: operationId || crypto.randomUUID() }, session));
     return NextResponse.json(await createInvoice(orderId, session));
   } catch (e) {
     return e instanceof RuleError

@@ -1,0 +1,15 @@
+{
+  "schema": {
+    "ready": true,
+    "issues": []
+  },
+  "orders": [
+    {
+      "orderId": "ORD-20261228-0001",
+      "issues": [],
+      "warnings": [
+        "Legacy invoice item AL-08730fec-3eb6-4aae-b24e-f75966292ec4 linked by unique part/UOM"
+      ]
+    }
+  ]
+}

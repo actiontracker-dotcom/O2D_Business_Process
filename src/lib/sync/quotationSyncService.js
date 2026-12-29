@@ -154,6 +154,8 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
     ) || null;
   } catch { /* first order */ }
 
+  if (existingOrderRow?.['Fulfillment Mode']) return { orderId: existingOrderRow['Order ID'], skipped: true, reason: 'Fulfillment started; original order values are protected.' };
+
   let orderIdFinal;
   let orderCreated = false;
 

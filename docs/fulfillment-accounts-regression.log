@@ -1,0 +1,79 @@
+Prepared fixture
+invoices  400 173 ms
+accounts send 200 151 ms
+accounts send 200 151 ms
+accounts record 200 93 ms
+accounts record 200 93 ms
+accounts?id=LOCAL-1  200 39 ms
+accounts verify 200 72 ms
+accounts verify 200 77 ms
+accounts approve 400 29 ms
+accounts approve 200 42 ms
+accounts approve 200 42 ms
+invoices  200 40 ms
+invoices  200 40 ms
+accounts dispatch 200 48 ms
+accounts dispatch 200 47 ms
+accounts?id=LOCAL-1  200 22 ms
+Concurrent workflow passed
+dispatch/AD-44dab1ef-b8e0-44d8-b437-50df57fcc774 move-to-delivery 200 74 ms
+delivery/DLV-20261228-0001  200 47 ms
+accounts?id=LOCAL-1  200 20 ms
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+accounts record 200 44 ms
+accounts record 200 44 ms
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+accounts?id=LOCAL-1  200 20 ms
+accounts verify 200 40 ms
+accounts verify 200 40 ms
+accounts?id=LOCAL-1  200 18 ms
+Delivered collection passed
+orders/ORD-20261228-0001  200 88 ms
+accounts send 200 29 ms
+Sync verified Available
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+orders/ORD-20261228-0002  200 24 ms
+accounts send 400 25 ms
+Sync verified Material Required
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+accounts record 200 19 ms
+accounts?id=LOCAL-2  200 13 ms
+accounts verify 200 15 ms
+accounts approve 200 18 ms
+invoices  200 19 ms
+accounts dispatch 200 14 ms
+accounts?id=LOCAL-2  200 16 ms
+dispatch/AD-b6e20d51-0c1d-4b99-8356-57da429126a5 move-to-delivery 200 27 ms
+delivery/DLV-20261228-0002  200 19 ms
+accounts?id=LOCAL-2  200 19 ms
+Delivery passed Immediate Payment
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+accounts approve 200 21 ms
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+invoices  200 21 ms
+accounts dispatch 200 16 ms
+accounts?id=LOCAL-3  200 27 ms
+dispatch/AD-59fd2e29-568c-43a7-8d56-47712da51be9 move-to-delivery 200 23 ms
+delivery/DLV-20261228-0003  200 22 ms
+accounts?id=LOCAL-3  200 21 ms
+Delivery passed Credit Payment
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+otd-dashboard  200 39 ms
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+orders?status=all  200 26 ms
+orders?status=active  200 16 ms
+Status and active queue checked 2
+accounts?id=LOCAL-4  200 21 ms
+accounts?id=LOCAL-4  200 16 ms
+Role controls and failure retry passed
+payments/PAY-OLD/verify  200 46 ms
+orders/HISTORY?fresh=1  200 20 ms
+Legacy continuation passed
+delivery/DLV-S  200 16 ms
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+orders/SPLIT?fresh=1  200 23 ms
+partial-deliver  200 31 ms
+Partial delivery passed
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+[emailService] Email dispatch skipped: Email system is disabled via EMAIL_ENABLED=false
+Stock, audit uniqueness and concurrent credit limit passed
