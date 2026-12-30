@@ -419,14 +419,51 @@ export default function StatusPageClient() {
               const fin = row.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
               const isFullyPaid = fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
               const pendingAmount = Number(fin.outstandingAmount) || 0;
+              const ps = row.partialSummary || {};
+              const isDispatchState = row.orderStatus === 'Dispatch';
+              const isDeliveryState = row.orderStatus === 'Delivery' || row.orderStatus === 'Partially Delivered';
+              const isDeliveredState = row.orderStatus === 'Delivered' || row.orderStatus === 'Closed';
+              const accentClass = isCancelled
+                ? 'border-l-4 border-l-rose-500'
+                : isDeliveredState
+                  ? 'border-l-4 border-l-emerald-500'
+                  : isDeliveryState
+                    ? 'border-l-4 border-l-teal-500'
+                    : isDispatchState
+                      ? 'border-l-4 border-l-indigo-500'
+                      : row.orderStatus === 'Invoice'
+                        ? 'border-l-4 border-l-blue-500'
+                        : row.orderStatus === 'Accounts'
+                          ? 'border-l-4 border-l-violet-500'
+                          : row.orderStatus === 'Material Required'
+                            ? 'border-l-4 border-l-amber-500'
+                            : 'border-l-4 border-l-slate-300 dark:border-l-slate-700';
+
+              const iconBoxClass = isDeliveredState
+                ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm'
+                : isDeliveryState
+                  ? 'bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-sm'
+                  : isDispatchState
+                    ? 'bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-sm'
+                    : isCancelled
+                      ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300'
+                      : 'bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400';
+
+              const RowIcon = isDeliveredState ? PackageCheck : isDeliveryState || isDispatchState ? Truck : ShoppingBag;
 
               return (
-                <div key={row.orderId} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:shadow-md transition-all duration-150 space-y-3 dark:border-slate-800 dark:bg-slate-900">
+                <div
+                  key={row.orderId}
+                  className={cn(
+                    'rounded-xl border border-slate-200 bg-white p-4 shadow-xs hover:shadow-md transition-all duration-150 space-y-3 dark:border-slate-800 dark:bg-slate-900',
+                    accentClass,
+                  )}
+                >
                   {/* Row 1 */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400">
-                        <ShoppingBag size={20} />
+                      <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl', iconBoxClass)}>
+                        <RowIcon size={20} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -453,6 +490,21 @@ export default function StatusPageClient() {
                               {fin.status === 'PARTIAL' ? 'Partially Paid' : 'Unpaid'} · {formatCurrency(pendingAmount)}
                             </span>
                           ) : null}
+                          {ps.totalDeliveredQty > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              <PackageCheck size={12} /> Delivered: {ps.totalDeliveredQty}/{row.totalRequiredQty || ps.totalDeliveredQty}
+                            </span>
+                          )}
+                          {ps.totalInTransitQty > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300">
+                              <Truck size={12} /> In Transit: {ps.totalInTransitQty}
+                            </span>
+                          )}
+                          {ps.totalAwaitingDispatchQty > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300">
+                              <Clock size={12} /> Awaiting Dispatch: {ps.totalAwaitingDispatchQty}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

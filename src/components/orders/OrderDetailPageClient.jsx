@@ -1761,6 +1761,176 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
               </div>
             )}
 
+            {/* Eye-Catching Dispatch Records Section */}
+            {dispatchesList.length > 0 && (
+              <div className="rounded-2xl border border-indigo-200/80 bg-white shadow-sm overflow-hidden dark:border-indigo-900/60 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-indigo-600 via-indigo-500 to-blue-600 px-5 py-3.5 text-white">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 backdrop-blur-xs">
+                      <Truck size={18} className="text-white" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold tracking-tight">Dispatch Details ({dispatchesList.length})</h2>
+                      <p className="text-[11px] text-indigo-100">Shipment batches, transporter & LR tracking</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold text-white ring-1 ring-inset ring-white/30">
+                    Total Dispatched Qty: {dispatchesList.reduce((s, d) => s + (Number(d.dispatchQty) || 0), 0)}
+                  </span>
+                </div>
+                <div className="p-4 space-y-3">
+                  {dispatchesList.map((d, idx) => {
+                    const isDone = (d.dispatchStatus || '').toLowerCase() === 'completed';
+                    const cleanNote = formatRemarkText(d.remark);
+                    return (
+                      <div key={d.dispatchId || idx} className="rounded-xl border border-indigo-100 bg-gradient-to-br from-indigo-50/60 via-white to-blue-50/40 p-4 space-y-3 transition-shadow hover:shadow-sm dark:border-slate-800 dark:from-slate-800/80 dark:to-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100/80 pb-2.5 dark:border-slate-800">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Batch #{idx + 1}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                              {d.dispatchNumber || d.dispatchId}
+                            </span>
+                            <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 ring-inset', isDone ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300')}>
+                              {d.dispatchStatus || 'Pending'}
+                            </span>
+                          </div>
+                          <a
+                            href={`/dispatch/${d.dispatchId}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 transition-colors"
+                          >
+                            Open Dispatch →
+                          </a>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Dispatch Date</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{formatDisplayDate(d.dispatchDate) || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Dispatch Qty</span>
+                            <span className="font-bold text-indigo-700 dark:text-indigo-300">{d.dispatchQty}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Transporter</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{d.transporter || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">LR Number</span>
+                            <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">{d.lrNumber || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Vehicle Number</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{d.vehicleNumber || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Prepared By</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{d.preparedBy || '—'}</span>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Dispatch Address</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{d.dispatchAddress || '—'}</span>
+                          </div>
+                        </div>
+                        {cleanNote && (
+                          <div className="border-t border-indigo-100/80 pt-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                            <span className="font-semibold text-slate-700 dark:text-slate-200">Remark:</span> {cleanNote}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Eye-Catching Delivery & POD Records Section */}
+            {deliveriesList.length > 0 && (
+              <div className="rounded-2xl border border-teal-200/80 bg-white shadow-sm overflow-hidden dark:border-teal-900/60 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 px-5 py-3.5 text-white">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 backdrop-blur-xs">
+                      <PackageCheck size={18} className="text-white" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold tracking-tight">Delivery & POD Details ({deliveriesList.length})</h2>
+                      <p className="text-[11px] text-teal-100">Customer receipt confirmation & proof of delivery</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold text-white ring-1 ring-inset ring-white/30">
+                    {deliveriesList.filter((d) => ['verified', 'completed'].includes((d.deliveryStatus || '').toLowerCase())).length} / {deliveriesList.length} Verified
+                  </span>
+                </div>
+                <div className="p-4 space-y-3">
+                  {deliveriesList.map((d, idx) => {
+                    const isVerified = ['verified', 'completed'].includes((d.deliveryStatus || '').toLowerCase());
+                    const cleanNote = formatRemarkText(d.deliveryRemark);
+                    return (
+                      <div key={d.deliveryId || idx} className="rounded-xl border border-teal-100 bg-gradient-to-br from-teal-50/60 via-white to-emerald-50/40 p-4 space-y-3 transition-shadow hover:shadow-sm dark:border-slate-800 dark:from-slate-800/80 dark:to-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100/80 pb-2.5 dark:border-slate-800">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="inline-flex items-center rounded-md bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              Batch #{idx + 1}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-teal-950 dark:text-teal-200">
+                              {d.deliveryId}
+                            </span>
+                            <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold ring-1 ring-inset', isVerified ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300')}>
+                              {d.deliveryStatus || 'Pending'}
+                            </span>
+                          </div>
+                          <a
+                            href={`/delivery/${d.deliveryId}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 transition-colors"
+                          >
+                            Open Delivery →
+                          </a>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Delivery Date</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{formatDisplayDate(d.deliveryDate) || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Received By</span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">{d.receivedBy || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">POD Number</span>
+                            <span className="font-mono font-bold text-teal-700 dark:text-teal-300">{d.podNumber || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Contact</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{d.receiverContact || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Verified By</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{d.verifiedBy || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Verification Date</span>
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{formatDisplayDate(d.verificationDate) || '—'}</span>
+                          </div>
+                          {d.podFile && (
+                            <div className="sm:col-span-2">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">POD File / Reference</span>
+                              <span className="font-medium text-teal-700 dark:text-teal-300 break-all">{d.podFile}</span>
+                            </div>
+                          )}
+                        </div>
+                        {cleanNote && (
+                          <div className="border-t border-teal-100/80 pt-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                            <span className="font-semibold text-slate-700 dark:text-slate-200">Remark:</span> {cleanNote}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
 
           </div>
 
