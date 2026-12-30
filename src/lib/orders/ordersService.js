@@ -1947,32 +1947,33 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
 
   // Related module references (resolved via Order ID — status stays on Orders)
   let invoice = null;
+  let invoices = [];
   let materialRequest = null;
   if (invoiceRows) {
     const active = invoiceRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Invoice ID']))
       .filter((r) => parseText(r['Invoice Status']).toLowerCase() !== 'cancelled');
-    if (active.length > 0) {
-      const row = active[active.length - 1];
-      invoice = {
-        invoiceId: parseText(row['Invoice ID']),
-        invoiceNumber: parseText(row['Invoice Number']),
-        invoiceStatus: parseText(row['Invoice Status']) || 'Draft',
-        invoiceDate: normalizeExcelDate(row['Invoice Date']) || parseText(row['Invoice Date']) || '',
-        billingType: parseText(row['Billing Type']),
-        billingAddress: parseText(row['Billing Address']),
-        shippingAddress: parseText(row['Shipping Address']),
-        gstNo: parseText(row['GST No']),
-        basicAmount: parseNumber(row['Basic Amount']),
-        gstAmount: parseNumber(row['GST Amount']),
-        otherAmount: parseNumber(row['Other Amount']),
-        discount: parseNumber(row['Discount']),
-        totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
-        paymentTerms: parseText(row['Payment Terms']),
-        createdBy: parseText(row['Created By']),
-        createdDate: parseText(row['Created Date']),
-        remark: parseText(row['Remark']),
-      };
+    invoices = active.map((row) => ({
+      invoiceId: parseText(row['Invoice ID']),
+      invoiceNumber: parseText(row['Invoice Number']),
+      invoiceStatus: parseText(row['Invoice Status']) || 'Draft',
+      invoiceDate: normalizeExcelDate(row['Invoice Date']) || parseText(row['Invoice Date']) || '',
+      billingType: parseText(row['Billing Type']),
+      billingAddress: parseText(row['Billing Address']),
+      shippingAddress: parseText(row['Shipping Address']),
+      gstNo: parseText(row['GST No']),
+      basicAmount: parseNumber(row['Basic Amount']),
+      gstAmount: parseNumber(row['GST Amount']),
+      otherAmount: parseNumber(row['Other Amount']),
+      discount: parseNumber(row['Discount']),
+      totalInvoiceAmount: parseNumber(row['Total Invoice Amount']),
+      paymentTerms: parseText(row['Payment Terms']),
+      createdBy: parseText(row['Created By']),
+      createdDate: parseText(row['Created Date']),
+      remark: parseText(row['Remark']),
+    }));
+    if (invoices.length > 0) {
+      invoice = invoices[invoices.length - 1];
     }
   } /* else: invoices sheet unavailable */
 
@@ -2072,6 +2073,13 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     const mapped = userMap.get(trimmed.toLowerCase());
     return mapped || trimmed;
   };
+
+  for (const inv of invoices) {
+    inv.createdBy = resolveUserName(inv.createdBy);
+  }
+  if (invoice) {
+    invoice.createdBy = resolveUserName(invoice.createdBy);
+  }
 
   let payments = [];
   let payment = null;
@@ -2190,7 +2198,7 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     order.orderStatus = 'Available';
   }
 
-  return { order, items, summary, invoice, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries, customer };
+  return { order, items, summary, invoice, invoices, materialRequest, payment, dispatch, delivery, payments, dispatches, deliveries, customer };
 }
 
 /**

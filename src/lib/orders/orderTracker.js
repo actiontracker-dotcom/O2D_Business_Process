@@ -257,7 +257,7 @@ export function getCurrentStageIndex(order, moduleData, activeStages = TRACKER_S
     return activeStages.findIndex((s) => s.key === 'dispatch');
   }
 
-  if (orderStatus === LIFECYCLE.DELIVERY) {
+  if (orderStatus === LIFECYCLE.DELIVERY || orderStatus === LIFECYCLE.PARTIALLY_DELIVERED || orderStatus === 'Partially Delivered') {
     return activeStages.findIndex((s) => s.key === 'delivery');
   }
 

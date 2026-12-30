@@ -184,6 +184,26 @@ test('approval invalidation, timeline and pipeline', () => {
       scoped.stages.findIndex((s) => s.key === 'invoice'),
   );
   assert.equal(scoped.currentStageKey, 'invoice');
+  const partialTl = buildOrderTimeline(
+    {
+      orderId: 'P1',
+      orderStatus: 'Partially Delivered',
+      accountsApprovalScope: JSON.stringify({
+        status: 'Invoiced',
+        requestedAt: '2026-12-30T06:00:00Z',
+        approvedAt: '2026-12-30T07:00:00Z',
+      }),
+    },
+    [
+      { orderedQty: 2, requiredQty: 2, invoicedQty: 2, dispatchedQty: 2, deliveredQty: 2 },
+      { orderedQty: 1, requiredQty: 1, invoicedQty: 1, dispatchedQty: 1, deliveredQty: 0 },
+    ],
+    {},
+  );
+  assert.equal(partialTl.currentStageKey, 'delivery');
+  assert.equal(partialTl.hasPartialFulfillment, true);
+  assert.equal(partialTl.stages.find((s) => s.key === 'dispatch').state, 'completed');
+  assert.equal(partialTl.stages.find((s) => s.key === 'delivery').state, 'current');
   db.Orders[0]['Payment Terms'] = 'changed';
   assert.throws(() => run('invoice'));
   run('resume');

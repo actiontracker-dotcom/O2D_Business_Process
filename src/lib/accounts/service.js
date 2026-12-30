@@ -155,6 +155,24 @@ async function transactAccounts(body, user) {
   const order = (await readTransaction(['Orders'])).db.Orders.find(r => r['Order ID'] === body.orderId);
   const scope = order?.['Accounts Approval Scope'] ? JSON.parse(order['Accounts Approval Scope']) : null;
   if (order?.['Fulfillment Mode'] && scope) {
+    if (body.action === 'send') {
+      const { fulfillmentView } = await import('../fulfillment/model.mjs');
+      const tx = await readTransaction();
+      const view = fulfillmentView(tx.db, body.orderId);
+      const eligibleItems = view.items
+        .filter((i) => i.eligibleInvoiceQty > 0)
+        .map((i) => ({ id: i.orderItemId, qty: i.eligibleInvoiceQty }));
+      check(eligibleItems.length > 0, 'No available uninvoiced items remain to send to Accounts.');
+      const isPartial = order['Fulfillment Mode'] === 'Partial' || scope.mode === 'Partial';
+      return mutateFulfillment({
+        action: 'request',
+        orderId: body.orderId,
+        operationId: body.operationId || crypto.randomUUID(),
+        mode: isPartial ? 'Partial' : 'Full',
+        deliveryTermsConfirmed: isPartial ? true : Boolean(scope.deliveryTermsConfirmed),
+        items: eligibleItems,
+      }, user);
+    }
     const actions = { record: 'payment', verify: 'verifyPayment', reverse: 'cancelPayment' };
     const action = actions[body.action] || body.action;
     check(['payment', 'verifyPayment', 'cancelPayment', 'approve', 'hold', 'reject', 'resume'].includes(action), 'Unsupported scoped Accounts action');

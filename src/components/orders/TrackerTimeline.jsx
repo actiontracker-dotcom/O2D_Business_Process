@@ -205,6 +205,7 @@ export default function TrackerTimeline({
           timeline.orderStatus === 'Payment' && 'bg-cyan-50 text-cyan-700 ring-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-400 dark:ring-cyan-800/60',
           timeline.orderStatus === 'Dispatch' && 'bg-indigo-50 text-indigo-700 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-400 dark:ring-indigo-800/60',
           timeline.orderStatus === 'Delivery' && 'bg-teal-50 text-teal-700 ring-teal-200 dark:bg-teal-950/60 dark:text-teal-400 dark:ring-teal-800/60',
+          timeline.orderStatus === 'Partially Delivered' && 'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800/60',
           'bg-slate-100 text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700'
         )}>
           {timeline.orderStatus}

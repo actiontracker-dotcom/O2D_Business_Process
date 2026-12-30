@@ -858,7 +858,10 @@ export default function OrdersPageClient() {
       const res = await fetch('/api/orders/check-stock', { method: 'POST' });
       const r = await res.json();
       if (!res.ok) throw new Error(r.error || 'Stock check failed');
-      setStockSummary(`${r.checkedOrders} orders checked; ${r.ordersUpdated} updated; ${r.movedToAvailable.length} became available; ${r.partialImprovements} partially improved; ${r.unchangedOrders} unchanged; ${r.failedRecords} failed. ${r.timingMs.totalMs} ms.`);
+      const deferredNote = r.deferred && r.pendingParts?.length
+        ? ` (Tally deduction still pending for: ${r.pendingParts.join(', ')})`
+        : '';
+      setStockSummary(`${r.checkedOrders} orders checked; ${r.ordersUpdated} updated; ${r.movedToAvailable.length} became available; ${r.partialImprovements} partially improved; ${r.unchangedOrders} unchanged; ${r.failedRecords} failed. ${r.timingMs.totalMs} ms.${deferredNote}`);
       await loadOrders(page, activeTab);
       router.refresh();
       window.dispatchEvent(new Event('o2d-data-updated'));

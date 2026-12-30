@@ -84,6 +84,23 @@ test('fresh Tally quantity must reflect dispatch before FIFO can allocate again'
   assert.equal(fresh.plan.itemUpdates.some(update => update.values['Reserved Qty'] > 0), false);
 });
 
+test('unrelated restocked part still allocates while another dispatched part awaits Tally sync', async () => {
+  reset();
+  const { stockOperations } = await import('../src/lib/fulfillment/stock.mjs');
+  const tx = await readTransaction();
+  tx.db.Orders.push({ _index: 2, 'Order ID': 'ORD-2', 'Order Status': 'Order to Company', 'Order Date': '2026-12-30' });
+  tx.db.Order_Items.push({ _index: 2, 'Order Item ID': 'IT-2', 'Order ID': 'ORD-2', 'Part No': '0108 1366 00', 'Ordered Qty': 1, 'Required Qty': 1, 'Reserved Qty': 0, 'Short Qty': 1 });
+  tx.db.Inventory.push({ _index: 2, 'Parts No': '0108 1366 00', 'A RAIPUR': 2 });
+  tx.db.Dispatch_Items.push({ 'Dispatch Item ID': 'sent-p', 'Part No': 'P', 'Stock Location': 'A RAIPUR', 'Dispatched Qty': 1, Status: 'Completed', Remark: JSON.stringify({ tallyBefore: 1, tallyExpected: 0 }) });
+  const result = stockOperations(tx.db, tx.headers, 'Inventory', 'test');
+  assert.equal(result.deferred, true);
+  assert.ok(result.pendingParts.includes('p'));
+  const itemUpdate = result.plan.itemUpdates.find(u => u.values['Reserved Qty'] === 1);
+  assert.ok(itemUpdate, 'Expected 0108 1366 00 to be allocated immediately');
+  assert.equal(itemUpdate.values['Short Qty'], 0);
+  assert.equal(result.plan.itemUpdates.some(u => u.rowIndex === 0), false, 'Pending part P must not be mutated');
+});
+
 test('Inventory writes are rejected by generic and inventory services', async () => {
   reset();
   const before = JSON.stringify(fixture.db.Inventory);

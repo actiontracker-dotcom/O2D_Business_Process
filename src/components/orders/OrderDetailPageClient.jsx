@@ -473,9 +473,32 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
     return new Set(orderScope.items.map(i => i.id));
   }, [orderScope]);
 
+  const invoicesList = orderDetail?.invoices || (orderDetail?.invoice ? [orderDetail.invoice] : []);
   const paymentsList = orderDetail?.payments || (orderDetail?.payment ? [orderDetail.payment] : []);
   const dispatchesList = orderDetail?.dispatches || (orderDetail?.dispatch ? [orderDetail.dispatch] : []);
   const deliveriesList = orderDetail?.deliveries || (orderDetail?.delivery ? [orderDetail.delivery] : []);
+
+  const totalInvoicedAmount = invoicesList.reduce((sum, inv) => sum + (Number(inv.totalInvoiceAmount) || 0), 0);
+
+  const formatRemarkText = (raw) => {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    if (!str) return '';
+    if (str.startsWith('{') && str.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(str);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.reason && String(parsed.reason).trim()) return String(parsed.reason).trim();
+          if (parsed.note && String(parsed.note).trim()) return String(parsed.note).trim();
+          if (parsed.scopeId) return 'Partial batch payment';
+          return '';
+        }
+      } catch {
+        return str;
+      }
+    }
+    return str;
+  };
 
   const totalPaidAmount = paymentsList.reduce((sum, p) => {
     if (p.paymentStatus?.toLowerCase() === 'verified' || p.paymentStatus?.toLowerCase() === 'cleared') {
@@ -1592,45 +1615,73 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
 
 
 
-            {/* Dedicated Invoice Details Section */}
-            {invoice && (
+            {/* Dedicated Invoice Details Section (Supports Multiple Partial Invoices) */}
+            {invoicesList.length > 0 && (
               <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm space-y-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 dark:border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <FileText size={18} className="text-blue-600 dark:text-blue-400" />
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">Invoice Record & Billing Details</h2>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      Invoice Records & Billing Details ({invoicesList.length})
+                    </h2>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', invoice.invoiceStatus === 'Sent' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-blue-50 text-blue-700 ring-blue-200')}>
-                      {invoice.invoiceStatus || 'Draft'}
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Total Invoiced: <b className="text-blue-700 dark:text-blue-400 font-bold">{formatCurrency(totalInvoicedAmount)}</b>
                     </span>
-                    <button
-                      type="button"
-                      onClick={handleDownloadPdf}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
-                    >
-                      <FileDown size={14} /> PDF
-                    </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-blue-50/50 dark:bg-slate-800/50 p-3 rounded-lg border border-blue-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Invoice Number</span>
-                    <span className="font-bold text-blue-900 dark:text-blue-300 font-mono">{invoice.invoiceNumber || invoice.invoiceId}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Invoice Date</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(invoice.invoiceDate) || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Total Invoice Amount</span>
-                    <span className="font-bold text-blue-700 dark:text-blue-400">{formatCurrency(invoice.totalInvoiceAmount)}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400 block">Created By</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">{invoice.createdBy || 'System'}</span>
-                  </div>
+                <div className="space-y-3">
+                  {invoicesList.map((inv, idx) => (
+                    <div key={inv.invoiceId || idx} className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/50 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+                            Batch #{idx + 1}
+                          </span>
+                          <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset', inv.invoiceStatus === 'Sent' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-blue-50 text-blue-700 ring-blue-200')}>
+                            {inv.invoiceStatus || 'Generated'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={`/invoices/${inv.invoiceId}`}
+                            className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                          >
+                            Open Invoice →
+                          </a>
+                          {inv.invoiceId === invoice?.invoiceId && (
+                            <button
+                              type="button"
+                              onClick={handleDownloadPdf}
+                              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+                            >
+                              <FileDown size={13} /> PDF
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Invoice Number</span>
+                          <span className="font-bold text-blue-900 dark:text-blue-300 font-mono">{inv.invoiceNumber || inv.invoiceId}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Invoice Date</span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">{formatDisplayDate(inv.invoiceDate) || '—'}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Total Invoice Amount</span>
+                          <span className="font-bold text-blue-700 dark:text-blue-400">{formatCurrency(inv.totalInvoiceAmount)}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Created By</span>
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{inv.createdBy || 'System'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1649,9 +1700,9 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     <span className="text-slate-500 dark:text-slate-400">
                       Verified Paid: <b className="text-emerald-700 dark:text-emerald-400 font-bold">{formatCurrency(totalPaidAmount)}</b>
                     </span>
-                    {invoice?.totalInvoiceAmount > totalPaidAmount && (
+                    {totalInvoicedAmount > totalPaidAmount && (
                       <span className="text-amber-700 dark:text-amber-400">
-                        Pending: <b className="text-amber-700 dark:text-amber-400 font-bold">{formatCurrency(invoice.totalInvoiceAmount - totalPaidAmount)}</b>
+                        Pending: <b className="text-amber-700 dark:text-amber-400 font-bold">{formatCurrency(totalInvoicedAmount - totalPaidAmount)}</b>
                       </span>
                     )}
                   </div>
@@ -1694,12 +1745,16 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                         <span className="text-slate-500 dark:text-slate-400 block">Verified By</span>
                         <span className="font-medium text-slate-800 dark:text-slate-200">{p.verifiedBy || '—'}</span>
                       </div>
-                      {p.remark && (
-                        <div className="sm:col-span-4 border-t border-cyan-100 dark:border-slate-800 pt-2 mt-1">
-                          <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
-                          <p className="text-slate-700 dark:text-slate-300 italic">{p.remark}</p>
-                        </div>
-                      )}
+                      {(() => {
+                        const cleanRemark = formatRemarkText(p.remark);
+                        if (!cleanRemark) return null;
+                        return (
+                          <div className="sm:col-span-4 border-t border-cyan-100 dark:border-slate-800 pt-2 mt-1">
+                            <span className="text-slate-500 dark:text-slate-400 block">Remark</span>
+                            <p className="text-slate-700 dark:text-slate-300">{cleanRemark}</p>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -1731,24 +1786,40 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   )}
                 </div>
 
-                {/* Invoice */}
+                {/* Invoices */}
                 <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><FileText size={14} className="text-blue-600 dark:text-blue-400" /> Invoice</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', invoice ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
-                      {invoice ? (invoice.invoiceStatus || 'Generated') : 'None'}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><FileText size={14} className="text-blue-600 dark:text-blue-400" /> Invoices ({invoicesList.length})</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', invoicesList.length > 0 ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {invoicesList.length > 0 ? (invoice?.invoiceStatus || 'Generated') : 'None'}
                     </span>
                   </div>
-                  {invoice ? (
-                    <div className="space-y-2 pt-0.5">
-                      <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">No: {invoice.invoiceNumber || invoice.invoiceId} · Amt: {formatCurrency(invoice.totalInvoiceAmount)}</p>
-                      <button
-                        type="button"
-                        onClick={handleDownloadPdf}
-                        className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
-                      >
-                        <FileDown size={14} /> Download Invoice PDF
-                      </button>
+                  {invoicesList.length > 0 ? (
+                    <div className="space-y-1.5 pt-0.5">
+                      {invoicesList.map((inv, idx) => (
+                        <a
+                          key={inv.invoiceId || idx}
+                          href={`/invoices/${inv.invoiceId}`}
+                          className="block rounded border border-blue-100 bg-white px-2 py-1.5 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-blue-800 dark:text-blue-300">
+                            <span className="font-mono">{inv.invoiceNumber || inv.invoiceId}</span>
+                            <span>{formatCurrency(inv.totalInvoiceAmount)}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Batch #{idx + 1} · {formatDisplayDate(inv.invoiceDate) || '—'} · {inv.invoiceStatus || 'Generated'}
+                          </div>
+                        </a>
+                      ))}
+                      {invoice && (
+                        <button
+                          type="button"
+                          onClick={handleDownloadPdf}
+                          className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+                        >
+                          <FileDown size={14} /> Download Latest PDF
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <p className="text-slate-400 italic">No Invoice generated</p>
@@ -1776,31 +1847,63 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                   )}
                 </div>
 
-                {/* Dispatch */}
-                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                {/* Dispatches */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><Truck size={14} className="text-indigo-600 dark:text-indigo-400" /> Dispatch</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', dispatch ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
-                      {dispatch ? (dispatch.dispatchStatus || 'Pending') : 'None'}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><Truck size={14} className="text-indigo-600 dark:text-indigo-400" /> Dispatches ({dispatchesList.length})</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', dispatchesList.length > 0 ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {dispatchesList.length > 0 ? (dispatchesList.every(d => (d.dispatchStatus || '').toLowerCase() === 'completed') ? 'Completed' : 'Pending') : 'None'}
                     </span>
                   </div>
-                  {dispatch ? (
-                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">No: {dispatch.dispatchNumber || dispatch.dispatchId} · Qty: {dispatch.dispatchQty}</p>
+                  {dispatchesList.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {dispatchesList.map((d, idx) => (
+                        <a
+                          key={d.dispatchId || idx}
+                          href={`/dispatch/${d.dispatchId}`}
+                          className="block rounded border border-indigo-100 bg-white px-2 py-1.5 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                            <span className="font-mono truncate max-w-[160px]">{d.dispatchNumber || d.dispatchId}</span>
+                            <span>Qty: {d.dispatchQty}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Batch #{idx + 1} · {formatDisplayDate(d.dispatchDate) || '—'}{d.transporter ? ` · ${d.transporter}` : ''}{d.lrNumber ? ` · LR: ${d.lrNumber}` : ''}{d.vehicleNumber ? ` · ${d.vehicleNumber}` : ''}
+                          </div>
+                        </a>
+                      ))}
+                    </div>
                   ) : (
                     <p className="text-slate-400 italic">No Dispatch record</p>
                   )}
                 </div>
 
-                {/* Delivery */}
-                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1">
+                {/* Deliveries */}
+                <div className="p-3 rounded-lg border border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/50 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><PackageCheck size={14} className="text-teal-600 dark:text-teal-400" /> Delivery</span>
-                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', delivery ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
-                      {delivery ? (delivery.deliveryStatus || 'Pending') : 'None'}
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"><PackageCheck size={14} className="text-teal-600 dark:text-teal-400" /> Deliveries ({deliveriesList.length})</span>
+                    <span className={cn('text-[10px] font-medium px-2 py-0.5 rounded-full', deliveriesList.length > 0 ? 'bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
+                      {deliveriesList.length > 0 ? (deliveriesList.every(d => ['verified', 'completed'].includes((d.deliveryStatus || '').toLowerCase())) ? 'Verified' : 'Pending') : 'None'}
                     </span>
                   </div>
-                  {delivery ? (
-                    <p className="text-slate-600 dark:text-slate-400 font-mono text-[11px]">ID: {delivery.deliveryId} · Recv: {delivery.receivedBy || '—'}</p>
+                  {deliveriesList.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {deliveriesList.map((d, idx) => (
+                        <a
+                          key={d.deliveryId || idx}
+                          href={`/delivery/${d.deliveryId}`}
+                          className="block rounded border border-teal-100 bg-white px-2 py-1.5 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+                            <span className="font-mono truncate max-w-[160px]">{d.deliveryId}</span>
+                            <span>{d.deliveryStatus || 'Pending'}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Batch #{idx + 1} · {formatDisplayDate(d.deliveryDate) || '—'} · Recv: {d.receivedBy || '—'}{d.podNumber ? ` · POD: ${d.podNumber}` : ''}
+                          </div>
+                        </a>
+                      ))}
+                    </div>
                   ) : (
                     <p className="text-slate-400 italic">No Delivery record</p>
                   )}
