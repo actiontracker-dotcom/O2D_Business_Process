@@ -983,6 +983,7 @@ export function serializeOrder(row) {
   return {
     fulfillmentMode: parseText(row['Fulfillment Mode']),
     fulfillmentStatus: parseText(row['Fulfillment Status']),
+    accountsApprovalScope: parseText(row['Accounts Approval Scope']),
     orderId: parseText(row['Order ID']),
     quotationNo: parseText(row['Quotation No']),
     orderNumber,

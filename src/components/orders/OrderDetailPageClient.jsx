@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Search, ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
-  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft, Building2
+  XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft, Building2, Send
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
 import { generateQuotationPdf } from '@/lib/pdf/generateQuotationPdf';
@@ -459,6 +459,20 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
   const dispatch = orderDetail?.dispatch;
   const delivery = orderDetail?.delivery;
 
+  const orderScope = useMemo(() => {
+    try {
+      const raw = order?.accountsApprovalScope || order?.accounts_approval_scope || (summary?.scope ? JSON.stringify(summary.scope) : null);
+      return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    } catch {
+      return null;
+    }
+  }, [order?.accountsApprovalScope, order?.accounts_approval_scope, summary?.scope]);
+
+  const scopeItemIds = useMemo(() => {
+    if (!orderScope?.items || !Array.isArray(orderScope.items)) return new Set();
+    return new Set(orderScope.items.map(i => i.id));
+  }, [orderScope]);
+
   const paymentsList = orderDetail?.payments || (orderDetail?.payment ? [orderDetail.payment] : []);
   const dispatchesList = orderDetail?.dispatches || (orderDetail?.dispatch ? [orderDetail.dispatch] : []);
   const deliveriesList = orderDetail?.deliveries || (orderDetail?.delivery ? [orderDetail.delivery] : []);
@@ -699,9 +713,25 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                     Order: {order?.orderNumber || order?.customerPoNo || orderId}
                   </h1>
                   {order && (
-                    <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
-                      {(PRE_INVOICE_STATUSES.has(currentStatus) && currentStatus !== LIFECYCLE.ORDER_TO_COMPANY && !summary?.hasShortage) ? 'Available' : order.orderStatus}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset', statusBadgeClass(order.orderStatus))}>
+                        {(PRE_INVOICE_STATUSES.has(currentStatus) && currentStatus !== LIFECYCLE.ORDER_TO_COMPANY && !summary?.hasShortage) ? 'Available' : order.orderStatus}
+                      </span>
+                      {orderScope && orderScope.status && (
+                        <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset shadow-sm',
+                          orderScope.status === 'Pending Verification' ? 'bg-violet-100 text-violet-800 ring-violet-300 border border-violet-300 dark:bg-violet-950 dark:text-violet-300' :
+                          orderScope.status === 'Approved' ? 'bg-blue-100 text-blue-800 ring-blue-300 border border-blue-300 dark:bg-blue-950 dark:text-blue-300' :
+                          orderScope.status === 'On Hold' ? 'bg-amber-100 text-amber-800 ring-amber-300 border border-amber-300 dark:bg-amber-950 dark:text-amber-300' : 'bg-slate-100 text-slate-800 ring-slate-300'
+                        )}
+                        title={`Accounts Approval Scope ID: ${orderScope.id || 'N/A'}`}
+                        >
+                          <Send size={12} />
+                          {orderScope.status === 'Pending Verification' ? `Partial Deliver Submitted (Pending Accounts: ${formatCurrency(orderScope.total)})` :
+                           orderScope.status === 'Approved' ? `Accounts Approved for Partial Deliver (${formatCurrency(orderScope.total)})` :
+                           orderScope.status === 'On Hold' ? `Partial Scope On Hold (${formatCurrency(orderScope.total)})` : `Partial Scope: ${orderScope.status}`}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </>
               )}
@@ -1092,6 +1122,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                       const isItemDelivered = (item.deliveredQty || 0) >= reqQty;
                       const isItemDispatched = (item.dispatchedQty || 0) >= reqQty;
                       const isItemInvoiced = (item.invoicedQty || 0) >= reqQty;
+                      const isItemInScope = scopeItemIds.has(item.orderItemId) || scopeItemIds.has(item.partNo);
                       const isFullyFulfilled = isItemInvoiced || isItemDelivered;
 
                       return (
@@ -1102,7 +1133,7 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                                 type="checkbox"
                                 checked={selectedItemIds.has(item.orderItemId)}
                                 disabled={isFullyFulfilled || (partialSelectionActive && !partialEligibleIds.has(item.orderItemId))}
-                                title={isItemDelivered ? 'Item already delivered' : isItemInvoiced ? 'Item already invoiced' : ''}
+                                title={isItemDelivered ? 'Item already delivered' : isItemInvoiced ? 'Item already invoiced' : isItemInScope ? 'Item in active Accounts Partial Scope' : ''}
                                 onChange={() => handleToggleSelectItem(item.orderItemId)}
                                 className="rounded border-slate-300 text-violet-600 focus:ring-violet-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed dark:border-slate-700 dark:bg-slate-900"
                               />
@@ -1130,6 +1161,26 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                                 <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-inset ring-blue-200 dark:bg-blue-950 dark:text-blue-300">
                                   <CheckCircle2 size={10} /> Invoiced ({item.invoicedQty}/{reqQty})
                                 </span>
+                              ) : isItemInScope && orderScope?.status === 'Pending Verification' ? (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800 ring-1 ring-inset ring-violet-200 border border-violet-300 dark:bg-violet-950 dark:text-violet-300" title="Submitted to Accounts for Partial Delivery">
+                                    <Send size={10} /> Partial Deliver Submitted
+                                  </span>
+                                  <span className="text-[9px] text-violet-600 font-medium pl-1">In Accounts Verification</span>
+                                </div>
+                              ) : isItemInScope && orderScope?.status === 'Approved' ? (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800 ring-1 ring-inset ring-blue-200 border border-blue-300 dark:bg-blue-950 dark:text-blue-300" title="Accounts Approved for Partial Delivery">
+                                    <CheckCircle2 size={10} /> Scope Approved (Accounts)
+                                  </span>
+                                  <span className="text-[9px] text-blue-600 font-medium pl-1">Ready for Invoice</span>
+                                </div>
+                              ) : isItemInScope && orderScope?.status === 'On Hold' ? (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200 border border-amber-300 dark:bg-amber-950 dark:text-amber-300">
+                                    <AlertCircle size={10} /> Scope On Hold
+                                  </span>
+                                </div>
                               ) : isOrderToCompany ? (
                                 <span
                                   title={item.orderToCompanyDate ? `Submitted: ${item.orderToCompanyDate}` : 'Submitted to Company'}
