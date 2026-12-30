@@ -113,6 +113,8 @@ export const TAB_SCHEMAS = {
     'Role', 'Status', 'Department',
     // Module Access (single field for all permissions)
     'Module Access',
+    // Per-user email alert flag ('TRUE' / 'FALSE')
+    'Email Notification',
   ],
   [SHEET_NAMES.NOTIFICATION_LOG]: [
     'Notification ID', 'Order ID', 'Event Type', 'Previous Status', 'New Status',

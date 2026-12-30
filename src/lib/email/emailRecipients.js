@@ -51,14 +51,16 @@ export function getStageTargetModule(newStage, event) {
 }
 
 /**
- * Resolves target active user emails based strictly on target Module Access permissions.
+ * Resolves target active user emails based strictly on target Module Access permissions
+ * and per-user `emailNotification` opt-in flag (`TRUE` sends email, `FALSE` skips).
  */
-export async function resolveStageRecipients({ newStage, event, recordData = {} }) {
+export async function resolveStageRecipients({ newStage, event, recordData = {}, users: providedUsers }) {
   const targetModule = getStageTargetModule(newStage, event);
   const recipientEmails = new Set();
+  let matchedEligibleUsers = 0;
 
   try {
-    const users = await listUsers();
+    const users = Array.isArray(providedUsers) ? providedUsers : await listUsers();
     // Filter active users with valid email addresses
     const activeUsers = (users || []).filter(
       (u) => String(u.status || '').trim().toLowerCase() === 'active'
@@ -72,6 +74,12 @@ export async function resolveStageRecipients({ newStage, event, recordData = {} 
       // Note: hasModuleAccess evaluates user.moduleAccess ('all', 'all+user', or array including targetModule).
       // If user's module access does not match, user is not included.
       if (hasModuleAccess(user, targetModule)) {
+        matchedEligibleUsers += 1;
+        // Skip users whose Email Notification flag is explicitly false
+        if (user.emailNotification === false) {
+          console.log(`[emailRecipients] Skipping ${email} (emailNotification=false).`);
+          continue;
+        }
         recipientEmails.add(email);
       }
     }
@@ -79,8 +87,9 @@ export async function resolveStageRecipients({ newStage, event, recordData = {} 
     console.error('[emailRecipients] Error fetching active users:', err.message);
   }
 
-  // Fallback to environment notification recipient strictly if zero active user emails were resolved
-  if (recipientEmails.size === 0) {
+  // Fallback to environment notification recipient strictly if ZERO matching active users exist.
+  // Do NOT fall back if matching users exist and all of them explicitly disabled email alerts.
+  if (recipientEmails.size === 0 && matchedEligibleUsers === 0) {
     const fallbackEnv = process.env.NOTIFICATION_FALLBACK_EMAIL || process.env.FALLBACK_NOTIFICATION_EMAIL || process.env.DEFAULT_NOTIFICATION_EMAIL || 'dme@deepsikha.in';
     if (fallbackEnv) {
       for (const raw of fallbackEnv.split(',')) {

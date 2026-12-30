@@ -28,7 +28,7 @@ export async function PATCH(request, { params }) {
   const body = await request.json().catch(() => ({}));
   const { 
     username, password, fullName, email, role, status, department,
-    moduleAccess
+    moduleAccess, emailNotification
   } = body;
 
   const validRoles = ['Admin', 'Accounts', 'Logistics', 'Invoice', 'Order'];
@@ -48,6 +48,7 @@ export async function PATCH(request, { params }) {
     };
 
     if (moduleAccess !== undefined) updates.moduleAccess = moduleAccess;
+    if (emailNotification !== undefined) updates.emailNotification = emailNotification;
 
     const updated = await updateUser(userId, updates);
 

@@ -1,10 +1,39 @@
 import {
-  getRows, findById, appendRow, updateRow, findRows,
+  getRows, findById, appendRow, updateRow, findRows, ensureColumns,
 } from '../googleSheets/googleSheetsService.js';
 import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
 import { generateId } from '../ids.js';
 
 const SHEET = SHEET_NAMES.USERS;
+export const EMAIL_NOTIFICATION_COLUMN = 'Email Notification';
+const EMAIL_NOTIFICATION_HEADER_ALIASES = [
+  'email notification',
+  'email notifications',
+  'email enabled',
+  'send email',
+  'email alert',
+  'email alerts',
+];
+
+export function parseEmailNotificationValue(raw, defaultValue = true) {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (!v) return defaultValue;
+  if (['false', '0', 'no', 'n', 'off', 'disabled', 'disable'].includes(v)) return false;
+  if (['true', '1', 'yes', 'y', 'on', 'enabled', 'enable'].includes(v)) return true;
+  return defaultValue;
+}
+
+export function parseEmailNotification(row) {
+  if (!row || typeof row !== 'object') return true;
+  for (const key of Object.keys(row)) {
+    if (EMAIL_NOTIFICATION_HEADER_ALIASES.includes(String(key).trim().toLowerCase())) {
+      return parseEmailNotificationValue(row[key], true);
+    }
+  }
+  return true;
+}
 
 function normalizeUser(row) {
   return {
@@ -18,6 +47,8 @@ function normalizeUser(row) {
     department: row['Department'] || '',
     // Module Access - single field for all permissions
     moduleAccess: parseModuleAccess(row['Module Access']),
+    // Per-user email notification toggle (true = send emails, false = skip emails)
+    emailNotification: parseEmailNotification(row),
     __rowIndex: row.__rowIndex,
   };
 }
@@ -163,9 +194,11 @@ export async function findUserById(userId) {
   return normalizeUser(row);
 }
 
-export async function createUser({ username, password, fullName, email, role, status = 'Active', department = '', moduleAccess = [] }) {
+export async function createUser({ username, password, fullName, email, role, status = 'Active', department = '', moduleAccess = [], emailNotification = true }) {
   const id = await generateId(SHEET);
   const passwordHash = await hashPassword(password);
+  const emailNotifBool = parseEmailNotificationValue(emailNotification, true);
+  await ensureColumns(SHEET, [EMAIL_NOTIFICATION_COLUMN]);
   const row = {
     'User ID': id,
     'Username': username,
@@ -176,6 +209,7 @@ export async function createUser({ username, password, fullName, email, role, st
     'Status': status,
     'Department': department,
     'Module Access': formatModuleAccessForSheet(moduleAccess),
+    [EMAIL_NOTIFICATION_COLUMN]: emailNotifBool ? 'TRUE' : 'FALSE',
   };
   await appendRow(SHEET, row);
   return toSafeUser(normalizeUser({ ...row, __rowIndex: -1 }));
@@ -210,6 +244,10 @@ export async function updateUser(userId, updates) {
   if (updates.moduleAccess !== undefined) {
     sheetUpdates['Module Access'] = formatModuleAccessForSheet(updates.moduleAccess);
   }
+  if (updates.emailNotification !== undefined) {
+    await ensureColumns(SHEET, [EMAIL_NOTIFICATION_COLUMN]);
+    sheetUpdates[EMAIL_NOTIFICATION_COLUMN] = parseEmailNotificationValue(updates.emailNotification, true) ? 'TRUE' : 'FALSE';
+  }
 
   if (Object.keys(sheetUpdates).length === 0) return toSafeUser(existing);
 
@@ -218,5 +256,8 @@ export async function updateUser(userId, updates) {
     expectedId: userId,
   });
 
-  return toSafeUser({ ...existing, ...updates, __rowIndex: existing.__rowIndex });
+  const normalizedUpdates = updates.emailNotification !== undefined
+    ? { ...updates, emailNotification: parseEmailNotificationValue(updates.emailNotification, true) }
+    : updates;
+  return toSafeUser({ ...existing, ...normalizedUpdates, __rowIndex: existing.__rowIndex });
 }

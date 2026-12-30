@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { Users, Plus, Pencil, X, Save, Loader2, AlertTriangle } from 'lucide-react';
+import { Users, Plus, Pencil, X, Save, Loader2, AlertTriangle, Mail, MailX } from 'lucide-react';
 import { useSession } from '@/hooks/useSession';
 import { MODULES, getDefaultModulesForRole } from '@/lib/permissions';
 
@@ -29,6 +29,7 @@ const emptyForm = {
   moduleAccess: [],
   allModules: false,
   allModulesPlusUser: false,
+  emailNotification: true,
 };
 
 function getInitialModuleAccess(role) {
@@ -97,6 +98,7 @@ export default function UsersClient() {
       moduleAccess: modAccess === 'all' || modAccess === 'all+user' ? [] : (Array.isArray(modAccess) ? modAccess : []),
       allModules: modAccess === 'all',
       allModulesPlusUser: modAccess === 'all+user',
+      emailNotification: user.emailNotification !== false,
     });
     setSaveError(null);
     setShowModal(true);
@@ -200,6 +202,25 @@ export default function UsersClient() {
     }
   };
 
+  const handleToggleEmailNotification = async (user) => {
+    if (!canManageUsers) return;
+    const nextValue = user.emailNotification === false;
+    try {
+      const res = await fetch(`/api/admin/users/${user.userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emailNotification: nextValue }),
+      });
+      if (!res.ok) {
+        const json = await res.json();
+        throw new Error(json.error || 'Failed to update email notification setting');
+      }
+      fetchUsers();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   if (!canManageUsers) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -281,6 +302,7 @@ export default function UsersClient() {
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Department</th>
                 <th className="px-4 py-3">Module Access</th>
+                <th className="px-4 py-3">Email Alert</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-left">Actions</th>
               </tr>
@@ -299,6 +321,20 @@ export default function UsersClient() {
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{user.department || '-'}</td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
                     {renderModuleAccess(user.moduleAccess)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <button
+                      onClick={() => handleToggleEmailNotification(user)}
+                      title={user.emailNotification === false ? 'Email alerts OFF — click to enable' : 'Email alerts ON — click to disable'}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium cursor-pointer transition-colors ${
+                        user.emailNotification !== false
+                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:hover:bg-emerald-900/80'
+                          : 'bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-400 dark:hover:bg-rose-900/80'
+                      }`}
+                    >
+                      {user.emailNotification !== false ? <Mail size={12} /> : <MailX size={12} />}
+                      {user.emailNotification !== false ? 'TRUE' : 'FALSE'}
+                    </button>
                   </td>
                   <td className="px-4 py-3">
                     <button
@@ -325,7 +361,7 @@ export default function UsersClient() {
               ))}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-left text-sm text-slate-400">
+                  <td colSpan={9} className="px-4 py-10 text-left text-sm text-slate-400">
                     No users found. Create one to get started.
                   </td>
                 </tr>
@@ -477,6 +513,26 @@ export default function UsersClient() {
                   </div>
                 )}
               </fieldset>
+
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-4 py-3">
+                <div>
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Email Notifications</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    When enabled (TRUE), this user receives O2D workflow email alerts. When disabled (FALSE), emails are skipped.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 ml-4">
+                  <input
+                    type="checkbox"
+                    checked={form.emailNotification !== false}
+                    onChange={(e) => setForm({ ...form, emailNotification: e.target.checked })}
+                    className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className={`text-xs font-bold ${form.emailNotification !== false ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    {form.emailNotification !== false ? 'TRUE' : 'FALSE'}
+                  </span>
+                </label>
+              </div>
 
               {saveError && <p className="text-xs text-rose-600 dark:text-rose-400">{saveError}</p>}
 

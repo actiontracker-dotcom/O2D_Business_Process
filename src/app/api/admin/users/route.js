@@ -24,7 +24,7 @@ export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const { 
     username, password, fullName, email, role, status, department,
-    moduleAccess
+    moduleAccess, emailNotification
   } = body;
 
   if (!username || !password || !fullName || !email || !role) {
@@ -46,6 +46,7 @@ export async function POST(request) {
       status: status || 'Active',
       department: department || '',
       moduleAccess,
+      emailNotification: emailNotification !== undefined ? emailNotification : true,
     });
 
     logActivity({
