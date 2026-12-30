@@ -40,6 +40,7 @@ import CommonFilterBar from '@/components/ui/CommonFilterBar';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import Pagination from '@/components/tables/Pagination';
 import { useChartTheme } from '@/hooks/useChartTheme';
+import DashboardAnalyticsSection from './DashboardAnalyticsSection';
 
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 const DEFAULT_LIMIT = 20;
@@ -491,7 +492,7 @@ function DashboardSearchBar({ value, onChange, placeholder, title }) {
 // ------------------------------------------------------------------
 // Top-Level Component 1: Overview View
 // ------------------------------------------------------------------
-function OverviewView({ data, handleCardClick, chartTheme }) {
+function OverviewView({ data, handleCardClick, chartTheme, dateRangeLabel }) {
   const kpis = data.kpis;
   const ws = data.workflowSummary;
 
@@ -730,6 +731,15 @@ function OverviewView({ data, handleCardClick, chartTheme }) {
           </div>
         </SectionCard>
       </div>
+
+      {/* New OTD Analytics: Average Daily Dispatch, Pending Demand by Part, Top 10 Customers per Division */}
+      {data.analytics && (
+        <DashboardAnalyticsSection
+          analytics={data.analytics}
+          chartTheme={chartTheme}
+          dateRangeLabel={dateRangeLabel}
+        />
+      )}
     </div>
   );
 }
@@ -1775,7 +1785,12 @@ export default function OTDDashboardClient() {
             data={data}
           />
         ) : (
-          <OverviewView data={data} handleCardClick={handleCardClick} chartTheme={chartTheme} />
+          <OverviewView
+            data={data}
+            handleCardClick={handleCardClick}
+            chartTheme={chartTheme}
+            dateRangeLabel={filters.dateRange || 'All Time'}
+          />
         )
       ) : (
         <EmptyState title="No data" description="Unable to load dashboard data." />

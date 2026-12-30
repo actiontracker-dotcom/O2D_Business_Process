@@ -49,6 +49,10 @@ export default function StatusPageClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedStatus, setSelectedStatus] = useState('All Status');
+  const [selectedStatusCard, setSelectedStatusCard] = useState('');
+  const [selectedTimeliness, setSelectedTimeliness] = useState('');
+  const [statusCardCounts, setStatusCardCounts] = useState({ currentInvoiceOrders: 0, pendingDispatch: 0 });
+  const [timelinessCounts, setTimelinessCounts] = useState({ early: 0, onTime: 0, late: 0, onTrack: 0, missing: 0 });
   const [selectedPaymentStatus, setSelectedPaymentStatus] = useState('All Payment Status');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
@@ -73,6 +77,8 @@ export default function StatusPageClient() {
         if (parsed.customer !== undefined) setCustomer(parsed.customer);
         if (parsed.division !== undefined) setDivision(parsed.division);
         if (parsed.selectedStatus !== undefined) setSelectedStatus(parsed.selectedStatus);
+        if (parsed.selectedStatusCard !== undefined) setSelectedStatusCard(parsed.selectedStatusCard);
+        if (parsed.selectedTimeliness !== undefined) setSelectedTimeliness(parsed.selectedTimeliness);
         if (parsed.selectedPaymentStatus !== undefined) setSelectedPaymentStatus(parsed.selectedPaymentStatus);
         if (parsed.dateRange !== undefined) setDateRange(parsed.dateRange);
         if (parsed.dateFrom !== undefined) setDateFrom(parsed.dateFrom);
@@ -87,6 +93,8 @@ export default function StatusPageClient() {
       sessionStorage.setItem('O2D_STATE_statusPage', JSON.stringify({
         page,
         selectedStatus,
+        selectedStatusCard,
+        selectedTimeliness,
         selectedPaymentStatus,
         search,
         customer,
@@ -99,12 +107,12 @@ export default function StatusPageClient() {
     router.push(`/orders/${orderId}`);
   };
 
-  const filtersRef = useRef({ search: debouncedSearch, customer, division, selectedStatus, selectedPaymentStatus, dateRange, dateFrom, dateTo });
-  filtersRef.current = { search: debouncedSearch, customer, division, selectedStatus, selectedPaymentStatus, dateRange, dateFrom, dateTo };
+  const filtersRef = useRef({ search: debouncedSearch, customer, division, selectedStatus, selectedStatusCard, selectedTimeliness, selectedPaymentStatus, dateRange, dateFrom, dateTo });
+  filtersRef.current = { search: debouncedSearch, customer, division, selectedStatus, selectedStatusCard, selectedTimeliness, selectedPaymentStatus, dateRange, dateFrom, dateTo };
 
   const seqRef = useRef(0);
 
-  const loadMasterStatusOrders = useCallback(async (pageNum = 1, statusFilter = selectedStatus) => {
+  const loadMasterStatusOrders = useCallback(async (pageNum = 1, statusFilter = selectedStatus, statusCard = selectedStatusCard, timeliness = selectedTimeliness) => {
     const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
@@ -115,7 +123,11 @@ export default function StatusPageClient() {
       // Always pass status=all so permanent register loads all orders
       params.set('status', 'all');
 
-      if (statusFilter && statusFilter !== 'All Status') {
+      if (timeliness) {
+        params.set('timeliness', timeliness);
+      } else if (statusCard) {
+        params.set('statusCard', statusCard);
+      } else if (statusFilter && statusFilter !== 'All Status') {
         params.set('orderStatus', statusFilter);
       }
 
@@ -133,6 +145,12 @@ export default function StatusPageClient() {
 
       setRawOrders(json.data || []);
       setPagination(json.pagination || null);
+      if (json.statusCardCounts) {
+        setStatusCardCounts(json.statusCardCounts);
+      }
+      if (json.timelinessCounts) {
+        setTimelinessCounts(json.timelinessCounts);
+      }
       if (json.filterOptions) {
         setFilterOptions({
           customers: json.filterOptions.customers || [],
@@ -145,11 +163,11 @@ export default function StatusPageClient() {
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [selectedStatus]);
+  }, [selectedStatus, selectedStatusCard, selectedTimeliness]);
 
   useEffect(() => {
-    loadMasterStatusOrders(page, selectedStatus);
-  }, [loadMasterStatusOrders, page, selectedStatus, debouncedSearch, customer, division, dateRange, dateFrom, dateTo]);
+    loadMasterStatusOrders(page, selectedStatus, selectedStatusCard, selectedTimeliness);
+  }, [loadMasterStatusOrders, page, selectedStatus, selectedStatusCard, selectedTimeliness, debouncedSearch, customer, division, dateRange, dateFrom, dateTo]);
 
   // Client-side Advanced Search over current page across all 7 fields + Payment Status Filter
   const filteredOrders = useMemo(() => {
@@ -235,6 +253,8 @@ export default function StatusPageClient() {
     setCustomer('');
     setDivision('');
     setSelectedStatus('All Status');
+    setSelectedStatusCard('');
+    setSelectedTimeliness('');
     setSelectedPaymentStatus('All Payment Status');
     setDateRange('All');
     setDateFrom('');
@@ -247,6 +267,8 @@ export default function StatusPageClient() {
     Boolean(customer) ||
     Boolean(division) ||
     selectedStatus !== 'All Status' ||
+    Boolean(selectedStatusCard) ||
+    Boolean(selectedTimeliness) ||
     selectedPaymentStatus !== 'All Payment Status' ||
     (dateRange && dateRange !== 'All' && dateRange !== 'All Time') ||
     Boolean(dateFrom) ||
@@ -275,23 +297,127 @@ export default function StatusPageClient() {
       </div>
 
       {/* KPI Summary & Quick Filter Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <div onClick={() => { setSelectedStatus('All Status'); setSelectedPaymentStatus('All Payment Status'); setPage(1); }} className="cursor-pointer" title="View all orders">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+        <div
+          onClick={() => { setSelectedStatus('All Status'); setSelectedStatusCard(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'All Status' && 'ring-2 ring-blue-500/40')}
+          title="View all orders"
+        >
           <KpiCard label="Total Orders" value={counts.total} icon={ShoppingBag} color="blue" />
         </div>
-        <div onClick={() => { setSelectedStatus('Approved'); setPage(1); }} className="cursor-pointer" title="Click to filter Approved orders">
+        <div
+          onClick={() => { setSelectedStatus('Approved'); setSelectedStatusCard(''); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'Approved' && 'ring-2 ring-emerald-500/40')}
+          title="Click to filter Approved orders"
+        >
           <KpiCard label="Approved" value={counts.approved} icon={CheckCircle2} color="emerald" />
         </div>
-        <div onClick={() => { setSelectedStatus('On Hold'); setPage(1); }} className="cursor-pointer" title="Click to filter On Hold orders">
+        <div
+          onClick={() => { setSelectedStatus('On Hold'); setSelectedStatusCard(''); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'On Hold' && 'ring-2 ring-amber-500/40')}
+          title="Click to filter On Hold orders"
+        >
           <KpiCard label="On Hold" value={counts.onHold} icon={Clock} color="amber" />
         </div>
-        <div onClick={() => { setSelectedPaymentStatus('Unpaid'); setPage(1); }} className="cursor-pointer" title="Click to filter Pending / Unpaid orders">
+        <div
+          onClick={() => { setSelectedStatusCard(''); setSelectedPaymentStatus('Unpaid'); setPage(1); }}
+          className="cursor-pointer rounded-xl transition-all"
+          title="Click to filter Pending / Unpaid orders"
+        >
           <KpiCard label="Pending / Unpaid" value={counts.pending} icon={AlertCircle} color="rose" />
+        </div>
+        <div
+          onClick={() => {
+            setSelectedStatus('All Status');
+            setSelectedPaymentStatus('All Payment Status');
+            setSelectedStatusCard(selectedStatusCard === 'currentInvoice' ? '' : 'currentInvoice');
+            setPage(1);
+          }}
+          className={cn('cursor-pointer rounded-xl transition-all', selectedStatusCard === 'currentInvoice' && 'ring-2 ring-blue-600 shadow-sm')}
+          title="Unique orders currently in Invoice stage (excluding fully dispatched/delivered)"
+        >
+          <KpiCard label="Current Invoice Orders" value={statusCardCounts.currentInvoiceOrders} icon={FileText} color="blue" />
+        </div>
+        <div
+          onClick={() => {
+            setSelectedStatus('All Status');
+            setSelectedPaymentStatus('All Payment Status');
+            setSelectedStatusCard(selectedStatusCard === 'pendingDispatch' ? '' : 'pendingDispatch');
+            setPage(1);
+          }}
+          className={cn('cursor-pointer rounded-xl transition-all', selectedStatusCard === 'pendingDispatch' && 'ring-2 ring-indigo-600 shadow-sm')}
+          title="Unique payment-approved orders with an invoice batch not yet sent to Dispatch"
+        >
+          <KpiCard label="Pending Dispatch" value={statusCardCounts.pendingDispatch} icon={Truck} color="indigo" />
         </div>
         <div className="cursor-default">
           <KpiCard label="Total Outstanding" value={formatCurrency(counts.outstanding)} icon={DollarSign} color="violet" />
         </div>
       </div>
+
+      {/* Delivery Timeliness Summary Strip (Early / On Time / Late / Overdue) */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <span className="font-bold text-slate-600 dark:text-slate-300 mr-1 flex items-center gap-1.5">
+          <Calendar size={14} className="text-slate-400" />
+          Delivery Timeliness:
+        </span>
+        {[
+          { key: 'onTime', label: 'On Time', count: timelinessCounts.onTime, active: 'bg-emerald-600 text-white border-emerald-600', idle: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800' },
+          { key: 'early', label: 'Early', count: timelinessCounts.early, active: 'bg-sky-600 text-white border-sky-600', idle: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800' },
+          { key: 'late', label: 'Late / Overdue', count: timelinessCounts.late, active: 'bg-rose-600 text-white border-rose-600', idle: 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800' },
+          { key: 'onTrack', label: 'On Track / Due Today', count: timelinessCounts.onTrack, active: 'bg-blue-600 text-white border-blue-600', idle: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800' },
+          { key: 'missing', label: 'No Expected Date', count: timelinessCounts.missing, active: 'bg-slate-700 text-white border-slate-700', idle: 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' },
+        ].map((pill) => {
+          const isSelected = selectedTimeliness === pill.key;
+          return (
+            <button
+              key={pill.key}
+              type="button"
+              onClick={() => {
+                setSelectedStatusCard('');
+                setSelectedStatus('All Status');
+                setSelectedTimeliness(isSelected ? '' : pill.key);
+                setPage(1);
+              }}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer',
+                isSelected ? pill.active : pill.idle,
+              )}
+            >
+              <span>{pill.label}</span>
+              <span className={cn('rounded-full px-1.5 py-0.2 text-[10px]', isSelected ? 'bg-white/25 text-white' : 'bg-white/80 dark:bg-slate-900/60')}>
+                {pill.count}
+              </span>
+            </button>
+          );
+        })}
+        {selectedTimeliness && (
+          <button
+            type="button"
+            onClick={() => { setSelectedTimeliness(''); setPage(1); }}
+            className="ml-auto text-[11px] font-semibold text-blue-600 hover:underline"
+          >
+            Reset
+          </button>
+        )}
+      </div>
+
+      {selectedStatusCard && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+          <span>
+            Showing filtered list for:{' '}
+            <strong>{selectedStatusCard === 'currentInvoice' ? 'Current Invoice Orders' : 'Pending Dispatch'}</strong>{' '}
+            ({pagination?.total ?? filteredOrders.length} order{(pagination?.total ?? filteredOrders.length) === 1 ? '' : 's'})
+          </span>
+          <button
+            type="button"
+            onClick={() => { setSelectedStatusCard(''); setPage(1); }}
+            className="font-semibold underline hover:text-blue-700"
+          >
+            Show All
+          </button>
+        </div>
+      )}
 
       {/* Control Bar: Advanced Search + Date Filter + Status Dropdown + Payment Status Dropdown + Clear Button */}
       <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs text-xs">
@@ -356,6 +482,7 @@ export default function StatusPageClient() {
             <select
               value={selectedStatus}
               onChange={(e) => {
+                setSelectedStatusCard('');
                 setSelectedStatus(e.target.value);
                 setPage(1);
               }}
@@ -549,6 +676,148 @@ export default function StatusPageClient() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Row 3: Quantity, Delivery Progress & Actual Transport / Delivery Mode */}
+                  {(() => {
+                    const fd = row.fulfillmentDetail || {};
+                    const orderedQty = fd.totalOrderedQty ?? row.totalRequiredQty ?? 0;
+                    const invoicedQty = fd.totalInvoicedQty ?? 0;
+                    const dispatchedQty = fd.totalDispatchedQty ?? 0;
+                    const deliveredQty = fd.totalDeliveredQty ?? 0;
+                    const remainingDispatchQty = fd.remainingDispatchQty ?? Math.max(0, orderedQty - dispatchedQty);
+                    const deliveryPct = fd.deliveryProgressPct ?? (orderedQty > 0 ? Math.min(100, Math.round((deliveredQty / orderedQty) * 100)) : 0);
+                    const deliveryModeLabel = fd.actualDeliveryMode || '';
+                    const batches = Array.isArray(fd.dispatchBatches) ? fd.dispatchBatches : [];
+                    const pendingInvBatches = Array.isArray(fd.pendingDispatchInvoices) ? fd.pendingDispatchInvoices : [];
+                    const tm = fd.deliveryTimeliness || null;
+                    const tmBadgeClass =
+                      tm?.category === 'onTime'
+                        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800'
+                        : tm?.category === 'early'
+                          ? 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-800'
+                          : tm?.category === 'late'
+                            ? 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800'
+                            : tm?.category === 'onTrack'
+                              ? 'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:ring-blue-800'
+                              : 'bg-slate-100 text-slate-500 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700';
+
+                    return (
+                      <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 space-y-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                        {tm && tm.category !== 'cancelled' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2 dark:border-slate-700/70">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ring-1 ring-inset', tmBadgeClass)}>
+                                {tm.category === 'late' ? <AlertCircle size={12} /> : tm.category === 'onTime' || tm.category === 'early' ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+                                {tm.label}
+                              </span>
+                              {tm.expectedDate && (
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  Expected: <strong>{formatDisplayDate(tm.expectedDate) || tm.expectedDate}</strong>
+                                  {tm.expectedDateSource && tm.expectedDateSource !== 'Order' ? ` (${tm.expectedDateSource})` : ''}
+                                </span>
+                              )}
+                              {tm.actualDate && (
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  · Delivered: <strong>{formatDisplayDate(tm.actualDate) || tm.actualDate}</strong>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Ordered Qty</p>
+                            <p className="font-bold text-slate-900 dark:text-slate-100">{formatNumber(orderedQty)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Invoiced Qty</p>
+                            <p className="font-bold text-blue-700 dark:text-blue-400">{formatNumber(invoicedQty)}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Dispatch</p>
+                            <p className="font-bold text-indigo-700 dark:text-indigo-400">
+                              Dispatch {formatNumber(dispatchedQty)}/{formatNumber(orderedQty)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Delivered</p>
+                            <p className="font-bold text-emerald-700 dark:text-emerald-400">
+                              {formatNumber(deliveredQty)}/{formatNumber(orderedQty)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Remaining Dispatch</p>
+                            <p className={cn('font-bold', remainingDispatchQty > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400')}>
+                              {formatNumber(remainingDispatchQty)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Delivery Mode</p>
+                            <p className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={deliveryModeLabel || 'Not recorded'}>
+                              {deliveryModeLabel || <span className="text-slate-400 font-normal">Not recorded</span>}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Delivery Progress Bar */}
+                        <div className="flex items-center gap-3">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
+                            Delivery Progress
+                          </span>
+                          <div className="h-2 flex-1 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div
+                              className={cn(
+                                'h-full rounded-full transition-all duration-300',
+                                deliveryPct >= 100 ? 'bg-emerald-500' : deliveryPct > 0 ? 'bg-teal-500' : dispatchedQty > 0 ? 'bg-indigo-500' : 'bg-slate-300'
+                              )}
+                              style={{ width: `${deliveryPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 w-9 text-right">
+                            {deliveryPct}%
+                          </span>
+                        </div>
+
+                        {/* Batch-wise Transport Details for Multiple Partial Fulfillment Batches */}
+                        {batches.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {batches.map((b) => (
+                              <span
+                                key={b.dispatchId}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[10px] font-medium text-indigo-900 dark:border-indigo-900 dark:bg-slate-900 dark:text-indigo-200"
+                              >
+                                <Truck size={11} className="text-indigo-600 shrink-0" />
+                                <strong>Batch #{b.batchNumber}:</strong>
+                                <span>{b.deliveryMode || 'Mode N/A'}</span>
+                                <span>· Qty {formatNumber(b.dispatchQty)}</span>
+                                {b.lrNumber && <span>· LR {b.lrNumber}</span>}
+                                {b.vehicleNumber && <span>· {b.vehicleNumber}</span>}
+                                {b.deliveryStatus && (
+                                  <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-emerald-700 font-semibold">
+                                    {b.deliveryStatus}
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {pendingInvBatches.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {pendingInvBatches.map((inv) => (
+                              <span
+                                key={inv.invoiceId}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold text-amber-800"
+                              >
+                                <Clock size={11} className="shrink-0" />
+                                Pending Dispatch: {inv.invoiceNumber} · Qty {formatNumber(inv.remainingQty)} ({inv.approvalType})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

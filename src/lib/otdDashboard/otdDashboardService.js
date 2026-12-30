@@ -9,16 +9,10 @@ import { stageForStatus } from '@/lib/orders/orderLifecycle';
 import { parseIntSafe } from '@/lib/apiHelpers';
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import {
-  ACTIVE_PIPELINE_STAGES,
-  PIPELINE_STAGE_LABELS,
-  computeInvoiceBalances,
-  computePipeline,
-  isPendingMR,
-  isVerifiedPayment,
-  orderHasCompletedDelivery,
-  roundMoney,
-  sumVerifiedPayments,
-} from './otdMetrics.mjs';
+  computeAverageDailyDispatch,
+  computePendingDemandByPart,
+  computeTopCustomersByDivision,
+} from './analytics.mjs';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -33,12 +27,25 @@ const DATE_BASIS = {
   delivery: 'Delivery Date',
 };
 
+import {
+  ACTIVE_PIPELINE_STAGES,
+  PIPELINE_STAGE_LABELS,
+  computeInvoiceBalances,
+  computePipeline,
+  isPendingMR,
+  isVerifiedPayment,
+  orderHasCompletedDelivery,
+  roundMoney,
+  sumVerifiedPayments,
+} from './otdMetrics.mjs';
+
 function serializeOrder(row) {
   const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
     fulfillmentMode: parseText(row['Fulfillment Mode']),
     accounts: JSON.parse(row['Accounts Record'] || 'null'),
+    accountsApprovalScope: parseText(row['Accounts Approval Scope']),
     orderNumber: parseText(row['Order Number']) || parseText(row['Customer PO No']) || parseText(row['Order ID']) || '',
     customerId: parseText(row['Customer ID']),
     customerName: parseText(row['Customer Name']),
@@ -60,11 +67,40 @@ function serializeOrderItem(row) {
     orderItemId: parseText(row['Order Item ID']),
     orderId: parseText(row['Order ID']),
     partNo: parseText(row['Part No']),
+    description: parseText(row['Description']),
     itemStatus: parseText(row['Item Status']) || '',
     orderedQty: parseNumberOrZero(row['Ordered Qty']),
+    requiredQty: parseNumberOrZero(row['Required Qty']),
+    invoicedQty: parseNumberOrZero(row['Invoiced Qty']),
+    dispatchedQty: parseNumberOrZero(row['Dispatched Qty']),
+    deliveredQty: parseNumberOrZero(row['Delivered Qty']),
     unitPrice: parseNumberOrZero(row['Unit Price']),
     totalAmount: parseNumberOrZero(row['Total Amount']),
     shortQty: parseNumberOrZero(row['Short Qty']),
+  };
+}
+
+function serializeInvoiceItem(row) {
+  return {
+    invoiceItemId: parseText(row['Invoice Item ID']),
+    invoiceId: parseText(row['Invoice ID']),
+    orderItemId: parseText(row['Order Item ID']),
+    partNo: parseText(row['Part No']),
+    quantity: parseNumberOrZero(row['Quantity']),
+  };
+}
+
+function serializeDispatchItem(row) {
+  return {
+    dispatchItemId: parseText(row['Dispatch Item ID']),
+    dispatchId: parseText(row['Dispatch ID']),
+    invoiceId: parseText(row['Invoice ID']),
+    invoiceItemId: parseText(row['Invoice Item ID']),
+    orderId: parseText(row['Order ID']),
+    orderItemId: parseText(row['Order Item ID']),
+    partNo: parseText(row['Part No']),
+    dispatchedQty: parseNumberOrZero(row['Dispatched Qty']),
+    status: parseText(row['Status']) || 'Completed',
   };
 }
 
@@ -107,9 +143,12 @@ function serializeDispatch(row) {
   return {
     dispatchId: parseText(row['Dispatch ID']),
     orderId: parseText(row['Order ID']),
+    invoiceId: parseText(row['Invoice ID']),
     dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
     dispatchDateRaw: parseText(row['Dispatch Date']),
+    dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
     dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
+    transporter: parseText(row['Transporter']),
   };
 }
 
@@ -317,18 +356,29 @@ export async function getOTDDashboard(filters = {}) {
     itemRows,
     mrRows,
     invoiceRows,
+    invoiceItemRows,
     paymentRows,
     dispatchRows,
+    dispatchItemRows,
     deliveryRows,
   ] = await Promise.all([
     getRows(SHEET_NAMES.ORDERS),
     getRows(SHEET_NAMES.ORDER_ITEMS),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS),
     getRows(SHEET_NAMES.INVOICES),
+    getRows(SHEET_NAMES.INVOICE_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS),
     getRows(SHEET_NAMES.DISPATCH),
+    getRows(SHEET_NAMES.DISPATCH_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.DELIVERY),
   ]);
+
+  const invoiceItems = invoiceItemRows
+    .filter((r) => String(r['Invoice Item ID'] || '').trim() !== '')
+    .map(serializeInvoiceItem);
+  const dispatchItems = dispatchItemRows
+    .filter((r) => String(r['Dispatch Item ID'] || '').trim() !== '')
+    .map(serializeDispatchItem);
 
   const orders = orderRows
     .filter((r) => String(r['Order ID'] || '').trim() !== '')
@@ -452,6 +502,29 @@ export async function getOTDDashboard(filters = {}) {
 
   const invoiceBalance = computeInvoiceBalances(cohortInvoices, payments);
 
+  // ---------------- New Analytics (read-only) ----------------
+  // 1. Average Daily Dispatch uses ACTUAL Dispatch Date & quantity within selected date/dimension filters
+  const dimensionOrderIds = new Set(dimensionOrders.map((o) => o.orderId));
+  const averageDailyDispatch = computeAverageDailyDispatch({
+    dispatches: dispatches.filter((d) => dimensionOrderIds.has(d.orderId)),
+    dispatchItems,
+    ordersById: orderMap,
+    dateFrom,
+    dateTo,
+  });
+
+  // 2. Pending Order Demand by Part Number (respects date + division/dimension filters)
+  const pendingDemandByPart = computePendingDemandByPart({
+    orders: orderCohort,
+    items: cohortItems,
+    invoices: cohortInvoices,
+    invoiceItems,
+    payments: cohortPayments,
+  });
+
+  // 3. Top 10 Customers by GST-inclusive Order Value per Division (dynamically discovered)
+  const topCustomersByDivision = computeTopCustomersByDivision(orderCohort);
+
   const workflowSummary = {
     totalOrderValue: roundMoney(
       orderCohort.reduce((sum, order) => sum + order.totalOrderAmount, 0)
@@ -556,6 +629,11 @@ export async function getOTDDashboard(filters = {}) {
   return {
     kpis,
     workflowSummary,
+    analytics: {
+      averageDailyDispatch,
+      pendingDemandByPart,
+      topCustomersByDivision,
+    },
     filterOptions: { customers, divisions, priorities, salesPersons, statuses },
     dateBasis: DATE_BASIS,
     allCardRecords,

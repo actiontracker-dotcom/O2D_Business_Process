@@ -15,6 +15,7 @@ import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '../materialRequests/materialRequestsService.js';
 import { recalculateAllStockReservations } from './reservationService.js';
 import { getFinancialSummaryEngine } from '../payments/financialSummaryService.js';
+import { computeOrderFulfillmentDetail, computeDeliveryTimeliness } from '../otdDashboard/analytics.mjs';
 import { listUsers } from '../users/usersService.js';
 
 async function rejectManagedOrderMutation(orderId) {
@@ -348,15 +349,89 @@ const isPreInvoiceStatus = (st) => ['available', 'processing', 'material require
 const hasManagedRemainder = (row, items = []) => !!row['Fulfillment Mode'] && !['Delivered', 'Cancelled', 'Closed'].includes(row['Order Status']) && items.some(i => parseNumberOrZero(i['Ordered Qty']) > parseNumberOrZero(i['Invoiced Qty']));
 const isDownstreamStatus = (st) => ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
 
-export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const [queryResult, allOrdersRows, invoiceRows, paymentRows, itemSums, mrRows] = await Promise.all([
+export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, statusCard, timeliness, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+  const [queryResult, allOrdersRows, invoiceRows, invoiceItemRows, paymentRows, dispatchRows, dispatchItemRows, deliveryRows, deliveryItemRows, itemSums, mrRows] = await Promise.all([
     queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
     getRows(SHEET_NAMES.INVOICES).catch(() => []),
+    getRows(SHEET_NAMES.INVOICE_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
+    getRows(SHEET_NAMES.DISPATCH).catch(() => []),
+    getRows(SHEET_NAMES.DISPATCH_ITEMS).catch(() => []),
+    getRows(SHEET_NAMES.DELIVERY).catch(() => []),
+    getRows(SHEET_NAMES.DELIVERY_ITEMS).catch(() => []),
     getAllOrderItemsGrouped().catch(() => new Map()),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => []),
   ]);
+
+  const groupRowsByKey = (rows, key) => {
+    const map = new Map();
+    for (const r of rows || []) {
+      const k = parseText(r[key]);
+      if (!k) continue;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(r);
+    }
+    return map;
+  };
+  const invByOrder = groupRowsByKey(invoiceRows, 'Order ID');
+  const invItemsByInv = groupRowsByKey(invoiceItemRows, 'Invoice ID');
+  const payByOrder = groupRowsByKey(paymentRows, 'Order ID');
+  const dispByOrder = groupRowsByKey(dispatchRows, 'Order ID');
+  const dispItemsByDisp = groupRowsByKey(dispatchItemRows, 'Dispatch ID');
+  const delByOrder = groupRowsByKey(deliveryRows, 'Order ID');
+  const delItemsByDel = groupRowsByKey(deliveryItemRows, 'Delivery ID');
+
+  const fulfillmentDetailCache = new Map();
+  const getFulfillmentDetail = (row) => {
+    const oid = parseText(row['Order ID']);
+    if (fulfillmentDetailCache.has(oid)) return fulfillmentDetailCache.get(oid);
+    const oInvoices = invByOrder.get(oid) || [];
+    const oInvoiceItems = oInvoices.flatMap((inv) => invItemsByInv.get(parseText(inv['Invoice ID'])) || []);
+    const oDispatches = dispByOrder.get(oid) || [];
+    const oDispatchItems = oDispatches.flatMap((d) => dispItemsByDisp.get(parseText(d['Dispatch ID'])) || []);
+    const oDeliveries = delByOrder.get(oid) || [];
+    const oDeliveryItems = oDeliveries.flatMap((d) => delItemsByDel.get(parseText(d['Delivery ID'])) || []);
+    const detail = computeOrderFulfillmentDetail({
+      order: row,
+      items: itemSums.get(oid)?.items || [],
+      invoices: oInvoices,
+      invoiceItems: oInvoiceItems,
+      payments: payByOrder.get(oid) || [],
+      dispatches: oDispatches,
+      dispatchItems: oDispatchItems,
+      deliveries: oDeliveries,
+      deliveryItems: oDeliveryItems,
+    });
+    const orderExp = normalizeExcelDate(row['Expected Delivery Date']) || '';
+    const mrRow = mrMap.get(oid)?.row;
+    const mrEta = mrRow ? (normalizeExcelDate(mrRow['Estimated Time Arrival']) || '') : '';
+    const mrReqBy = mrRow ? (normalizeExcelDate(mrRow['Required By Date']) || '') : '';
+    const expectedDeliveryDate = orderExp || mrEta || mrReqBy || '';
+    const expectedDateSource = orderExp
+      ? 'Order'
+      : mrEta
+        ? 'MR ETA'
+        : mrReqBy
+          ? 'MR Required By'
+          : '';
+    const verifiedDates = oDeliveries
+      .filter((d) => /^(verified|completed|delivered)$/i.test(parseText(d['Delivery Status'])))
+      .map((d) => normalizeExcelDate(d['Delivery Date']) || '')
+      .filter(Boolean)
+      .sort();
+    const actualDeliveryDate = verifiedDates.length ? verifiedDates[verifiedDates.length - 1] : '';
+    detail.deliveryTimeliness = computeDeliveryTimeliness({
+      orderStatus: parseText(row['Order Status']),
+      expectedDeliveryDate,
+      actualDeliveryDate,
+      totalOrderedQty: detail.totalOrderedQty,
+      totalDeliveredQty: detail.totalDeliveredQty,
+      expectedDateSource,
+    });
+    fulfillmentDetailCache.set(oid, detail);
+    return detail;
+  };
   const { list: allOrdersList, totalShortFor } = queryResult;
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
 
@@ -494,9 +569,69 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     if (st === 'closed') stageCounts['Closed']++;
   }
 
-  // Filter by requested status (Tab or explicit Order Status dropdown filter)
+  // Compute card counts across ALL orders matching base filters (before status/statusCard filter)
+  // Using the exact same predicates as the filtered list guarantees exact count parity.
+  const baseNoStatus = allOrdersList.filter((row) => {
+    if (search) {
+      const term = String(search).trim().toLowerCase();
+      if (term) {
+        const searchable = [
+          parseText(row['Order ID']),
+          parseText(row['Order Number']),
+          parseText(row['Customer PO No']),
+          parseText(row['Customer Name']),
+          parseText(row['Customer ID']),
+          parseText(row['Sales Person']),
+          parseText(row['Quotation No']),
+          parseText(row['Division']),
+          parseText(row['Order Remark']),
+          parseText(row['Order Status']),
+          parseNumber(row['Order Value']),
+          parseNumber(row['Total Order Amount']),
+          normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']),
+        ].join(' ').toLowerCase();
+        if (!searchable.includes(term)) return false;
+      }
+    }
+    if (customer) {
+      const term = String(customer).trim().toLowerCase();
+      if (term && !String(parseText(row['Customer Name']) || '').toLowerCase().includes(term) && !String(parseText(row['Customer ID']) || '').toLowerCase().includes(term)) return false;
+    }
+    if (salesPerson && parseText(row['Sales Person']) !== salesPerson) return false;
+    if (division && parseText(row['Division']) !== division) return false;
+    if (priority && parseText(row['Priority']) !== priority) return false;
+    if (!isDateInRange(row['Order Date'] || row['Created Date'], dateFrom, dateTo)) return false;
+    return true;
+  });
+
+  const statusCardCounts = {
+    currentInvoiceOrders: 0,
+    pendingDispatch: 0,
+  };
+  const timelinessCounts = {
+    early: 0,
+    onTime: 0,
+    late: 0,
+    onTrack: 0,
+    missing: 0,
+  };
+  for (const row of baseNoStatus) {
+    const fd = getFulfillmentDetail(row);
+    if (fd.isCurrentInvoiceOrder) statusCardCounts.currentInvoiceOrders += 1;
+    if (fd.isPendingDispatchOrder) statusCardCounts.pendingDispatch += 1;
+    const cat = fd.deliveryTimeliness?.category;
+    if (cat && timelinessCounts[cat] !== undefined) timelinessCounts[cat] += 1;
+  }
+
+  // Filter by requested status (Tab or explicit Order Status dropdown filter or statusCard or timeliness)
   let filtered = baseFiltered;
-  if (status && !orderStatus) {
+  if (timeliness) {
+    filtered = baseNoStatus.filter((row) => getFulfillmentDetail(row).deliveryTimeliness?.category === timeliness);
+  } else if (statusCard === 'currentInvoice') {
+    filtered = baseNoStatus.filter((row) => getFulfillmentDetail(row).isCurrentInvoiceOrder);
+  } else if (statusCard === 'pendingDispatch') {
+    filtered = baseNoStatus.filter((row) => getFulfillmentDetail(row).isPendingDispatchOrder);
+  } else if (status && !orderStatus) {
     const wanted = parseText(status).trim().toLowerCase();
     if (wanted === 'active' || wanted === 'active orders' || wanted === 'orders') {
       // Active Orders workflow stage view: returns orders currently in pre-invoice stage
@@ -736,6 +871,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       totalReservedQty,
       totalShortQty,
       partialSummary,
+      fulfillmentDetail: getFulfillmentDetail(row),
       materialAvailabilityText,
       materialAvailabilityBadgeClass,
       materialAvailabilityStatus,
@@ -774,6 +910,8 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     data,
     total,
     stageCounts,
+    statusCardCounts,
+    timelinessCounts,
     summary: {
       totalCount: totalOrdersCount,
       activeCount: activeOrdersCount,
