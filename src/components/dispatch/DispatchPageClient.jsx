@@ -273,13 +273,16 @@ export default function DispatchPageClient() {
           </div>
         ) : null
       ) : (
-        <div className="table-shell">
+        <div className="table-shell overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Dispatch Number</th>
                 <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3 text-right">Dispatch Qty</th>
                 <th className="px-4 py-3">Transporter</th>
+                <th className="px-4 py-3">LR Number</th>
+                <th className="px-4 py-3">Vehicle Number</th>
+                <th className="px-4 py-3">Dispatch Date</th>
                 <th className="px-4 py-3 text-left">Payment Status / Outstanding</th>
                 <th className="px-4 py-3">Order Status</th>
               </tr>
@@ -289,9 +292,16 @@ export default function DispatchPageClient() {
                 const fin = d.financialSummary || { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
                 return (
                   <tr key={d.dispatchId} className="hover:bg-slate-50 cursor-pointer" onClick={() => navigateToDispatchDetail(d.dispatchId)}>
-                    <td className="px-4 py-3 font-medium text-slate-800">{d.dispatchNumber || '—'}</td>
                     <td className="px-4 py-3 text-slate-700 font-medium">{d.customerName || d.customerId || '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{d.transporter || '—'}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-slate-900 whitespace-nowrap">
+                      {formatNumber(d.dispatchQty || 0)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 font-medium">{d.transporter || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 font-mono text-xs whitespace-nowrap">{d.lrNumber || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 font-mono text-xs whitespace-nowrap">{d.vehicleNumber || '—'}</td>
+                    <td className="px-4 py-3 text-slate-600 text-xs whitespace-nowrap">
+                      {d.dispatchDate ? (formatDisplayDate(d.dispatchDate) || d.dispatchDate) : '—'}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 text-left">
                       {fin.status === 'PAID' ? (
                         <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200">

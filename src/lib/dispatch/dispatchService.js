@@ -11,6 +11,7 @@ import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService
 import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
 import { loadInventory, invalidateCache as invalidateInventoryCache } from '@/lib/inventory/inventoryService';
 import { INVENTORY_SHEET_NAME } from '@/lib/googleSheets/sheetConfig';
+import { parseTransporter, serializeTransporter } from '@/lib/dispatch/transportMeta.mjs';
 
 async function tallyHoldsFor(items) {
   const { readTransaction } = await import('@/lib/fulfillment/service');
@@ -45,6 +46,8 @@ function serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap) {
   const phone = parseText(row['Customer Mobile'] || row['Contact Number'] || row['Contact No'] || row['Mobile No']) || custByCid?.phone || '';
   const address = parseText(row['Dispatch Address'] || row['dispatch address'] || row['Address'] || row['address']) || custByOid?.address || custByCid?.address || '';
 
+  const transport = parseTransporter(row['Transporter'] || row['transporter']);
+
   return {
     dispatchId: parseText(row['Dispatch ID'] || row['dispatch id']),
     orderId,
@@ -54,7 +57,9 @@ function serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap) {
     customerId,
     customerName: parseText(row['Customer Name'] || row['customer name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
     customerPhone: phone,
-    transporter: parseText(row['Transporter'] || row['transporter']),
+    transporter: transport.name,
+    transportPayBy: transport.payBy,
+    transportAmount: transport.amount,
     vehicleNumber: parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No'] || row['vehicle no']),
     lrNumber: parseText(row['LR Number'] || row['lr number'] || row['LR No'] || row['lr no']),
     dispatchQty: parseNumberOrZero(row['Dispatch Qty'] || row['dispatch qty']),
@@ -755,14 +760,23 @@ export async function saveFulfillmentDispatchDetails(dispatchId, details = {}, u
   if (!/^FD-/.test(id)) {
     return { success: false, error: 'Only fulfillment (FD-) dispatches support this endpoint.' };
   }
-  const transporter = String(details.Transporter ?? details.transporter ?? '').trim();
+  const rawTransporter = details.Transporter ?? details.transporter ?? '';
+  const parsedExisting = parseTransporter(rawTransporter);
+  const transporterName = parsedExisting.name;
+  const transportPayBy = String(details.transportPayBy ?? details['Transport Pay By'] ?? parsedExisting.payBy ?? '').trim();
+  const transportAmountRaw = details.transportAmount ?? details['Transport Amount'] ?? parsedExisting.amount;
+  const serializedTransporter = serializeTransporter({
+    name: transporterName,
+    payBy: transportPayBy,
+    amount: transportAmountRaw,
+  });
   const lrNumber = String(details['LR Number'] ?? details.lrNumber ?? '').trim();
   const vehicleNumber = String(details['Vehicle Number'] ?? details.vehicleNumber ?? '').trim();
   const dispatchDateRaw = String(details['Dispatch Date'] ?? details.dispatchDate ?? '').trim();
   const dispatchAddress = String(details['Dispatch Address'] ?? details.dispatchAddress ?? '').trim();
   const remark = String(details.Remark ?? details.remark ?? '').trim();
 
-  if (!transporter && !lrNumber && !vehicleNumber) {
+  if (!transporterName && !lrNumber && !vehicleNumber) {
     return { success: false, error: 'Enter at least Transporter, LR Number, or Vehicle Number.' };
   }
 
@@ -778,7 +792,7 @@ export async function saveFulfillmentDispatchDetails(dispatchId, details = {}, u
   }
 
   const values = {
-    Transporter: transporter,
+    Transporter: serializedTransporter,
     'LR Number': lrNumber,
     'Vehicle Number': vehicleNumber,
     'Dispatch Address': dispatchAddress,
@@ -804,7 +818,7 @@ export async function saveFulfillmentDispatchDetails(dispatchId, details = {}, u
         'Performed By': user,
         Department: 'Dispatch',
         Timestamp: now,
-        Remark: JSON.stringify({ transporter, lrNumber, vehicleNumber }),
+        Remark: JSON.stringify({ transporter: serializedTransporter, lrNumber, vehicleNumber }),
       },
     },
   ];
@@ -850,6 +864,23 @@ export async function updateDispatch(dispatchId, updates, user = 'System') {
     if (allowedFields.includes(key)) {
       safeUpdates[key] = value;
     }
+  }
+
+  // Normalize Transporter JSON when payBy/amount are provided alongside name
+  if (
+    updates.Transporter !== undefined ||
+    updates.transporter !== undefined ||
+    updates.transportPayBy !== undefined ||
+    updates.transportAmount !== undefined
+  ) {
+    const parsedT = parseTransporter(updates.Transporter ?? updates.transporter ?? matchedRowObj['Transporter']);
+    const payBy = updates.transportPayBy !== undefined ? updates.transportPayBy : parsedT.payBy;
+    const amount = updates.transportAmount !== undefined ? updates.transportAmount : parsedT.amount;
+    safeUpdates.Transporter = serializeTransporter({
+      name: parsedT.name,
+      payBy,
+      amount,
+    });
   }
 
   if (String(matchedRowObj['Dispatch ID']).startsWith('AD-')) {

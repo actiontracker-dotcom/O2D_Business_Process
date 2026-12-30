@@ -53,6 +53,16 @@ export default function StatusPageClient() {
   const [selectedTimeliness, setSelectedTimeliness] = useState('');
   const [statusCardCounts, setStatusCardCounts] = useState({ currentInvoiceOrders: 0, pendingDispatch: 0 });
   const [timelinessCounts, setTimelinessCounts] = useState({ early: 0, onTime: 0, late: 0, onTrack: 0, missing: 0 });
+  const [onTimeDeliverySummary, setOnTimeDeliverySummary] = useState({
+    onTimeDeliveryPct: null,
+    onTimeOrEarlyCount: 0,
+    onTimeCount: 0,
+    earlyCount: 0,
+    lateCount: 0,
+    overdueCount: 0,
+    eligibleDeliveredCount: 0,
+    missingExpectedDateCount: 0,
+  });
   const [selectedPaymentStatus, setSelectedPaymentStatus] = useState('All Payment Status');
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState(null);
@@ -150,6 +160,9 @@ export default function StatusPageClient() {
       }
       if (json.timelinessCounts) {
         setTimelinessCounts(json.timelinessCounts);
+      }
+      if (json.onTimeDeliverySummary) {
+        setOnTimeDeliverySummary(json.onTimeDeliverySummary);
       }
       if (json.filterOptions) {
         setFilterOptions({
@@ -297,7 +310,7 @@ export default function StatusPageClient() {
       </div>
 
       {/* KPI Summary & Quick Filter Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8 gap-3">
         <div
           onClick={() => { setSelectedStatus('All Status'); setSelectedStatusCard(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
           className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'All Status' && 'ring-2 ring-blue-500/40')}
@@ -349,6 +362,23 @@ export default function StatusPageClient() {
           title="Unique payment-approved orders with an invoice batch not yet sent to Dispatch"
         >
           <KpiCard label="Pending Dispatch" value={statusCardCounts.pendingDispatch} icon={Truck} color="indigo" />
+        </div>
+        <div
+          onClick={() => {
+            setSelectedStatusCard('');
+            setSelectedStatus('All Status');
+            setSelectedTimeliness(selectedTimeliness === 'onTime' ? '' : 'onTime');
+            setPage(1);
+          }}
+          className={cn('cursor-pointer rounded-xl transition-all', selectedTimeliness === 'onTime' && 'ring-2 ring-emerald-600 shadow-sm')}
+          title={`On-Time + Early: ${onTimeDeliverySummary.onTimeOrEarlyCount} / ${onTimeDeliverySummary.eligibleDeliveredCount} delivered (Late: ${onTimeDeliverySummary.lateCount})`}
+        >
+          <KpiCard
+            label="On-Time Delivery"
+            value={onTimeDeliverySummary.onTimeDeliveryPct !== null ? `${onTimeDeliverySummary.onTimeDeliveryPct}%` : '—'}
+            icon={CheckCircle2}
+            color="emerald"
+          />
         </div>
         <div className="cursor-default">
           <KpiCard label="Total Outstanding" value={formatCurrency(counts.outstanding)} icon={DollarSign} color="violet" />
@@ -752,10 +782,18 @@ export default function StatusPageClient() {
                             </p>
                           </div>
                           <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Delivery Mode</p>
+                            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Transporter</p>
                             <p className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={deliveryModeLabel || 'Not recorded'}>
                               {deliveryModeLabel || <span className="text-slate-400 font-normal">Not recorded</span>}
                             </p>
+                            {(fd.transportPayBySummary || (fd.totalTransportAmount !== null && fd.totalTransportAmount !== undefined)) && (
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {[
+                                  fd.transportPayBySummary ? `Pay: ${fd.transportPayBySummary}` : '',
+                                  fd.totalTransportAmount !== null && fd.totalTransportAmount !== undefined ? formatCurrency(fd.totalTransportAmount) : '',
+                                ].filter(Boolean).join(' · ')}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -778,27 +816,112 @@ export default function StatusPageClient() {
                           </span>
                         </div>
 
-                        {/* Batch-wise Transport Details for Multiple Partial Fulfillment Batches */}
+                        {/* Batch-wise Transporter Details for Single & Multiple Partial Fulfillment Batches */}
                         {batches.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-0.5">
-                            {batches.map((b) => (
-                              <span
-                                key={b.dispatchId}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[10px] font-medium text-indigo-900 dark:border-indigo-900 dark:bg-slate-900 dark:text-indigo-200"
-                              >
-                                <Truck size={11} className="text-indigo-600 shrink-0" />
-                                <strong>Batch #{b.batchNumber}:</strong>
-                                <span>{b.deliveryMode || 'Mode N/A'}</span>
-                                <span>· Qty {formatNumber(b.dispatchQty)}</span>
-                                {b.lrNumber && <span>· LR {b.lrNumber}</span>}
-                                {b.vehicleNumber && <span>· {b.vehicleNumber}</span>}
-                                {b.deliveryStatus && (
-                                  <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-emerald-700 font-semibold">
-                                    {b.deliveryStatus}
-                                  </span>
-                                )}
+                          <div className="space-y-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                                <Truck size={12} className="shrink-0" />
+                                Transporter Details ({batches.length} {batches.length === 1 ? 'Batch' : 'Batches'})
                               </span>
-                            ))}
+                              {batches.length > 1 && fd.totalTransportAmount !== null && fd.totalTransportAmount !== undefined && (
+                                <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
+                                  Total Transport: {formatCurrency(fd.totalTransportAmount)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                              {batches.map((b) => {
+                                const payByBadgeClass =
+                                  b.transportPayBy === 'Customer'
+                                    ? 'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:ring-blue-800'
+                                    : b.transportPayBy === 'Deepsikha'
+                                      ? 'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:ring-violet-800'
+                                      : 'bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700';
+
+                                return (
+                                  <div
+                                    key={b.dispatchId}
+                                    className="rounded-lg border border-indigo-100 bg-white p-2.5 text-[11px] shadow-2xs space-y-2 dark:border-indigo-900/60 dark:bg-slate-900"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5 dark:border-slate-800">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 shrink-0">
+                                          #{b.batchNumber}
+                                        </span>
+                                        <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                                          {b.deliveryMode || 'Not recorded'}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        {b.transportPayBy && (
+                                          <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset', payByBadgeClass)}>
+                                            Pay by: {b.transportPayBy}
+                                          </span>
+                                        )}
+                                        {b.deliveryStatus ? (
+                                          <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800">
+                                            {b.deliveryStatus}
+                                          </span>
+                                        ) : b.dispatchStatus ? (
+                                          <span className="inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800">
+                                            {b.dispatchStatus}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1.5">
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Transport Amount</p>
+                                        <p className="font-bold text-slate-900 dark:text-slate-100">
+                                          {b.transportAmount !== null && b.transportAmount !== undefined
+                                            ? formatCurrency(b.transportAmount)
+                                            : <span className="font-normal text-slate-400">—</span>}
+                                        </p>
+                                      </div>
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Pay By</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                                          {b.transportPayBy || <span className="font-normal text-slate-400">—</span>}
+                                        </p>
+                                      </div>
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">LR Number</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={b.lrNumber || ''}>
+                                          {b.lrNumber || <span className="font-normal text-slate-400">—</span>}
+                                        </p>
+                                      </div>
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Vehicle No</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={b.vehicleNumber || ''}>
+                                          {b.vehicleNumber || <span className="font-normal text-slate-400">—</span>}
+                                        </p>
+                                      </div>
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Batch Qty</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200">{formatNumber(b.dispatchQty)}</p>
+                                      </div>
+                                      <div>
+                                        <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Dispatch Date</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                                          {b.dispatchDate ? (formatDisplayDate(b.dispatchDate) || b.dispatchDate) : <span className="font-normal text-slate-400">—</span>}
+                                        </p>
+                                      </div>
+                                      {b.dispatchAddress && (
+                                        <div className="col-span-2">
+                                          <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Dispatch Address</p>
+                                          <p className="font-medium text-slate-700 dark:text-slate-300 truncate" title={b.dispatchAddress}>
+                                            {b.dispatchAddress}
+                                          </p>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
 

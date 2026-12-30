@@ -11,6 +11,7 @@ import TrackerTimeline from '@/components/orders/TrackerTimeline';
 import { useAppShell } from '@/components/layout/AppShell';
 import { useSession } from '@/hooks/useSession';
 import { moduleCanAct } from '@/lib/orders/orderLifecycle';
+import { TRANSPORT_PAY_BY_OPTIONS, serializeTransporter } from '@/lib/dispatch/transportMeta.mjs';
 
 export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Dispatch Details' }) {
   const router = useRouter();
@@ -30,6 +31,8 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
   const [editingDispatchInfo, setEditingDispatchInfo] = useState(false);
   const [dispatchForm, setDispatchForm] = useState({
     transporter: '',
+    transportPayBy: '',
+    transportAmount: '',
     vehicleNumber: '',
     lrNumber: '',
     dispatchDate: '',
@@ -64,6 +67,8 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
           : new Date().toISOString().slice(0, 10);
         setDispatchForm({
           transporter: loadedDispatch.transporter || '',
+          transportPayBy: loadedDispatch.transportPayBy || '',
+          transportAmount: loadedDispatch.transportAmount != null ? String(loadedDispatch.transportAmount) : '',
           vehicleNumber: loadedDispatch.vehicleNumber || '',
           lrNumber: loadedDispatch.lrNumber || '',
           dispatchDate: isoDate,
@@ -131,7 +136,13 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
         body: JSON.stringify({
           action: 'saveDispatchInfo',
           updates: {
-            Transporter: dispatchForm.transporter.trim(),
+            Transporter: serializeTransporter({
+              name: dispatchForm.transporter.trim(),
+              payBy: dispatchForm.transportPayBy,
+              amount: dispatchForm.transportAmount,
+            }),
+            transportPayBy: dispatchForm.transportPayBy,
+            transportAmount: dispatchForm.transportAmount,
             'LR Number': dispatchForm.lrNumber.trim(),
             'Vehicle Number': dispatchForm.vehicleNumber.trim(),
             'Dispatch Date': dispatchForm.dispatchDate || '',
@@ -177,8 +188,11 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
   const openCompleteDispatchModal = () => {
     setDispatchForm({
       transporter: dispatch?.transporter || '',
+      transportPayBy: dispatch?.transportPayBy || '',
+      transportAmount: dispatch?.transportAmount != null ? String(dispatch.transportAmount) : '',
       vehicleNumber: dispatch?.vehicleNumber || '',
       lrNumber: dispatch?.lrNumber || '',
+      dispatchDate: dispatch?.dispatchDate && /^\d{4}-\d{2}-\d{2}/.test(dispatch.dispatchDate) ? dispatch.dispatchDate.slice(0, 10) : '',
       dispatchAddress: dispatch?.dispatchAddress || '',
       remark: dispatch?.remark || '',
     });
@@ -199,7 +213,11 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
         body: JSON.stringify({
           updates: {
             'Dispatch Status': 'Completed',
-            'Transporter': dispatchForm.transporter || dispatch?.transporter || '',
+            'Transporter': serializeTransporter({
+              name: dispatchForm.transporter || dispatch?.transporter || '',
+              payBy: dispatchForm.transportPayBy || dispatch?.transportPayBy || '',
+              amount: dispatchForm.transportAmount !== '' ? dispatchForm.transportAmount : dispatch?.transportAmount,
+            }),
             'Vehicle Number': dispatchForm.vehicleNumber || dispatch?.vehicleNumber || '',
             'LR Number': dispatchForm.lrNumber || dispatch?.lrNumber || '',
             'Dispatch Address': dispatchForm.dispatchAddress || dispatch?.dispatchAddress || '',
@@ -357,6 +375,31 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
                       />
                     </label>
                     <label className="block">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">Transport Pay By</span>
+                      <select
+                        value={dispatchForm.transportPayBy}
+                        onChange={(e) => setDispatchForm((prev) => ({ ...prev, transportPayBy: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                      >
+                        <option value="">Select...</option>
+                        {TRANSPORT_PAY_BY_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">Transport Amount (₹)</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="e.g. 500"
+                        value={dispatchForm.transportAmount}
+                        onChange={(e) => setDispatchForm((prev) => ({ ...prev, transportAmount: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                      />
+                    </label>
+                    <label className="block">
                       <span className="font-medium text-slate-700 dark:text-slate-300">LR Number / Waybill</span>
                       <input
                         type="text"
@@ -431,6 +474,16 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
                   <div>
                     <p className="text-slate-500 dark:text-slate-400">Transporter</p>
                     <p className="font-semibold text-slate-900 dark:text-slate-100">{dispatch.transporter || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">Transport Pay By</p>
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">{dispatch.transportPayBy || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 dark:text-slate-400">Transport Amount</p>
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      {dispatch.transportAmount != null ? formatCurrency(dispatch.transportAmount) : '—'}
+                    </p>
                   </div>
                   <div>
                     <p className="text-slate-500 dark:text-slate-400">LR Number</p>
@@ -535,6 +588,35 @@ export default function DispatchDetailPageClient({ dispatchId, titlePrefix = 'Di
                   onChange={(e) => setDispatchForm((prev) => ({ ...prev, transporter: e.target.value }))}
                   className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transport Pay By</label>
+                  <select
+                    value={dispatchForm.transportPayBy}
+                    onChange={(e) => setDispatchForm((prev) => ({ ...prev, transportPayBy: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <option value="">Select...</option>
+                    {TRANSPORT_PAY_BY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Transport Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="e.g. 500"
+                    value={dispatchForm.transportAmount}
+                    onChange={(e) => setDispatchForm((prev) => ({ ...prev, transportAmount: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-200 p-2 text-xs bg-white dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"
+                  />
+                </div>
               </div>
 
               <div>

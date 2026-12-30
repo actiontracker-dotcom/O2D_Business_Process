@@ -11,8 +11,13 @@ import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import {
   computeAverageDailyDispatch,
   computePendingDemandByPart,
+  computeTopProductsByOrderQty,
   computeTopCustomersByDivision,
+  computeDeliveryTimeliness,
+  computeOnTimeDeliverySummary,
+  extractExpectedDeliveryDateRaw,
 } from './analytics.mjs';
+import { parseTransporter } from '@/lib/dispatch/transportMeta.mjs';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -43,6 +48,7 @@ function serializeOrder(row) {
   const orderStatus = parseText(row['Order Status']) || 'Processing';
   return {
     orderId: parseText(row['Order ID']),
+    quotationNo: parseText(row['Quotation No']),
     fulfillmentMode: parseText(row['Fulfillment Mode']),
     accounts: JSON.parse(row['Accounts Record'] || 'null'),
     accountsApprovalScope: parseText(row['Accounts Approval Scope']),
@@ -148,7 +154,7 @@ function serializeDispatch(row) {
     dispatchDateRaw: parseText(row['Dispatch Date']),
     dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
     dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
-    transporter: parseText(row['Transporter']),
+    transporter: parseTransporter(row['Transporter']).name,
   };
 }
 
@@ -353,6 +359,7 @@ export async function getOTDDashboard(filters = {}) {
 
   const [
     orderRows,
+    customerRows,
     itemRows,
     mrRows,
     invoiceRows,
@@ -363,6 +370,7 @@ export async function getOTDDashboard(filters = {}) {
     deliveryRows,
   ] = await Promise.all([
     getRows(SHEET_NAMES.ORDERS),
+    getRows(SHEET_NAMES.CUSTOMERS).catch(() => []),
     getRows(SHEET_NAMES.ORDER_ITEMS),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS),
     getRows(SHEET_NAMES.INVOICES),
@@ -372,6 +380,36 @@ export async function getOTDDashboard(filters = {}) {
     getRows(SHEET_NAMES.DISPATCH_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.DELIVERY),
   ]);
+
+  const customerExpectedByQuote = new Map();
+  const customerExpectedByOrderNo = new Map();
+  const customerExpectedById = new Map();
+  const customerExpectedByName = new Map();
+  for (const crow of customerRows || []) {
+    const expIso = normalizeExcelDate(extractExpectedDeliveryDateRaw(crow));
+    if (!expIso) continue;
+    const qNo = parseText(crow['Quotation No']).toLowerCase();
+    const oNo = parseText(crow['Order Number']).toLowerCase();
+    const cId = parseText(crow['Customer ID']).toLowerCase();
+    const cName = parseText(crow['Customer Name']).toLowerCase();
+    if (qNo && !customerExpectedByQuote.has(qNo)) customerExpectedByQuote.set(qNo, expIso);
+    if (oNo && !customerExpectedByOrderNo.has(oNo)) customerExpectedByOrderNo.set(oNo, expIso);
+    if (cId && !customerExpectedById.has(cId)) customerExpectedById.set(cId, expIso);
+    if (cName && !customerExpectedByName.has(cName)) customerExpectedByName.set(cName, expIso);
+  }
+  const getCustomerExpectedDate = (order) => {
+    const qNo = String(order.quotationNo || '').trim().toLowerCase();
+    const oNo = String(order.orderNumber || '').trim().toLowerCase();
+    const cId = String(order.customerId || '').trim().toLowerCase();
+    const cName = String(order.customerName || '').trim().toLowerCase();
+    return (
+      (qNo && customerExpectedByQuote.get(qNo)) ||
+      (oNo && customerExpectedByOrderNo.get(oNo)) ||
+      (cId && customerExpectedById.get(cId)) ||
+      (cName && customerExpectedByName.get(cName)) ||
+      ''
+    );
+  };
 
   const invoiceItems = invoiceItemRows
     .filter((r) => String(r['Invoice Item ID'] || '').trim() !== '')
@@ -525,6 +563,34 @@ export async function getOTDDashboard(filters = {}) {
   // 3. Top 10 Customers by GST-inclusive Order Value per Division (dynamically discovered)
   const topCustomersByDivision = computeTopCustomersByDivision(orderCohort);
 
+  // 3b. Top 10 Products by Ordered Quantity (respects date + division/dimension filters)
+  const topProductsByOrderQty = computeTopProductsByOrderQty({
+    orders: orderCohort,
+    items: cohortItems,
+  });
+
+  // 4. On-Time Delivery % KPI (uses Customers sheet Expected Delivery Date, falling back to Orders / MR)
+  const timelinessList = orderCohort.map((ord) => {
+    const customerExp = getCustomerExpectedDate(ord);
+    const orderExp = ord.expectedDeliveryDate || '';
+    const expectedDeliveryDate = customerExp || orderExp || '';
+    const expectedDateSource = customerExp ? 'Customers Sheet' : orderExp ? 'Order' : '';
+    const oDeliveries = deliveriesByOrder.get(ord.orderId) || [];
+    const verifiedDates = oDeliveries
+      .filter((d) => /^(verified|completed|delivered)$/i.test(String(d.deliveryStatus || '').trim()))
+      .map((d) => d.deliveryDate)
+      .filter(Boolean)
+      .sort();
+    const actualDeliveryDate = verifiedDates.length ? verifiedDates[verifiedDates.length - 1] : '';
+    return computeDeliveryTimeliness({
+      orderStatus: ord.orderStatus,
+      expectedDeliveryDate,
+      actualDeliveryDate,
+      expectedDateSource,
+    });
+  });
+  const onTimeDelivery = computeOnTimeDeliverySummary(timelinessList);
+
   const workflowSummary = {
     totalOrderValue: roundMoney(
       orderCohort.reduce((sum, order) => sum + order.totalOrderAmount, 0)
@@ -632,7 +698,9 @@ export async function getOTDDashboard(filters = {}) {
     analytics: {
       averageDailyDispatch,
       pendingDemandByPart,
+      topProductsByOrderQty,
       topCustomersByDivision,
+      onTimeDelivery,
     },
     filterOptions: { customers, divisions, priorities, salesPersons, statuses },
     dateBasis: DATE_BASIS,

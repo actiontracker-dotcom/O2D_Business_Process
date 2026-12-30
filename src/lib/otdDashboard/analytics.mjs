@@ -4,6 +4,8 @@
  * No mutations, no fabricated values, no double-counting across partial batches.
  */
 
+import { parseTransporter } from '../dispatch/transportMeta.mjs';
+
 export const IST_OFFSET_MS = 19800000; // Asia/Kolkata (+05:30)
 
 const INACTIVE_STATUS_RE = /^(cancelled|canceled|reversed|rejected|invalid)$/i;
@@ -199,8 +201,11 @@ export function computeOrderFulfillmentDetail({
     const did = text(d.dispatchId || d['Dispatch ID']);
     const linkedDeliveries = deliveriesByDispatch.get(did) || [];
     const latestDelivery = linkedDeliveries[linkedDeliveries.length - 1] || null;
-    const transporter = text(d.transporter || d.Transporter);
-    const deliveryMode = transporter || text(latestDelivery?.transporter || latestDelivery?.Transporter) || '';
+    const parsedTransport = parseTransporter(d.transporter || d.Transporter);
+    const parsedDeliveryTransport = parseTransporter(latestDelivery?.transporter || latestDelivery?.Transporter);
+    const deliveryMode = parsedTransport.name || parsedDeliveryTransport.name || '';
+    const transportPayBy = parsedTransport.payBy || parsedDeliveryTransport.payBy || '';
+    const transportAmount = parsedTransport.amount !== null ? parsedTransport.amount : parsedDeliveryTransport.amount;
     return {
       batchNumber: idx + 1,
       dispatchId: did,
@@ -210,8 +215,12 @@ export function computeOrderFulfillmentDetail({
       dispatchQty: roundQty(dispatchedQtyByDispatch.get(did) ?? num(d.dispatchQty ?? d['Dispatch Qty'])),
       dispatchStatus: text(d.dispatchStatus || d['Dispatch Status']) || 'Pending',
       deliveryMode,
+      transporterName: deliveryMode,
+      transportPayBy,
+      transportAmount,
       vehicleNumber: text(d.vehicleNumber || d['Vehicle Number']),
       lrNumber: text(d.lrNumber || d['LR Number']),
+      dispatchAddress: text(d.dispatchAddress || d['Dispatch Address']),
       deliveryStatus: latestDelivery ? text(latestDelivery.deliveryStatus || latestDelivery['Delivery Status']) : '',
       receivedBy: latestDelivery ? text(latestDelivery.receivedBy || latestDelivery['Received By']) : '',
       podNumber: latestDelivery ? text(latestDelivery.podNumber || latestDelivery['POD Number']) : '',
@@ -220,6 +229,13 @@ export function computeOrderFulfillmentDetail({
   });
 
   const deliveryModes = [...new Set(dispatchBatches.map((b) => b.deliveryMode).filter(Boolean))];
+  const transportPayByList = [...new Set(dispatchBatches.map((b) => b.transportPayBy).filter(Boolean))];
+  const recordedTransportAmounts = dispatchBatches
+    .map((b) => b.transportAmount)
+    .filter((amt) => amt !== null && amt !== undefined && Number.isFinite(amt));
+  const totalTransportAmount = recordedTransportAmounts.length > 0
+    ? round2(recordedTransportAmounts.reduce((s, amt) => s + amt, 0))
+    : null;
 
   // Payments indexed by invoice and order
   const orderPayments = payments.filter((p) => !isInactiveStatus(p.paymentStatus || p['Payment Status']));
@@ -351,6 +367,8 @@ export function computeOrderFulfillmentDetail({
     deliveryProgressPct,
     deliveryModes,
     actualDeliveryMode: deliveryModes.length > 0 ? deliveryModes.join(', ') : '',
+    transportPayBySummary: transportPayByList.length > 0 ? transportPayByList.join(', ') : '',
+    totalTransportAmount,
     dispatchBatches,
     pendingDispatchInvoices,
     isCurrentInvoiceOrder,
@@ -606,6 +624,125 @@ export function computePendingDemandByPart({
 }
 
 /**
+ * Top 10 Products by Ordered Quantity.
+ * Aggregates identical part numbers (whitespace/case insensitive) across non-cancelled orders.
+ * Deduplicates Order Item IDs so line items are never double-counted.
+ */
+export function computeTopProductsByOrderQty({
+  orders = [],
+  items = [],
+} = {}) {
+  const activeOrderMap = new Map();
+  for (const o of orders || []) {
+    const oid = text(o.orderId || o['Order ID']);
+    if (!oid) continue;
+    const st = text(o.orderStatus || o['Order Status']).toLowerCase();
+    if (st === 'cancelled') continue;
+    if (!activeOrderMap.has(oid)) activeOrderMap.set(oid, o);
+  }
+
+  const seenItemIds = new Set();
+  const productGroups = new Map();
+
+  for (const item of items || []) {
+    const oid = text(item.orderId || item['Order ID']);
+    const ord = activeOrderMap.get(oid);
+    if (!ord) continue;
+
+    const itemId = text(item.orderItemId || item['Order Item ID']);
+    if (itemId) {
+      if (seenItemIds.has(itemId)) continue;
+      seenItemIds.add(itemId);
+    }
+
+    const partNo = text(item.partNo || item['Part No']);
+    if (!partNo) continue;
+
+    const orderedQty = roundQty(
+      num(item.orderedQty ?? item['Ordered Qty']) || num(item.requiredQty ?? item['Required Qty'])
+    );
+    if (orderedQty <= 0) continue;
+
+    const partKey = normalizePartKey(partNo);
+    const description = text(item.description || item.Description);
+    const invoicedQty = roundQty(num(item.invoicedQty ?? item['Invoiced Qty']));
+    const dispatchedQty = roundQty(num(item.dispatchedQty ?? item['Dispatched Qty']));
+    const deliveredQty = roundQty(num(item.deliveredQty ?? item['Delivered Qty']));
+    const totalAmount = round2(num(item.totalAmount ?? item['Total Amount']));
+
+    if (!productGroups.has(partKey)) {
+      productGroups.set(partKey, {
+        partKey,
+        partNo,
+        description,
+        totalOrderQty: 0,
+        totalInvoicedQty: 0,
+        totalDispatchedQty: 0,
+        totalDeliveredQty: 0,
+        totalItemValue: 0,
+        orderIds: new Set(),
+        customerIds: new Set(),
+        orders: [],
+      });
+    }
+
+    const entry = productGroups.get(partKey);
+    if (!entry.description && description) entry.description = description;
+    entry.totalOrderQty = roundQty(entry.totalOrderQty + orderedQty);
+    entry.totalInvoicedQty = roundQty(entry.totalInvoicedQty + invoicedQty);
+    entry.totalDispatchedQty = roundQty(entry.totalDispatchedQty + dispatchedQty);
+    entry.totalDeliveredQty = roundQty(entry.totalDeliveredQty + deliveredQty);
+    entry.totalItemValue = round2(entry.totalItemValue + totalAmount);
+    entry.orderIds.add(oid);
+
+    const cid = text(ord.customerId || ord['Customer ID']) || text(ord.customerName || ord['Customer Name']).toLowerCase();
+    if (cid) entry.customerIds.add(cid);
+
+    entry.orders.push({
+      orderId: oid,
+      orderNumber: text(ord.orderNumber || ord['Order Number']) || oid,
+      customerId: text(ord.customerId || ord['Customer ID']),
+      customerName: text(ord.customerName || ord['Customer Name']),
+      division: text(ord.division || ord.Division),
+      orderDate: text(ord.orderDate || ord['Order Date']),
+      orderStatus: text(ord.orderStatus || ord['Order Status']),
+      orderedQty,
+      invoicedQty,
+      dispatchedQty,
+      deliveredQty,
+      totalAmount,
+    });
+  }
+
+  const allProducts = [...productGroups.values()]
+    .map((entry) => ({
+      partNo: entry.partNo,
+      description: entry.description || '—',
+      totalOrderQty: entry.totalOrderQty,
+      totalInvoicedQty: entry.totalInvoicedQty,
+      totalDispatchedQty: entry.totalDispatchedQty,
+      totalDeliveredQty: entry.totalDeliveredQty,
+      totalItemValue: entry.totalItemValue,
+      uniqueOrderCount: entry.orderIds.size,
+      uniqueCustomerCount: entry.customerIds.size,
+      orders: entry.orders.sort((a, b) => b.orderedQty - a.orderedQty),
+    }))
+    .sort((a, b) => {
+      if (b.totalOrderQty !== a.totalOrderQty) return b.totalOrderQty - a.totalOrderQty;
+      if (b.uniqueOrderCount !== a.uniqueOrderCount) return b.uniqueOrderCount - a.uniqueOrderCount;
+      return a.partNo.localeCompare(b.partNo);
+    })
+    .map((p, idx) => ({ ...p, rank: idx + 1 }));
+
+  return {
+    allProducts,
+    topProducts: allProducts.slice(0, 10),
+    totalProducts: allProducts.length,
+    totalOrderedQty: roundQty(allProducts.reduce((s, p) => s + p.totalOrderQty, 0)),
+  };
+}
+
+/**
  * Top 10 Customers by GST-inclusive Order Value, grouped dynamically per Division.
  * Deduplicates by unique Order ID so multiple items, invoices, or partial batches
  * never double-count order values.
@@ -823,5 +960,67 @@ export function computeDeliveryTimeliness({
     expectedDate: expectedISO,
     actualDate: actualISO,
     expectedDateSource,
+  };
+}
+
+/**
+ * Extracts Expected Delivery Date from a Customers sheet row tolerantly
+ * (handles casing/spacing differences without modifying the sheet).
+ */
+export function extractExpectedDeliveryDateRaw(row) {
+  if (!row || typeof row !== 'object') return '';
+  const candidates = [
+    'expected delivery date',
+    'expected del date',
+    'expected delivery',
+    'exp delivery date',
+    'exp. delivery date',
+  ];
+  for (const [k, v] of Object.entries(row)) {
+    const norm = String(k || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    if (candidates.includes(norm) && v !== undefined && v !== null && String(v).trim() !== '') {
+      return v;
+    }
+  }
+  return '';
+}
+
+/**
+ * Computes On-Time Delivery % KPI across orders.
+ * Delivered On Time or Early (actualDate <= expectedDate) counts as On-Time.
+ * Example: order on 1st, expected on 5th, delivered on 4th or 5th => ON TIME.
+ */
+export function computeOnTimeDeliverySummary(timelinessList = []) {
+  let onTimeCount = 0;
+  let earlyCount = 0;
+  let lateCount = 0;
+  let overdueCount = 0;
+  let missingExpectedDateCount = 0;
+
+  for (const tm of timelinessList) {
+    if (!tm || tm.status === 'Cancelled') continue;
+    if (tm.status === 'On Time') onTimeCount += 1;
+    else if (tm.status === 'Early') earlyCount += 1;
+    else if (tm.status === 'Late') lateCount += 1;
+    else if (tm.status === 'Overdue') overdueCount += 1;
+    else if (tm.status === 'No Expected Date' || tm.status === 'Delivered (No Date)') {
+      missingExpectedDateCount += 1;
+    }
+  }
+
+  const onTimeOrEarlyCount = onTimeCount + earlyCount;
+  const eligibleDeliveredCount = onTimeOrEarlyCount + lateCount;
+  const onTimeDeliveryPct =
+    eligibleDeliveredCount > 0 ? round2((onTimeOrEarlyCount / eligibleDeliveredCount) * 100) : null;
+
+  return {
+    onTimeDeliveryPct,
+    onTimeOrEarlyCount,
+    onTimeCount,
+    earlyCount,
+    lateCount,
+    overdueCount,
+    eligibleDeliveredCount,
+    missingExpectedDateCount,
   };
 }

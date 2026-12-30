@@ -4,8 +4,11 @@ import {
   computeOrderFulfillmentDetail,
   computeAverageDailyDispatch,
   computePendingDemandByPart,
+  computeTopProductsByOrderQty,
   computeTopCustomersByDivision,
   computeDeliveryTimeliness,
+  computeOnTimeDeliverySummary,
+  extractExpectedDeliveryDateRaw,
   inclusiveDayCount,
 } from '../src/lib/otdDashboard/analytics.mjs';
 
@@ -299,4 +302,115 @@ test('computeDeliveryTimeliness classifies Early, On Time, Late, Overdue, Due To
   });
   assert.equal(cancelled.status, 'Cancelled');
   assert.equal(cancelled.category, 'cancelled');
+});
+
+test('extractExpectedDeliveryDateRaw and computeOnTimeDeliverySummary calculate On-Time % accurately', () => {
+  assert.equal(extractExpectedDeliveryDateRaw({ '  expected delivery date ': '2026-12-05' }), '2026-12-05');
+  assert.equal(extractExpectedDeliveryDateRaw({ 'Order Date': '2026-12-01' }), '');
+
+  // Example: ordered on 1st, expected 5th; delivered on 4th (Early) and 5th (On Time) count; 6th is Late
+  const summary = computeOnTimeDeliverySummary([
+    computeDeliveryTimeliness({ orderStatus: 'Delivered', expectedDeliveryDate: '2026-12-05', actualDeliveryDate: '2026-12-04' }),
+    computeDeliveryTimeliness({ orderStatus: 'Delivered', expectedDeliveryDate: '2026-12-05', actualDeliveryDate: '2026-12-05' }),
+    computeDeliveryTimeliness({ orderStatus: 'Delivered', expectedDeliveryDate: '2026-12-05', actualDeliveryDate: '2026-12-06' }),
+    computeDeliveryTimeliness({ orderStatus: 'Delivered', expectedDeliveryDate: '', actualDeliveryDate: '2026-12-05' }),
+    computeDeliveryTimeliness({ orderStatus: 'Cancelled', expectedDeliveryDate: '2026-12-05' }),
+  ]);
+  assert.equal(summary.earlyCount, 1);
+  assert.equal(summary.onTimeCount, 1);
+  assert.equal(summary.onTimeOrEarlyCount, 2);
+  assert.equal(summary.lateCount, 1);
+  assert.equal(summary.eligibleDeliveredCount, 3);
+  assert.equal(summary.onTimeDeliveryPct, 66.67);
+  assert.equal(summary.missingExpectedDateCount, 1);
+
+  const empty = computeOnTimeDeliverySummary([]);
+  assert.equal(empty.onTimeDeliveryPct, null);
+});
+
+test('Transporter JSON serialization stores all 3 values and parses legacy plain text', async () => {
+  const { parseTransporter, serializeTransporter } = await import('../src/lib/dispatch/transportMeta.mjs');
+  const encoded = serializeTransporter({ name: 'V-Trans', payBy: 'Deepsikha', amount: '650.5' });
+  assert.deepEqual(JSON.parse(encoded), { name: 'V-Trans', payBy: 'Deepsikha', amount: 650.5 });
+  assert.deepEqual(parseTransporter(encoded), { name: 'V-Trans', payBy: 'Deepsikha', amount: 650.5 });
+  assert.deepEqual(parseTransporter('Blue Dart'), { name: 'Blue Dart', payBy: '', amount: null });
+  assert.equal(serializeTransporter({ name: '', payBy: '', amount: '' }), '');
+
+  const detail = computeOrderFulfillmentDetail({
+    order: { 'Order ID': 'ORD-TR-1', 'Order Status': 'Partially Delivered' },
+    items: [{ 'Order Item ID': 'OI-1', 'Ordered Qty': 5 }],
+    dispatches: [
+      {
+        'Dispatch ID': 'FD-TR-1',
+        'Dispatch Date': '2026-12-29',
+        'Dispatch Qty': 3,
+        'Dispatch Status': 'Completed',
+        Transporter: encoded,
+        'LR Number': 'LR-101',
+        'Vehicle Number': 'CG04AB1234',
+        'Dispatch Address': 'Raipur Hub',
+      },
+      {
+        'Dispatch ID': 'FD-TR-2',
+        'Dispatch Date': '2026-12-30',
+        'Dispatch Qty': 2,
+        'Dispatch Status': 'Completed',
+        Transporter: serializeTransporter({ name: 'Blue Dart', payBy: 'Customer', amount: 250 }),
+      },
+    ],
+  });
+  assert.equal(detail.actualDeliveryMode, 'V-Trans, Blue Dart');
+  assert.equal(detail.transportPayBySummary, 'Deepsikha, Customer');
+  assert.equal(detail.totalTransportAmount, 900.5);
+  assert.equal(detail.dispatchBatches[0].transporterName, 'V-Trans');
+  assert.equal(detail.dispatchBatches[0].transportPayBy, 'Deepsikha');
+  assert.equal(detail.dispatchBatches[0].transportAmount, 650.5);
+  assert.equal(detail.dispatchBatches[0].dispatchAddress, 'Raipur Hub');
+  assert.equal(detail.dispatchBatches[1].transportPayBy, 'Customer');
+  assert.equal(detail.dispatchBatches[1].transportAmount, 250);
+});
+
+test('computeTopProductsByOrderQty aggregates parts, deduplicates items, excludes cancelled and caps top 10', () => {
+  const orders = [
+    { orderId: 'O1', customerId: 'C1', customerName: 'Alpha', division: 'PTS', orderStatus: 'Delivered' },
+    { orderId: 'O2', customerId: 'C2', customerName: 'Beta', division: 'MRS', orderStatus: 'Invoice' },
+    { orderId: 'O3', customerId: 'C3', customerName: 'Gamma', division: 'PTS', orderStatus: 'Cancelled' },
+  ];
+  const items = [
+    { orderItemId: 'I1', orderId: 'O1', partNo: '0108 1366 00', description: 'Spring Pin', orderedQty: 6, totalAmount: 600 },
+    // Duplicate item ID (should NOT double-count)
+    { orderItemId: 'I1', orderId: 'O1', partNo: '0108 1366 00', description: 'Spring Pin', orderedQty: 6, totalAmount: 600 },
+    // Whitespace variation of same part number
+    { orderItemId: 'I2', orderId: 'O2', partNo: '0108136600', description: 'Spring Pin', orderedQty: 4, totalAmount: 400 },
+    // Cancelled order item (excluded)
+    { orderItemId: 'I3', orderId: 'O3', partNo: '0108 1366 00', description: 'Spring Pin', orderedQty: 99, totalAmount: 9900 },
+  ];
+  // Add 11 extra distinct parts to verify Top 10 cap
+  for (let i = 1; i <= 11; i++) {
+    items.push({
+      orderItemId: `IX-${i}`,
+      orderId: 'O1',
+      partNo: `P-${String(i).padStart(2, '0')}`,
+      description: `Part ${i}`,
+      orderedQty: i,
+      totalAmount: i * 10,
+    });
+  }
+
+  const res = computeTopProductsByOrderQty({ orders, items });
+  assert.equal(res.totalProducts, 12);
+  assert.equal(res.topProducts.length, 10);
+  assert.equal(res.topProducts[0].partNo, 'P-11');
+  assert.equal(res.topProducts[0].totalOrderQty, 11);
+  assert.equal(res.topProducts[1].partNo, '0108 1366 00');
+  assert.equal(res.topProducts[1].totalOrderQty, 10); // 6 + 4, no dup, no cancelled
+  assert.equal(res.topProducts[1].uniqueOrderCount, 2);
+  assert.equal(res.topProducts[1].uniqueCustomerCount, 2);
+  assert.equal(res.topProducts[1].totalItemValue, 1000);
+  assert.equal(res.totalOrderedQty, 10 + 66);
+
+  const empty = computeTopProductsByOrderQty({ orders: [], items: [] });
+  assert.equal(empty.totalProducts, 0);
+  assert.equal(empty.topProducts.length, 0);
+  assert.equal(empty.totalOrderedQty, 0);
 });

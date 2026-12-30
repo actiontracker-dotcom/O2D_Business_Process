@@ -15,8 +15,14 @@ import { resolveDateRange, isDateInRange } from '../utils/datePresets.js';
 import { createMaterialRequest, resolveMaterialRequestForOrder } from '../materialRequests/materialRequestsService.js';
 import { recalculateAllStockReservations } from './reservationService.js';
 import { getFinancialSummaryEngine } from '../payments/financialSummaryService.js';
-import { computeOrderFulfillmentDetail, computeDeliveryTimeliness } from '../otdDashboard/analytics.mjs';
+import {
+  computeOrderFulfillmentDetail,
+  computeDeliveryTimeliness,
+  computeOnTimeDeliverySummary,
+  extractExpectedDeliveryDateRaw,
+} from '../otdDashboard/analytics.mjs';
 import { listUsers } from '../users/usersService.js';
+import { parseTransporter } from '../dispatch/transportMeta.mjs';
 
 async function rejectManagedOrderMutation(orderId) {
   const rows = await getRows(SHEET_NAMES.ORDERS, { forceRefresh: true });
@@ -350,9 +356,10 @@ const hasManagedRemainder = (row, items = []) => !!row['Fulfillment Mode'] && ![
 const isDownstreamStatus = (st) => ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
 
 export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, statusCard, timeliness, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const [queryResult, allOrdersRows, invoiceRows, invoiceItemRows, paymentRows, dispatchRows, dispatchItemRows, deliveryRows, deliveryItemRows, itemSums, mrRows] = await Promise.all([
+  const [queryResult, allOrdersRows, customerRows, invoiceRows, invoiceItemRows, paymentRows, dispatchRows, dispatchItemRows, deliveryRows, deliveryItemRows, itemSums, mrRows] = await Promise.all([
     queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
+    getRows(SHEET_NAMES.CUSTOMERS).catch(() => []),
     getRows(SHEET_NAMES.INVOICES).catch(() => []),
     getRows(SHEET_NAMES.INVOICE_ITEMS).catch(() => []),
     getRows(SHEET_NAMES.PAYMENTS).catch(() => []),
@@ -363,6 +370,36 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     getAllOrderItemsGrouped().catch(() => new Map()),
     getRows(SHEET_NAMES.MATERIAL_REQUESTS).catch(() => []),
   ]);
+
+  const customerExpectedByQuote = new Map();
+  const customerExpectedByOrderNo = new Map();
+  const customerExpectedById = new Map();
+  const customerExpectedByName = new Map();
+  for (const crow of customerRows || []) {
+    const expIso = normalizeExcelDate(extractExpectedDeliveryDateRaw(crow));
+    if (!expIso) continue;
+    const qNo = parseText(crow['Quotation No']).toLowerCase();
+    const oNo = parseText(crow['Order Number']).toLowerCase();
+    const cId = parseText(crow['Customer ID']).toLowerCase();
+    const cName = parseText(crow['Customer Name']).toLowerCase();
+    if (qNo && !customerExpectedByQuote.has(qNo)) customerExpectedByQuote.set(qNo, expIso);
+    if (oNo && !customerExpectedByOrderNo.has(oNo)) customerExpectedByOrderNo.set(oNo, expIso);
+    if (cId && !customerExpectedById.has(cId)) customerExpectedById.set(cId, expIso);
+    if (cName && !customerExpectedByName.has(cName)) customerExpectedByName.set(cName, expIso);
+  }
+  const getCustomerExpectedDate = (orderRow) => {
+    const qNo = parseText(orderRow['Quotation No']).toLowerCase();
+    const oNo = parseText(orderRow['Order Number']).toLowerCase();
+    const cId = parseText(orderRow['Customer ID']).toLowerCase();
+    const cName = parseText(orderRow['Customer Name']).toLowerCase();
+    return (
+      (qNo && customerExpectedByQuote.get(qNo)) ||
+      (oNo && customerExpectedByOrderNo.get(oNo)) ||
+      (cId && customerExpectedById.get(cId)) ||
+      (cName && customerExpectedByName.get(cName)) ||
+      ''
+    );
+  };
 
   const groupRowsByKey = (rows, key) => {
     const map = new Map();
@@ -404,17 +441,20 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       deliveryItems: oDeliveryItems,
     });
     const orderExp = normalizeExcelDate(row['Expected Delivery Date']) || '';
+    const customerExp = getCustomerExpectedDate(row);
     const mrRow = mrMap.get(oid)?.row;
     const mrEta = mrRow ? (normalizeExcelDate(mrRow['Estimated Time Arrival']) || '') : '';
     const mrReqBy = mrRow ? (normalizeExcelDate(mrRow['Required By Date']) || '') : '';
-    const expectedDeliveryDate = orderExp || mrEta || mrReqBy || '';
-    const expectedDateSource = orderExp
-      ? 'Order'
-      : mrEta
-        ? 'MR ETA'
-        : mrReqBy
-          ? 'MR Required By'
-          : '';
+    const expectedDeliveryDate = customerExp || orderExp || mrEta || mrReqBy || '';
+    const expectedDateSource = customerExp
+      ? 'Customers Sheet'
+      : orderExp
+        ? 'Order'
+        : mrEta
+          ? 'MR ETA'
+          : mrReqBy
+            ? 'MR Required By'
+            : '';
     const verifiedDates = oDeliveries
       .filter((d) => /^(verified|completed|delivered)$/i.test(parseText(d['Delivery Status'])))
       .map((d) => normalizeExcelDate(d['Delivery Date']) || '')
@@ -615,13 +655,16 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     onTrack: 0,
     missing: 0,
   };
+  const timelinessList = [];
   for (const row of baseNoStatus) {
     const fd = getFulfillmentDetail(row);
     if (fd.isCurrentInvoiceOrder) statusCardCounts.currentInvoiceOrders += 1;
     if (fd.isPendingDispatchOrder) statusCardCounts.pendingDispatch += 1;
     const cat = fd.deliveryTimeliness?.category;
     if (cat && timelinessCounts[cat] !== undefined) timelinessCounts[cat] += 1;
+    if (fd.deliveryTimeliness) timelinessList.push(fd.deliveryTimeliness);
   }
+  const onTimeDeliverySummary = computeOnTimeDeliverySummary(timelinessList);
 
   // Filter by requested status (Tab or explicit Order Status dropdown filter or statusCard or timeliness)
   let filtered = baseFiltered;
@@ -912,6 +955,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     stageCounts,
     statusCardCounts,
     timelinessCounts,
+    onTimeDeliverySummary,
     summary: {
       totalCount: totalOrdersCount,
       activeCount: activeOrdersCount,
@@ -2251,22 +2295,27 @@ export async function getOrderWithItems(orderId, { fresh = true } = {}) {
     const active = dispatchRows
       .filter((r) => parseText(r['Order ID']) === orderId && parseText(r['Dispatch ID']))
       .filter((r) => parseText(r['Dispatch Status']).toLowerCase() !== 'cancelled');
-    dispatches = active.map((row) => ({
-      dispatchId: parseText(row['Dispatch ID']),
-      orderId,
-      invoiceId: parseText(row['Invoice ID']),
-      dispatchNumber: parseText(row['Dispatch Number']),
-      dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
-      transporter: parseText(row['Transporter']),
-      vehicleNumber: parseText(row['Vehicle Number']),
-      lrNumber: parseText(row['LR Number']),
-      dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
-      dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
-      dispatchAddress: parseText(row['Dispatch Address']),
-      preparedBy: resolveUserName(parseText(row['Prepared By'])),
-      approvedBy: resolveUserName(parseText(row['Approved By'])),
-      remark: parseText(row['Remark']),
-    }));
+    dispatches = active.map((row) => {
+      const transport = parseTransporter(row['Transporter']);
+      return {
+        dispatchId: parseText(row['Dispatch ID']),
+        orderId,
+        invoiceId: parseText(row['Invoice ID']),
+        dispatchNumber: parseText(row['Dispatch Number']),
+        dispatchDate: normalizeExcelDate(row['Dispatch Date']) || parseText(row['Dispatch Date']) || '',
+        transporter: transport.name,
+        transportPayBy: transport.payBy,
+        transportAmount: transport.amount,
+        vehicleNumber: parseText(row['Vehicle Number']),
+        lrNumber: parseText(row['LR Number']),
+        dispatchQty: parseNumberOrZero(row['Dispatch Qty']),
+        dispatchStatus: parseText(row['Dispatch Status']) || 'Pending',
+        dispatchAddress: parseText(row['Dispatch Address']),
+        preparedBy: resolveUserName(parseText(row['Prepared By'])),
+        approvedBy: resolveUserName(parseText(row['Approved By'])),
+        remark: parseText(row['Remark']),
+      };
+    });
     if (dispatches.length > 0) {
       dispatch = dispatches[dispatches.length - 1];
     }

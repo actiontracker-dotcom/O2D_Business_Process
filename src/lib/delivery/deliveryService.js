@@ -8,6 +8,7 @@ import { LIFECYCLE, normalizeLifecycle, isTerminal, filterByMasterOrLegacyStatus
 import { resolveDateRange, isDateInRange } from '@/lib/utils/datePresets';
 import { triggerEmailNotification, EMAIL_EVENTS } from '@/lib/email/emailService';
 import { getFinancialSummaryEngine } from '@/lib/payments/financialSummaryService';
+import { parseTransporter } from '@/lib/dispatch/transportMeta.mjs';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -21,6 +22,7 @@ function serializeDelivery(row, lifecycleMap, customerMap, dispatchMap) {
   const dispatchId = parseText(row['Dispatch ID'] || row['dispatch id']);
   const dispatchInfo = dispatchId ? dispatchMap?.get(dispatchId) : null;
 
+  const rawTransporter = parseTransporter(row['Transporter'] || row['transporter']);
   return {
     deliveryId: parseText(row['Delivery ID'] || row['delivery id']),
     orderId,
@@ -28,7 +30,9 @@ function serializeDelivery(row, lifecycleMap, customerMap, dispatchMap) {
     customerId: parseText(row['Customer ID'] || row['customer id']),
     customerName: parseText(row['Customer Name'] || row['customer name']) || (orderId ? (customerMap?.get(orderId) || '') : '') || '',
     deliveryDate: normalizeExcelDate(row['Delivery Date'] || row['delivery date']) || parseText(row['Delivery Date'] || row['delivery date']) || '',
-    transporter: parseText(row['Transporter'] || row['transporter']) || dispatchInfo?.transporter || '',
+    transporter: rawTransporter.name || dispatchInfo?.transporter || '',
+    transportPayBy: rawTransporter.payBy || dispatchInfo?.transportPayBy || '',
+    transportAmount: rawTransporter.amount ?? dispatchInfo?.transportAmount ?? null,
     vehicleNumber: parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No'] || row['vehicle no']) || dispatchInfo?.vehicleNumber || '',
     lrNumber: parseText(row['LR Number'] || row['lr number'] || row['LR No'] || row['lr no']) || dispatchInfo?.lrNumber || '',
     address: parseText(row['Address'] || row['address'] || row['Dispatch Address'] || row['dispatch address']) || dispatchInfo?.dispatchAddress || '',
@@ -55,8 +59,11 @@ async function buildDispatchMap(dispatchIds, options = {}) {
     for (const rowObj of rows) {
       const did = parseText(rowObj['Dispatch ID'] || rowObj['dispatch id']);
       if (did && wanted.has(did)) {
+        const t = parseTransporter(rowObj['Transporter'] || rowObj['transporter']);
         dispatchMap.set(did, {
-          transporter: parseText(rowObj['Transporter'] || rowObj['transporter']),
+          transporter: t.name,
+          transportPayBy: t.payBy,
+          transportAmount: t.amount,
           vehicleNumber: parseText(rowObj['Vehicle Number'] || rowObj['vehicle number'] || rowObj['Vehicle No'] || rowObj['vehicle no']),
           lrNumber: parseText(rowObj['LR Number'] || rowObj['lr number'] || rowObj['LR No'] || rowObj['lr no']),
           dispatchAddress: parseText(rowObj['Dispatch Address'] || rowObj['dispatch address'] || rowObj['Address'] || rowObj['address']),
@@ -308,7 +315,8 @@ async function getPendingDeliveryDispatches({ search, customer, dateFrom, dateTo
       if (!dispatchId.startsWith('FD-')) continue;
       if (inactiveStatus(row['Dispatch Status'] || row['dispatch status'])) continue;
 
-      const transporter = parseText(row['Transporter'] || row['transporter']);
+      const parsedTransport = parseTransporter(row['Transporter'] || row['transporter']);
+      const transporter = parsedTransport.name;
       const lrNumber = parseText(row['LR Number'] || row['lr number'] || row['LR No']);
       const vehicleNumber = parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No']);
       // Only show on /delivery once the Dispatch team has entered transport details.
@@ -344,6 +352,8 @@ async function getPendingDeliveryDispatches({ search, customer, dateFrom, dateTo
         customerName,
         dispatchDate,
         transporter,
+        transportPayBy: parsedTransport.payBy,
+        transportAmount: parsedTransport.amount,
         lrNumber,
         vehicleNumber,
         address: dispatchAddress,
