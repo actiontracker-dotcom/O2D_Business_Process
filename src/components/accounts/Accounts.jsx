@@ -534,31 +534,59 @@ export default function Accounts({
 
   const handleApprove = () => {
     setError('');
-    if (r.scoped) { run('approve'); return; }
     const selectedType = form.type || types[0];
+    const hasRef = !!(form.reference && form.reference.trim());
+    const amt = Number(form.amount || 0);
 
     if (selectedType === 'Immediate Payment') {
-      const amt = Number(form.amount || r.balance);
-      if (r.balance > 0 && (!form.reference || !form.reference.trim())) {
+      const effectiveAmt = form.amount !== '' && form.amount != null ? amt : r.balance;
+      if (r.balance > 0 && !hasRef) {
         setError('Transaction Reference is required for payment verification.');
         return;
       }
-      if (amt > r.balance) {
-        setError(`Received amount (${money(amt)}) cannot exceed remaining outstanding (${money(r.balance)}).`);
+      if (effectiveAmt > r.balance) {
+        setError(`Received amount (${money(effectiveAmt)}) cannot exceed remaining outstanding (${money(r.balance)}).`);
         return;
       }
-      if (r.paid === 0 && amt < r.total) {
+      if (r.paid === 0 && effectiveAmt < r.total) {
         setError('Immediate Payment requires full payment of order amount. For partial payment, select "Partial Payment".');
         return;
       }
     } else if (selectedType === 'Partial Payment') {
-      const amt = Number(form.amount || 0);
       if (amt <= 0 && r.paid <= 0) {
         setError('Partial Payment requires an upfront payment amount.');
         return;
       }
-      if (amt > 0 && (!form.reference || !form.reference.trim())) {
+      if (r.paid <= 0 && amt >= r.total) {
+        setError('For full payment of order amount, select "Immediate Payment".');
+        return;
+      }
+      if (amt > 0 && r.paid <= 0 && !hasRef) {
         setError('Transaction Reference is required for the upfront payment.');
+        return;
+      }
+      if (r.scoped) {
+        const refAlreadyVerified =
+          hasRef &&
+          history.some(
+            (p) =>
+              /^(verified|cleared|paid|fully paid)$/i.test(p['Payment Status']) &&
+              String(p['Transaction Reference'] || '').trim().toLowerCase() ===
+                form.reference.trim().toLowerCase(),
+          );
+        const expectedPaid = r.paid + (hasRef && !refAlreadyVerified ? amt : 0);
+        if (expectedPaid >= r.total) {
+          setError('For full payment of order amount, select "Immediate Payment".');
+          return;
+        }
+        if (r.total - expectedPaid > 0 && !form.due) {
+          setError('Balance Due Date is required for Partial Payment.');
+          return;
+        }
+      }
+    } else if (selectedType === 'Credit Payment') {
+      if (r.scoped && r.balance > 0 && !form.due) {
+        setError('Payment Due Date is required for Credit Payment.');
         return;
       }
     }
@@ -680,7 +708,8 @@ export default function Accounts({
           </p>
         )}
         <div className="flex flex-wrap gap-2 pt-2">
-          {invoice &&
+          {queue &&
+            invoice &&
             r.stage === 'Invoice' &&
             !a.invoiceId &&
             !r.stale &&
@@ -795,7 +824,7 @@ export default function Accounts({
                 </div>
                 <div>
                   <label className="block max-w-xs">
-                    Payment Due Date
+                    Payment Due Date {r.scoped && <span className="text-red-500">*</span>}
                     <input type="date" {...bind('due')} className={control + ' w-full mt-1'} />
                   </label>
                 </div>
@@ -845,7 +874,7 @@ export default function Accounts({
                     <strong className="text-slate-800 dark:text-slate-200">{money(remainingBalanceAfterUpfront)}</strong>
                   </div>
                   <label className="block">
-                    Balance Due Date
+                    Balance Due Date {r.scoped && <span className="text-red-500">*</span>}
                     <input type="date" {...bind('due')} className={control + ' w-full mt-1'} />
                   </label>
                 </div>

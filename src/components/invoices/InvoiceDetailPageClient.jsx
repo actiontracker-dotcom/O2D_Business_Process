@@ -57,8 +57,8 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
       const orderId = json.data?.orderId || json.data?.invoice?.orderId;
       if (orderId) {
         const [timelineRes, orderRes] = await Promise.all([
-          fetch(`/api/orders/${orderId}/timeline?fresh=1`).catch(() => null),
-          fetch(`/api/orders/${orderId}?fresh=1`).catch(() => null),
+          fetch(`/api/orders/${orderId}/timeline`).catch(() => null),
+          fetch(`/api/orders/${orderId}`).catch(() => null),
         ]);
         if (timelineRes && timelineRes.ok) {
           const tJson = await timelineRes.json();
@@ -255,17 +255,6 @@ export default function InvoiceDetailPageClient({ invoiceId, titlePrefix = 'Invo
         </div>
 
         <div className="flex items-center gap-2">
-          {!loading && invoice && canSendToPayment && isInvoiceStage && !isCancelled && !invoice.invoiceId?.startsWith('AI-') && (
-            <button
-              type="button"
-              onClick={openSendToPaymentModal}
-              disabled={actionLoading}
-              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-            >
-              <CreditCard size={15} /> Send to Payment
-            </button>
-          )}
-
           {!loading && invoice && (
             <button
               type="button"

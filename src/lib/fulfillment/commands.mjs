@@ -121,8 +121,29 @@ export function planFulfillment(db, body, user, { now = new Date().toISOString()
       const amounts = scopeAmounts(scopedLines());
       check(amounts.total === scope.total, 'Scope amount changed');
       check(['Immediate Payment', 'Credit Payment', 'Partial Payment'].includes(body.type), 'Choose payment policy');
-      const paid = sum(scopePayments().filter(p => verified(p['Payment Status'])), 'Payment Amount');
-      check(!scopePayments().some(p => !inactive(p['Payment Status']) && !verified(p['Payment Status'])), 'Verify pending scope payments first');
+      const activeScopePayments = scopePayments();
+      check(!activeScopePayments.some(p => !inactive(p['Payment Status']) && !verified(p['Payment Status'])), 'Verify pending scope payments first');
+      let paid = sum(activeScopePayments.filter(p => verified(p['Payment Status'])), 'Payment Amount');
+      const inlineRef = String(body.reference || '').trim();
+      const hasInlinePayment = ['Immediate Payment', 'Partial Payment'].includes(body.type) && body.amount != null && body.amount !== '' && Number(body.amount) > 0 && inlineRef;
+      if (hasInlinePayment) {
+        const amount = n(body.amount);
+        const mode = body.mode || 'Bank Transfer';
+        const date = body.date || now.slice(0, 10);
+        check(amount > 0 && money(amount) === amount && ['Cash', 'Bank Transfer', 'UPI', 'Cheque', 'Other'].includes(mode), 'Valid amount, reference and payment mode required');
+        check(/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) && date <= now.slice(0, 10), 'Valid payment date required');
+        const existing = (db.Payments || []).find(p => String(p['Transaction Reference']).trim().toLowerCase() === inlineRef.toLowerCase());
+        if (existing) {
+          const sameScope = activeScopePayments.some(p => p['Payment ID'] === existing['Payment ID']);
+          check(sameScope && verified(existing['Payment Status']) && money(n(existing['Payment Amount'])) === amount && existing['Payment Mode'] === mode && existing['Payment Date'] === date, 'Payment reference already allocated');
+        } else {
+          check(money(sum(active(activeScopePayments, 'Payment Status'), 'Payment Amount') + amount) <= scope.total, 'Payment exceeds invoice balance');
+          const paymentId = 'FP-' + randomUUID();
+          put('Payments', null, { ...common, 'Payment ID': paymentId, 'Invoice ID': '', 'Customer ID': order['Customer ID'], 'Invoice Amount': scope.total, 'Payment Amount': amount, 'Payment Date': date, 'Payment Mode': mode, 'Transaction Reference': inlineRef, 'Payment Status': 'Verified', 'Verified By': actor, 'Verification Date': now, Bank: body.bank || '', Remark: JSON.stringify({ scopeId: scope.id, reason: body.reason || '' }) });
+          paid = money(paid + amount);
+          result.paymentId = paymentId;
+        }
+      }
       check((body.type !== 'Immediate Payment' || paid === scope.total) && (body.type !== 'Partial Payment' || (paid > 0 && paid < scope.total)) && paid <= scope.total, 'Verified payment does not match selected terms');
       const creditAmount = money(scope.total - paid);
       if (creditAmount > 0) {

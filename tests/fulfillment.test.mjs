@@ -210,3 +210,22 @@ test('different UOM lines must each be delivered; dashboard keeps partial orders
   assert.equal(f.view().status, 'Partially Delivered');
   assert.equal(f.view().items[1].pendingDeliveryQty, 1);
 });
+
+test('scoped approve accepts inline partial payment, validates due date, and links payment on invoice', () => {
+  const f = fixture(1, 2, 1);
+  f.run('request', { mode: 'Partial', deliveryTermsConfirmed: true, items: [{ id: 'L0', qty: 2 }] });
+  assert.throws(() => f.run('approve', { type: 'Partial Payment', amount: 1000, reference: 'UTR-1', mode: 'UPI', date: '2026-12-28' }), /due date/);
+  assert.throws(() => f.run('approve', { type: 'Partial Payment', amount: 2000, reference: 'UTR-FULL', mode: 'UPI', date: '2026-12-28', due: '2027-01-10' }), /Verified payment/);
+  f.run('approve', { type: 'Partial Payment', amount: 1000, reference: 'UTR-1', mode: 'UPI', date: '2026-12-28', due: '2027-01-10', reason: 'Half advance' });
+  const scope = JSON.parse(f.db.Orders[0]['Accounts Approval Scope']);
+  assert.equal(scope.status, 'Approved');
+  assert.equal(scope.type, 'Partial Payment');
+  assert.equal(scope.creditAmount, 1000);
+  assert.equal(f.db.Payments.length, 1);
+  assert.equal(f.db.Payments[0]['Payment Status'], 'Verified');
+  assert.equal(f.db.Payments[0]['Transaction Reference'], 'UTR-1');
+  const invId = f.run('invoice').invoiceId;
+  assert.equal(f.db.Payments[0]['Invoice ID'], invId);
+  assert.equal(f.view().financial.receivedAmount, 1000);
+  assert.equal(f.view().financial.outstandingAmount, 1000);
+});

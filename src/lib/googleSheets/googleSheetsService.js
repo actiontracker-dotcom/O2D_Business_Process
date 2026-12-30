@@ -1,10 +1,9 @@
 import { getSheetsClient, getConfiguredSheetId, GoogleSheetsError } from './googleSheetsClient.js';
 import { buildHeaderIndex, normalizeHeader, rowsToObjects, columnIndexToLetter } from './sheetHelpers.js';
 
-// Short 5-second safety TTL to prevent Google Sheets 429 API Quota Exceeded errors.
-// Every write path (mutations) immediately calls invalidateAllSheetsCache() to clear
-// the cache instantly.
-const CACHE_TTL_MS = 5 * 1000;
+// 30-second TTL prevents Google Sheets 429 API Quota Exceeded errors across
+// navigation bursts. Every write path immediately calls invalidateAllSheetsCache().
+const CACHE_TTL_MS = 30 * 1000;
 const gridCache = globalThis.o2dGridCache ??= new Map(); // sheetName -> { rows, loadedAt }
 const inflightReads = globalThis.o2dInflightReads ??= new Map(); // sheetName -> Promise<rows>
 
@@ -70,13 +69,13 @@ async function getGridRows(sheetName, { forceRefresh = false } = {}) {
           String(err.message || '').includes('Read requests')
         );
 
-        if (isQuota && attempt < maxRetries) {
-          continue;
-        }
-
         if (!forceRefresh && isQuota && cached && cached.rows) {
           console.warn(`[GoogleSheets] API Quota limit hit for "${sheetName}", serving safety cache fallback.`);
           return cached.rows;
+        }
+
+        if (isQuota && attempt < maxRetries) {
+          continue;
         }
 
         break;

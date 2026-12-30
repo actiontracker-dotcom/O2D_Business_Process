@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
-import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar, ArrowRightLeft, Building2 } from 'lucide-react';
+import { RefreshCw, CheckCircle, AlertCircle, Loader2, Eye, Package, FileText, RotateCw, Plus, Pencil, Trash2, MoreVertical, Search, Filter, X, Calendar, ArrowRightLeft, Building2, Truck } from 'lucide-react';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/ui/States';
 import Pagination from '@/components/tables/Pagination';
 import { formatCurrency, formatNumber } from '@/lib/utils/format';
@@ -1108,6 +1108,71 @@ export default function OrdersPageClient() {
                                   MR: {order.mrId}
                                 </div>
                               )}
+                              {order.partialSummary?.hasActivity && (() => {
+                                const ps = order.partialSummary;
+                                const prefix = ps.isPartialMode ? 'Partial' : 'Batch';
+                                const fmtQty = (count, qty) => `${count} item${count === 1 ? '' : 's'}${qty > 0 ? ` (${qty} qty)` : ''}`;
+                                const badges = [];
+                                if (ps.deliveredItemsCount > 0) {
+                                  badges.push({
+                                    key: 'delivered',
+                                    label: `${prefix}: ${fmtQty(ps.deliveredItemsCount, ps.totalDeliveredQty)} · Delivered`,
+                                    className: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+                                    icon: CheckCircle,
+                                  });
+                                }
+                                if (ps.dispatchedItemsCount > 0) {
+                                  badges.push({
+                                    key: 'dispatched',
+                                    label: `${prefix}: ${fmtQty(ps.dispatchedItemsCount, ps.totalInTransitQty)} · Dispatched`,
+                                    className: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+                                    icon: Truck,
+                                  });
+                                }
+                                if (ps.invoicedItemsCount > 0) {
+                                  badges.push({
+                                    key: 'invoiced',
+                                    label: `${prefix}: ${fmtQty(ps.invoicedItemsCount, ps.totalAwaitingDispatchQty)} · Invoiced`,
+                                    className: 'bg-sky-100 text-sky-800 border-sky-300',
+                                    icon: FileText,
+                                  });
+                                }
+                                if (ps.hasActiveScope) {
+                                  const scopeMeta =
+                                    ps.scopeStatus === 'Approved'
+                                      ? { text: 'Ready for Invoice', className: 'bg-blue-100 text-blue-800 border-blue-300', icon: CheckCircle }
+                                      : ps.scopeStatus === 'Pending Verification'
+                                        ? { text: 'Pending Accounts', className: 'bg-violet-100 text-violet-800 border-violet-300', icon: Package }
+                                        : ps.scopeStatus === 'On Hold'
+                                          ? { text: 'On Hold', className: 'bg-amber-100 text-amber-800 border-amber-300', icon: AlertCircle }
+                                          : { text: 'Rejected', className: 'bg-rose-100 text-rose-800 border-rose-300', icon: AlertCircle };
+                                  badges.push({
+                                    key: 'scope',
+                                    label: `${prefix}: ${fmtQty(ps.scopeItemsCount, ps.scopeQty)} · ${scopeMeta.text}`,
+                                    className: scopeMeta.className,
+                                    icon: scopeMeta.icon,
+                                  });
+                                }
+                                return (
+                                  <div className="mt-1 flex flex-col items-center gap-1">
+                                    {badges.map((b) => {
+                                      const Icon = b.icon;
+                                      return (
+                                        <span
+                                          key={b.key}
+                                          className={cn(
+                                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold shadow-2xs',
+                                            b.className,
+                                          )}
+                                        >
+                                          <Icon size={10} className="shrink-0" />
+                                          <span>{b.label}</span>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
                         );

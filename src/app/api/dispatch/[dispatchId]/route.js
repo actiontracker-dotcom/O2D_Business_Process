@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { getDispatch, updateDispatch, checkDispatchEligibility, moveToDelivery } from '@/lib/dispatch/dispatchService';
+import { getDispatch, updateDispatch, saveFulfillmentDispatchDetails, checkDispatchEligibility, moveToDelivery } from '@/lib/dispatch/dispatchService';
 import { handleApiError, jsonError, requireModuleAccess } from '@/lib/apiHelpers';
 
 export async function GET(request, { params }) {
@@ -58,6 +58,15 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
+
+    if (body.action === 'saveDispatchInfo') {
+      const verifier = session.user?.fullName || session.user?.username || session.sub || 'Admin';
+      const result = await saveFulfillmentDispatchDetails(dispatchId, body.updates || body, verifier);
+      if (!result.success) {
+        return jsonError(result.error, 400);
+      }
+      return NextResponse.json({ success: true, ...result });
+    }
 
     if (body.action === 'move-to-delivery' || body.moveToDelivery) {
       const verifier = session.user?.fullName || session.user?.username || session.sub || 'Admin';

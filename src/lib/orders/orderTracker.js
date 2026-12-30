@@ -67,31 +67,13 @@ export const TRACKER_STAGES = [
     order: 3,
   },
   {
-    key: 'invoice',
-    label: 'Invoice Generated',
-    shortLabel: 'Invoice',
-    // Invoice Generated: invoice created for the order
-    // Maps to: Invoice, Payment, Dispatch, Delivery, Delivered, Closed
-    statuses: [
-      LIFECYCLE.INVOICE,
-      LIFECYCLE.PAYMENT,
-      LIFECYCLE.DISPATCH,
-      LIFECYCLE.DELIVERY,
-      LIFECYCLE.DELIVERED,
-      LIFECYCLE.CLOSED,
-    ],
-    // Date source: Invoices.Invoice Date (first/active invoice)
-    dateSource: 'invoiceDate',
-    order: 4,
-  },
-  {
     key: 'payment',
     label: 'Payment Verified',
     shortLabel: 'Payment',
-    // Payment Verified: payment verified/cleared
-    // Maps to: Payment, Dispatch, Delivery, Delivered, Closed
+    // Payment Verified: payment verified/cleared in Accounts before invoicing
     statuses: [
       LIFECYCLE.PAYMENT,
+      LIFECYCLE.INVOICE,
       LIFECYCLE.DISPATCH,
       LIFECYCLE.DELIVERY,
       LIFECYCLE.DELIVERED,
@@ -99,6 +81,22 @@ export const TRACKER_STAGES = [
     ],
     // Date source: Payments.Verification Date (verified/cleared payment)
     dateSource: 'paymentVerifiedDate',
+    order: 4,
+  },
+  {
+    key: 'invoice',
+    label: 'Invoice Generated',
+    shortLabel: 'Invoice',
+    // Invoice Generated: invoice created after Accounts verification
+    statuses: [
+      LIFECYCLE.INVOICE,
+      LIFECYCLE.DISPATCH,
+      LIFECYCLE.DELIVERY,
+      LIFECYCLE.DELIVERED,
+      LIFECYCLE.CLOSED,
+    ],
+    // Date source: Invoices.Invoice Date (first/active invoice)
+    dateSource: 'invoiceDate',
     order: 5,
   },
   {
@@ -249,7 +247,10 @@ export function getCurrentStageIndex(order, moduleData, activeStages = TRACKER_S
   }
 
   if (orderStatus === LIFECYCLE.PAYMENT) {
-    return activeStages.findIndex((s) => s.key === 'payment');
+    const paymentIdx = activeStages.findIndex((s) => s.key === 'payment');
+    if (paymentIdx >= 0) return paymentIdx;
+    const approvedIdx = activeStages.findIndex((s) => s.key === 'approved');
+    return approvedIdx >= 0 ? approvedIdx : activeStages.findIndex((s) => s.key === 'invoice');
   }
 
   if (orderStatus === LIFECYCLE.DISPATCH) {
@@ -326,8 +327,23 @@ export function getStageDate(order, moduleData, stage) {
         null
       );
 
-    case 'accounts': return order.accounts?.createdAt;
-    case 'approved': return order.accounts?.approvedAt;
+    case 'accounts': {
+      const scope = parseScope(order);
+      return order.accounts?.createdAt || scope?.requestedAt || null;
+    }
+    case 'approved': {
+      const scope = parseScope(order);
+      return (
+        order.accounts?.approvedAt ||
+        scope?.approvedAt ||
+        earliestDate(
+          (moduleData?.payments || [])
+            .filter((p) => ['verified', 'cleared'].includes((p.paymentStatus || '').toLowerCase()))
+            .map((p) => p.verificationDate || p.paymentDate)
+        ) ||
+        null
+      );
+    }
     case 'invoiceDate':
       // Earliest non-cancelled invoice date ("Invoice Generated" moment),
       // falling back to the active invoice reference from getOrderWithItems.
@@ -367,6 +383,17 @@ export function getStageDate(order, moduleData, stage) {
 
     default:
       return null;
+  }
+}
+
+/** Safely parses the Fulfillment Accounts Approval Scope JSON on an order. */
+function parseScope(order) {
+  if (!order?.accountsApprovalScope) return null;
+  if (typeof order.accountsApprovalScope === 'object') return order.accountsApprovalScope;
+  try {
+    return JSON.parse(order.accountsApprovalScope);
+  } catch {
+    return null;
   }
 }
 
@@ -453,14 +480,18 @@ export function buildOrderTimeline(order, items, moduleData) {
     ? TRACKER_STAGES
     : TRACKER_STAGES.filter((s) => s.key !== 'orderToCompany');
 
-  if (order.accounts) {
-    activeStages = activeStages.filter(s=>s.key!=='payment');
-    activeStages.splice(activeStages.findIndex(s=>s.key==='invoice'),0,
-      {key:'accounts',label:'Accounts',shortLabel:'Accounts',dateSource:'accounts',statuses:['Accounts']},
-      {key:'approved',label:'Accounts Approved',shortLabel:'Approved',dateSource:'approved',statuses:[]});
+  const scope = parseScope(order);
+  if (order.accounts || scope) {
+    activeStages = activeStages.filter((s) => s.key !== 'payment');
+    activeStages.splice(
+      activeStages.findIndex((s) => s.key === 'invoice'),
+      0,
+      { key: 'accounts', label: 'Accounts', shortLabel: 'Accounts', dateSource: 'accounts', statuses: ['Accounts'] },
+      { key: 'approved', label: 'Payment Verified / Approved', shortLabel: 'Approved', dateSource: 'approved', statuses: [] },
+    );
   }
   if (order.accounts && !order.accounts.invoiceId) {
-    activeStages=activeStages.map(s=>s.key==='invoice'?{...s,label:'Awaiting invoice'}:s);
+    activeStages = activeStages.map((s) => (s.key === 'invoice' ? { ...s, label: 'Awaiting invoice' } : s));
   }
   const currentStageIndex = getCurrentStageIndex(order, stageData, activeStages);
   const isCancelled = orderStatus === LIFECYCLE.CANCELLED;

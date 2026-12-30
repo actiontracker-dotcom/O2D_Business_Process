@@ -170,7 +170,7 @@ async function ensureDeliveryRecordsForDeliveryStageOrders() {
   }
 }
 
-export async function getDeliveries({ status, orderId, dispatchId, forceRefresh = true } = {}) {
+export async function getDeliveries({ status, orderId, dispatchId, forceRefresh = false } = {}) {
 
   let list = [];
   try {
@@ -210,8 +210,19 @@ export async function getDeliveries({ status, orderId, dispatchId, forceRefresh 
     if (wanted === 'active' || wanted === 'active delivery' || wanted === 'delivery') {
       list = list.filter((row) => {
         const oid = parseText(row['Order ID'] || row['order id']);
+        const did = parseText(row['Delivery ID'] || row['delivery id']);
+        const ds = parseText(row['Delivery Status'] || row['delivery status']).trim().toLowerCase();
         const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
-        return lc === 'delivery';
+        if (lc === 'delivery') return true;
+        // Fulfillment (FV-) deliveries awaiting verification remain active on partial orders.
+        if (
+          did.startsWith('FV-') &&
+          !['verified', 'completed', 'cancelled', 'canceled', 'reversed'].includes(ds) &&
+          !['delivered', 'closed', 'cancelled'].includes(lc)
+        ) {
+          return true;
+        }
+        return false;
       });
     } else if (wanted === 'completed' || wanted === 'delivered' || wanted === 'completed history') {
       list = list.filter((row) => {
@@ -234,9 +245,129 @@ export async function getDeliveries({ status, orderId, dispatchId, forceRefresh 
   return list.map((row) => serializeDelivery(row, lifecycleMap, customerMap, dispatchMap));
 }
 
+async function getPendingDeliveryDispatches({ search, customer, dateFrom, dateTo } = {}) {
+  const inactiveStatus = (s) => /^(cancelled|canceled|reversed|rejected|invalid)$/i.test(String(s || '').trim());
+  try {
+    const [dispatchRows, dispatchItemRows, deliveryItemRows, orderRows, invoiceRows] = await Promise.all([
+      getRows(SHEET_NAMES.DISPATCH).catch(() => []),
+      getRows(SHEET_NAMES.DISPATCH_ITEMS).catch(() => []),
+      getRows(SHEET_NAMES.DELIVERY_ITEMS).catch(() => []),
+      getRows(SHEET_NAMES.ORDERS).catch(() => []),
+      getRows(SHEET_NAMES.INVOICES).catch(() => []),
+    ]);
+
+    const orderNames = new Map();
+    const orderLifecycle = new Map();
+    for (const o of orderRows) {
+      const oid = parseText(o['Order ID'] || o['order id']);
+      if (!oid) continue;
+      orderNames.set(oid, parseText(o['Customer Name'] || o['customer name']));
+      orderLifecycle.set(oid, normalizeLifecycle(parseText(o['Order Status'] || o['order status'])));
+    }
+
+    const invoiceAddresses = new Map();
+    for (const inv of invoiceRows) {
+      const oid = parseText(inv['Order ID'] || inv['order id']);
+      if (oid) invoiceAddresses.set(oid, parseText(inv['Shipping Address'] || inv['Billing Address'] || inv['Address']));
+    }
+
+    const receivedByDispatchItem = new Map();
+    for (const item of deliveryItemRows) {
+      if (inactiveStatus(item['Delivery Status'] || item['delivery status'])) continue;
+      const diId = parseText(item['Dispatch Item ID']);
+      if (!diId) continue;
+      const qty = parseNumberOrZero(item['Delivered Qty']);
+      receivedByDispatchItem.set(diId, (receivedByDispatchItem.get(diId) || 0) + qty);
+    }
+
+    const itemsByDispatch = new Map();
+    for (const item of dispatchItemRows) {
+      if (inactiveStatus(item['Status'] || item['status'])) continue;
+      const did = parseText(item['Dispatch ID']);
+      if (!did) continue;
+      const diId = parseText(item['Dispatch Item ID']);
+      const dispatchedQty = parseNumberOrZero(item['Dispatched Qty']);
+      const alreadyReceivedQty = receivedByDispatchItem.get(diId) || 0;
+      const remainingQty = Math.max(0, dispatchedQty - alreadyReceivedQty);
+      if (remainingQty <= 0) continue;
+      if (!itemsByDispatch.has(did)) itemsByDispatch.set(did, []);
+      itemsByDispatch.get(did).push({
+        dispatchItemId: diId,
+        partNo: parseText(item['Part No']),
+        description: parseText(item['Description']),
+        uom: parseText(item['UOM']),
+        dispatchedQty,
+        alreadyReceivedQty,
+        remainingQty,
+      });
+    }
+
+    const list = [];
+    for (const row of dispatchRows) {
+      const dispatchId = parseText(row['Dispatch ID'] || row['dispatch id']);
+      if (!dispatchId.startsWith('FD-')) continue;
+      if (inactiveStatus(row['Dispatch Status'] || row['dispatch status'])) continue;
+
+      const transporter = parseText(row['Transporter'] || row['transporter']);
+      const lrNumber = parseText(row['LR Number'] || row['lr number'] || row['LR No']);
+      const vehicleNumber = parseText(row['Vehicle Number'] || row['vehicle number'] || row['Vehicle No']);
+      // Only show on /delivery once the Dispatch team has entered transport details.
+      if (!transporter && !lrNumber && !vehicleNumber) continue;
+
+      const pendingItems = itemsByDispatch.get(dispatchId) || [];
+      if (!pendingItems.length) continue;
+
+      const orderId = parseText(row['Order ID'] || row['order id']);
+      const customerId = parseText(row['Customer ID'] || row['customer id']);
+      const customerName = parseText(row['Customer Name'] || row['customer name']) || orderNames.get(orderId) || customerId;
+      const dispatchDate = normalizeExcelDate(row['Dispatch Date'] || row['dispatch date']) || parseText(row['Dispatch Date'] || row['dispatch date']) || '';
+      const dispatchAddress = parseText(row['Dispatch Address'] || row['dispatch address']) || invoiceAddresses.get(orderId) || '';
+      const totalRemainingQty = pendingItems.reduce((sum, i) => sum + i.remainingQty, 0);
+      const totalDispatchedQty = pendingItems.reduce((sum, i) => sum + i.dispatchedQty, 0);
+
+      if (search) {
+        const term = String(search).trim().toLowerCase();
+        if (term && ![dispatchId, orderId, customerId, customerName, transporter, lrNumber, vehicleNumber].join(' ').toLowerCase().includes(term)) continue;
+      }
+      if (customer) {
+        const term = String(customer).trim().toLowerCase();
+        if (term && !customerName.toLowerCase().includes(term) && !customerId.toLowerCase().includes(term)) continue;
+      }
+      if (!isDateInRange(dispatchDate, dateFrom, dateTo)) continue;
+
+      list.push({
+        dispatchId,
+        dispatchNumber: parseText(row['Dispatch Number']) || dispatchId,
+        orderId,
+        invoiceId: parseText(row['Invoice ID']),
+        customerId,
+        customerName,
+        dispatchDate,
+        transporter,
+        lrNumber,
+        vehicleNumber,
+        address: dispatchAddress,
+        orderLifecycle: orderLifecycle.get(orderId) || 'Delivery',
+        totalDispatchedQty,
+        totalRemainingQty,
+        items: pendingItems,
+      });
+    }
+
+    list.sort((a, b) => String(b.dispatchDate || '').localeCompare(String(a.dispatchDate || '')));
+    return list;
+  } catch (err) {
+    console.warn('[delivery] Could not compute pending delivery dispatches:', err.message);
+    return [];
+  }
+}
+
 export async function getDeliveriesPage({ status, search, customer, deliveryStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const allDeliveries = await getDeliveries({ status });
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+  const [allDeliveries, pendingDispatches] = await Promise.all([
+    getDeliveries({ status }),
+    getPendingDeliveryDispatches({ search, customer, dateFrom, dateTo }),
+  ]);
 
   const filtered = allDeliveries.filter((dlv) => {
     try {
@@ -315,8 +446,21 @@ export async function getDeliveriesPage({ status, search, customer, deliveryStat
   const customers = [...new Set(allDeliveries.map((d) => d.customerName).filter(Boolean))];
   const statuses = [...new Set(allDeliveries.map((d) => d.deliveryStatus).filter(Boolean))];
 
+  const enrichedPendingDispatches = pendingDispatches.map((pd) => {
+    let finSummary = { status: 'UNPAID', outstandingAmount: 0, label: 'Unpaid' };
+    if (engine) {
+      try {
+        finSummary = pd.invoiceId
+          ? engine.getInvoiceFinancialSummary(pd.invoiceId)
+          : engine.getOrderFinancialSummary(pd.orderId);
+      } catch (_) {}
+    }
+    return { ...pd, financialSummary: finSummary };
+  });
+
   return {
     data,
+    pendingDispatches: enrichedPendingDispatches,
     total,
     pagination: {
       page: safePage,

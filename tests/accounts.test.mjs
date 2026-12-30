@@ -162,6 +162,28 @@ test('approval invalidation, timeline and pipeline', () => {
   const t = buildOrderTimeline(order, [], {});
   assert.ok(t.stages.find((s) => s.key === 'approved').isoDate);
   assert.ok(!t.stages.find((s) => s.key === 'payment'));
+  assert.ok(
+    t.stages.findIndex((s) => s.key === 'approved') <
+      t.stages.findIndex((s) => s.key === 'invoice'),
+  );
+  const scoped = buildOrderTimeline(
+    {
+      orderId: 'S1',
+      orderStatus: 'Invoice',
+      accountsApprovalScope: JSON.stringify({
+        status: 'Approved',
+        requestedAt: '2026-12-30T06:00:00Z',
+        approvedAt: '2026-12-30T07:00:00Z',
+      }),
+    },
+    [],
+    {},
+  );
+  assert.ok(
+    scoped.stages.findIndex((s) => s.key === 'approved') <
+      scoped.stages.findIndex((s) => s.key === 'invoice'),
+  );
+  assert.equal(scoped.currentStageKey, 'invoice');
   db.Orders[0]['Payment Terms'] = 'changed';
   assert.throws(() => run('invoice'));
   run('resume');

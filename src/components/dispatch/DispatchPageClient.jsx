@@ -26,6 +26,8 @@ export default function DispatchPageClient() {
   const { role, moduleAccess } = useSession();
   const user = { role, moduleAccess };
   const [dispatches, setDispatches] = useState(null);
+  const [readyForDispatch, setReadyForDispatch] = useState([]);
+  const [warning, setWarning] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('Active Dispatch');
@@ -101,6 +103,8 @@ export default function DispatchPageClient() {
       if (!res.ok) throw new Error(json.error || 'Failed to load dispatches');
       if (seq !== seqRef.current) return;
       setDispatches(json.data || []);
+      setReadyForDispatch(json.readyForDispatch || []);
+      setWarning(json.warning || '');
       setPagination(json.pagination || null);
       if (json.filterOptions) {
         setFilterOptions({
@@ -152,8 +156,25 @@ export default function DispatchPageClient() {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {['Active Dispatch', 'All Dispatch (History)'].map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => { setActiveTab(tab); setPage(1); }}
+            className={cn(
+              'rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors',
+              activeTab === tab
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+            )}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
       <CommonFilterBar
-        stageTitle="Active Dispatch Stage"
+        stageTitle={activeTab === 'Active Dispatch' ? 'Active Dispatch Stage' : 'All Dispatches'}
         search={search}
         onSearchChange={(val) => { setSearch(val); setPage(1); }}
         searchPlaceholder="Search Dispatch ID, Order ID, Transporter, LR No, Vehicle..."
@@ -174,6 +195,68 @@ export default function DispatchPageClient() {
         loading={loading}
       />
 
+      {warning && (
+        <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 flex items-center justify-between gap-2">
+          <span>Warning: {warning}</span>
+          <button type="button" onClick={() => loadDispatches(page)} className="underline font-semibold shrink-0">Retry</button>
+        </div>
+      )}
+
+      {!loading && !error && readyForDispatch.length > 0 && (
+        <div className="table-shell overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+          <div className="border-b border-blue-100 bg-blue-50/80 px-4 py-2.5 flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wide text-blue-900">
+              Invoices Ready for Dispatch ({readyForDispatch.length})
+            </h2>
+            <span className="text-[11px] text-blue-700">Click an invoice to confirm dispatch</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead>
+                <tr className="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                  <th className="px-4 py-2.5">Invoice No</th>
+                  <th className="px-4 py-2.5">Order ID</th>
+                  <th className="px-4 py-2.5">Customer</th>
+                  <th className="px-4 py-2.5">Invoice Date</th>
+                  <th className="px-4 py-2.5">Amount</th>
+                  <th className="px-4 py-2.5">Pending Qty</th>
+                  <th className="px-4 py-2.5">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {readyForDispatch.map((inv) => (
+                  <tr
+                    key={inv.invoiceId}
+                    className="hover:bg-blue-50/40 cursor-pointer"
+                    onClick={() => router.push(`/invoices/${inv.invoiceId}`)}
+                  >
+                    <td className="px-4 py-2.5 font-mono font-semibold text-blue-700">{inv.invoiceNumber}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{inv.orderId}</td>
+                    <td className="px-4 py-2.5 font-medium text-slate-800">{inv.customerName || inv.customerId || '—'}</td>
+                    <td className="px-4 py-2.5 text-xs text-slate-600">{inv.invoiceDate ? formatDisplayDate(inv.invoiceDate) : '—'}</td>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{formatCurrency(inv.totalInvoiceAmount)}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+                        {inv.remainingQty} / {inv.invoicedQty} Pending
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); router.push(`/invoices/${inv.invoiceId}`); }}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                      >
+                        Dispatch Batch →
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {error ? (
         <ErrorState message={error} onRetry={loadDispatches} />
       ) : loading ? (
@@ -181,12 +264,14 @@ export default function DispatchPageClient() {
           <TableSkeleton rows={8} cols={8} />
         </div>
       ) : visibleDispatches.length === 0 ? (
-        <div className="table-shell">
-          <EmptyState
-            title="No dispatches found"
-            description="Dispatches are created from eligible Orders via the Orders or Invoices page."
-          />
-        </div>
+        readyForDispatch.length === 0 ? (
+          <div className="table-shell">
+            <EmptyState
+              title="No dispatches found"
+              description="Dispatches are created from eligible Orders via the Orders or Invoices page."
+            />
+          </div>
+        ) : null
       ) : (
         <div className="table-shell">
           <table className="min-w-full divide-y divide-slate-200 text-sm">

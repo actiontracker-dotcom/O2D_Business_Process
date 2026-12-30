@@ -188,14 +188,17 @@ export async function getOrderDispatchSummary(orderId) {
  * Deducts physical stock from Inventory sheet for a dispatched product.
  */
 
-export async function getDispatches({ status, orderId, invoiceId, forceRefresh = true } = {}) {
+export async function getDispatches({ status, orderId, invoiceId, forceRefresh = false } = {}) {
   let list = [];
   try {
     const rows = await getRows(SHEET_NAMES.DISPATCH, { forceRefresh });
     list = rows.filter((r) => parseText(r['Dispatch ID'] || r['dispatch id']).trim() !== '');
   } catch (err) {
     console.warn('[dispatch] Could not read Dispatch sheet:', err.message);
-    return [];
+    if (err?.code === 'SHEET_NOT_FOUND' || err?.code === 'EMPTY_SHEET') {
+      return [];
+    }
+    throw err;
   }
 
   if (orderId) {
@@ -228,8 +231,20 @@ export async function getDispatches({ status, orderId, invoiceId, forceRefresh =
     if (wanted === 'active' || wanted === 'active dispatch' || wanted === 'dispatch') {
       list = list.filter((row) => {
         const oid = parseText(row['Order ID'] || row['order id']);
+        const did = parseText(row['Dispatch ID'] || row['dispatch id']);
+        const ds = parseText(row['Dispatch Status'] || row['dispatch status']).trim().toLowerCase();
         const lc = String(lifecycleMap.get(oid) || '').trim().toLowerCase();
-        return lc === 'dispatch';
+        if (lc === 'dispatch') return true;
+        // Fulfillment (FD-) dispatches immediately move parent Order Status to Delivery
+        // or Partially Delivered; keep them visible while non-terminal and not reversed.
+        if (
+          did.startsWith('FD-') &&
+          !['cancelled', 'canceled', 'reversed'].includes(ds) &&
+          !['delivered', 'closed', 'cancelled'].includes(lc)
+        ) {
+          return true;
+        }
+        return false;
       });
     } else if (wanted === 'all' || wanted === 'all dispatch' || wanted === 'history') {
       // Return all dispatches
@@ -246,9 +261,97 @@ export async function getDispatches({ status, orderId, invoiceId, forceRefresh =
   return list.map((row) => serializeDispatch(row, lifecycleMap, customerMap, customerDetailsMap));
 }
 
+async function getReadyForDispatchInvoices({ search, customer, dateFrom, dateTo } = {}) {
+  const inactiveStatus = (s) => /^(cancelled|canceled|reversed|rejected|invalid)$/i.test(String(s || '').trim());
+  try {
+    const [invRows, invItemRows, dispItemRows, orderRows] = await Promise.all([
+      getRows(SHEET_NAMES.INVOICES).catch(() => []),
+      getRows(SHEET_NAMES.INVOICE_ITEMS).catch(() => []),
+      getRows(SHEET_NAMES.DISPATCH_ITEMS).catch(() => []),
+      getRows(SHEET_NAMES.ORDERS).catch(() => []),
+    ]);
+
+    const orderNames = new Map();
+    for (const o of orderRows) {
+      const oid = parseText(o['Order ID'] || o['order id']);
+      if (oid) orderNames.set(oid, parseText(o['Customer Name'] || o['customer name']));
+    }
+
+    const invoicedByInvoice = new Map();
+    for (const item of invItemRows) {
+      const invId = parseText(item['Invoice ID'] || item['invoice id']);
+      if (!invId) continue;
+      const qty = parseNumberOrZero(item['Quantity'] || item['quantity']);
+      invoicedByInvoice.set(invId, (invoicedByInvoice.get(invId) || 0) + qty);
+    }
+
+    const dispatchedByInvoice = new Map();
+    for (const item of dispItemRows) {
+      const invId = parseText(item['Invoice ID'] || item['invoice id']);
+      if (!invId || inactiveStatus(item['Status'] || item['status'])) continue;
+      const qty = parseNumberOrZero(item['Dispatched Qty'] || item['dispatched qty']);
+      dispatchedByInvoice.set(invId, (dispatchedByInvoice.get(invId) || 0) + qty);
+    }
+
+    const list = [];
+    for (const inv of invRows) {
+      const invoiceId = parseText(inv['Invoice ID'] || inv['invoice id']);
+      if (!invoiceId.startsWith('FI-')) continue;
+      if (inactiveStatus(inv['Invoice Status'] || inv['invoice status'])) continue;
+      if (parseText(inv['Accounts Approval Status']) !== 'Approved') continue;
+
+      const invoicedQty = invoicedByInvoice.get(invoiceId) || 0;
+      const dispatchedQty = dispatchedByInvoice.get(invoiceId) || 0;
+      const remainingQty = Math.max(0, invoicedQty - dispatchedQty);
+      if (remainingQty <= 0) continue;
+
+      const orderId = parseText(inv['Order ID'] || inv['order id']);
+      const customerId = parseText(inv['Customer ID'] || inv['customer id']);
+      const customerName = parseText(inv['Customer Name'] || inv['customer name']) || orderNames.get(orderId) || customerId;
+      const invoiceDate = normalizeExcelDate(inv['Invoice Date'] || inv['invoice date']) || parseText(inv['Invoice Date'] || inv['invoice date']) || '';
+      const invoiceNumber = parseText(inv['Invoice Number'] || inv['invoice number']) || invoiceId;
+
+      if (search) {
+        const term = String(search).trim().toLowerCase();
+        if (term && ![invoiceId, invoiceNumber, orderId, customerId, customerName].join(' ').toLowerCase().includes(term)) continue;
+      }
+      if (customer) {
+        const term = String(customer).trim().toLowerCase();
+        if (term && !customerName.toLowerCase().includes(term) && !customerId.toLowerCase().includes(term)) continue;
+      }
+      if (!isDateInRange(invoiceDate, dateFrom, dateTo)) continue;
+
+      list.push({
+        invoiceId,
+        invoiceNumber,
+        orderId,
+        customerId,
+        customerName,
+        invoiceDate,
+        totalInvoiceAmount: parseNumberOrZero(inv['Total Invoice Amount'] || inv['total invoice amount']),
+        invoicedQty,
+        dispatchedQty,
+        remainingQty,
+      });
+    }
+
+    list.sort((a, b) => String(b.invoiceDate || '').localeCompare(String(a.invoiceDate || '')));
+    return list;
+  } catch (err) {
+    console.warn('[dispatch] Could not compute ready-for-dispatch invoices:', err.message);
+    return [];
+  }
+}
+
 export async function getDispatchesPage({ status, search, customer, transporter, dispatchStatus, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
-  const allDispatches = await getDispatches({ status });
   const { dateFrom, dateTo } = resolveDateRange(dateRange, fDateFrom, fDateTo);
+  const [dispatchResult, readyForDispatch] = await Promise.all([
+    getDispatches({ status })
+      .then((rows) => ({ rows, warning: '' }))
+      .catch((err) => ({ rows: [], warning: err?.message || 'Could not read Dispatch sheet' })),
+    getReadyForDispatchInvoices({ search, customer, dateFrom, dateTo }),
+  ]);
+  const allDispatches = dispatchResult.rows;
 
   const filtered = allDispatches.filter((d) => {
     try {
@@ -337,6 +440,8 @@ export async function getDispatchesPage({ status, search, customer, transporter,
 
   return {
     data,
+    readyForDispatch,
+    warning: dispatchResult.warning || undefined,
     total,
     pagination: {
       page: safePage,
@@ -643,6 +748,68 @@ export async function createDispatch(dispatchData, user = 'System') {
     customerName: order.customerName,
     isFullyDispatched,
   };
+}
+
+export async function saveFulfillmentDispatchDetails(dispatchId, details = {}, user = 'Admin') {
+  const id = String(dispatchId || '').trim();
+  if (!/^FD-/.test(id)) {
+    return { success: false, error: 'Only fulfillment (FD-) dispatches support this endpoint.' };
+  }
+  const transporter = String(details.Transporter ?? details.transporter ?? '').trim();
+  const lrNumber = String(details['LR Number'] ?? details.lrNumber ?? '').trim();
+  const vehicleNumber = String(details['Vehicle Number'] ?? details.vehicleNumber ?? '').trim();
+  const dispatchDateRaw = String(details['Dispatch Date'] ?? details.dispatchDate ?? '').trim();
+  const dispatchAddress = String(details['Dispatch Address'] ?? details.dispatchAddress ?? '').trim();
+  const remark = String(details.Remark ?? details.remark ?? '').trim();
+
+  if (!transporter && !lrNumber && !vehicleNumber) {
+    return { success: false, error: 'Enter at least Transporter, LR Number, or Vehicle Number.' };
+  }
+
+  const { readTransaction } = await import('@/lib/fulfillment/service');
+  const tx = await readTransaction(['Dispatch', 'Activity_Log']);
+  const row = tx.db.Dispatch.find((r) => parseText(r['Dispatch ID']) === id);
+  if (!row) {
+    return { success: false, error: 'Dispatch not found.' };
+  }
+  const status = parseText(row['Dispatch Status']).toLowerCase();
+  if (['cancelled', 'canceled', 'reversed'].includes(status)) {
+    return { success: false, error: 'Cannot update a cancelled or reversed dispatch.' };
+  }
+
+  const values = {
+    Transporter: transporter,
+    'LR Number': lrNumber,
+    'Vehicle Number': vehicleNumber,
+    'Dispatch Address': dispatchAddress,
+    Remark: remark,
+  };
+  if (dispatchDateRaw) {
+    values['Dispatch Date'] = dispatchDateRaw;
+  }
+
+  const now = new Date().toISOString();
+  const ops = [
+    { sheet: 'Dispatch', index: row._index, values },
+    {
+      sheet: 'Activity_Log',
+      values: {
+        'Activity ID': crypto.randomUUID(),
+        'Entity Type': 'Dispatch',
+        'Entity ID': id,
+        'Order ID': parseText(row['Order ID']),
+        Action: 'Dispatch details recorded',
+        'Old Status': parseText(row['Dispatch Status']),
+        'New Status': 'Ready for Delivery',
+        'Performed By': user,
+        Department: 'Dispatch',
+        Timestamp: now,
+        Remark: JSON.stringify({ transporter, lrNumber, vehicleNumber }),
+      },
+    },
+  ];
+  await tx.commit(ops);
+  return { success: true, dispatchId: id, orderId: parseText(row['Order ID']) };
 }
 
 export async function updateDispatch(dispatchId, updates, user = 'System') {

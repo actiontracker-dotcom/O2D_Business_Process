@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth, jsonError } from '@/lib/apiHelpers';
 import { accountsView, transact } from '@/lib/accounts/service';
 import { RuleError } from '@/lib/accounts/rules.mjs';
+import { FulfillmentError } from '@/lib/fulfillment/model.mjs';
 export const dynamic = 'force-dynamic';
 async function respond(fn) {
   const user = requireAuth();
@@ -11,6 +12,10 @@ async function respond(fn) {
   } catch (e) {
     if (e instanceof RuleError)
       return jsonError(e.message, e.message === 'Access denied' ? 403 : 400);
+    if (e instanceof FulfillmentError)
+      return jsonError(e.message, e.status || 409);
+    if (e?.status === 409)
+      return jsonError(e.message, 409);
     return jsonError(
       'Sheets request failed or changed concurrently. Refresh before retrying.',
       503,

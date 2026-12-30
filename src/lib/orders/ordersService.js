@@ -597,17 +597,45 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     let shortItemsCount = 0;
     let pendingItemsCount = 0;
     let orderToCompanyItemsCount = 0;
+    let invoicedItemsCount = 0;
+    let dispatchedItemsCount = 0;
+    let deliveredItemsCount = 0;
+    let totalInvoicedQty = 0;
+    let totalDispatchedQty = 0;
+    let totalDeliveredQty = 0;
+    let totalInTransitQty = 0;
+    let totalAwaitingDispatchQty = 0;
 
     for (const item of orderItems) {
       const req = parseNumberOrZero(item['Required Qty'] || item['required qty']) || parseNumberOrZero(item['Ordered Qty'] || item['ordered qty']);
       const res = parseNumberOrZero(item['Reserved Qty'] || item['reserved qty']) || parseNumberOrZero(item['Available Qty'] || item['available qty']);
       const sh = parseNumberOrZero(item['Short Qty'] || item['short qty']);
+      const inv = parseNumberOrZero(item['Invoiced Qty'] || item['invoiced qty']);
+      const disp = parseNumberOrZero(item['Dispatched Qty'] || item['dispatched qty']);
+      const del = parseNumberOrZero(item['Delivered Qty'] || item['delivered qty']);
       const ft = parseText(item['Fulfillment Type'] || item['fulfillment type']).trim().toLowerCase();
       const itemSt = (parseText(item['Item Status']) || parseText(item['Order to Company Status']) || '').trim().toLowerCase();
 
       totalRequiredQty += req;
       totalReservedQty += res;
       totalShortQty += sh;
+      totalInvoicedQty += inv;
+      totalDispatchedQty += disp;
+      totalDeliveredQty += del;
+
+      if (del > 0) {
+        deliveredItemsCount++;
+      }
+      const inTransit = Math.max(0, disp - del);
+      if (inTransit > 0) {
+        dispatchedItemsCount++;
+        totalInTransitQty += inTransit;
+      }
+      const awaitingDispatch = Math.max(0, inv - disp);
+      if (awaitingDispatch > 0) {
+        invoicedItemsCount++;
+        totalAwaitingDispatchQty += awaitingDispatch;
+      }
 
       if (sh > 0) {
         shortItemsCount++;
@@ -619,6 +647,44 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
         orderToCompanyItemsCount++;
       }
     }
+
+    let approvalScope = null;
+    try {
+      approvalScope = order.accountsApprovalScope ? JSON.parse(order.accountsApprovalScope) : null;
+    } catch {
+      approvalScope = null;
+    }
+    const scopeItems = Array.isArray(approvalScope?.items) ? approvalScope.items : [];
+    const scopeStatus = parseText(approvalScope?.status);
+    const scopeMode = parseText(approvalScope?.mode);
+    const scopeItemsCount = scopeItems.length;
+    const scopeQty = scopeItems.reduce((sum, it) => sum + parseNumberOrZero(it?.qty), 0);
+    const scopeTotal = parseNumberOrZero(approvalScope?.total);
+    const hasActivePartialScope =
+      scopeItemsCount > 0 &&
+      ['Pending Verification', 'Approved', 'On Hold', 'Rejected'].includes(scopeStatus);
+    const partialSummary = {
+      isPartialMode: order.fulfillmentMode === 'Partial' || scopeMode === 'Partial',
+      hasActiveScope: hasActivePartialScope,
+      scopeStatus,
+      scopeMode,
+      scopeItemsCount,
+      scopeQty,
+      scopeTotal,
+      invoicedItemsCount,
+      dispatchedItemsCount,
+      deliveredItemsCount,
+      totalInvoicedQty,
+      totalDispatchedQty,
+      totalDeliveredQty,
+      totalInTransitQty,
+      totalAwaitingDispatchQty,
+      hasActivity:
+        hasActivePartialScope ||
+        deliveredItemsCount > 0 ||
+        dispatchedItemsCount > 0 ||
+        invoicedItemsCount > 0,
+    };
 
     const hasShortage = totalShortQty > 0 || shortItemsCount > 0;
     const hasOrderToCompanyItems = orderToCompanyItemsCount > 0;
@@ -669,6 +735,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       totalRequiredQty,
       totalReservedQty,
       totalShortQty,
+      partialSummary,
       materialAvailabilityText,
       materialAvailabilityBadgeClass,
       materialAvailabilityStatus,
