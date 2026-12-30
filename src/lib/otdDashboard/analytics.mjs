@@ -742,6 +742,224 @@ export function computeTopProductsByOrderQty({
   };
 }
 
+const MONTH_LABELS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Resolves inclusive YYYY-MM-DD date boundaries for the Target vs Achievement filter.
+ * Modes: 'day' | 'month' | 'year' | 'custom'. Defaults to current IST month.
+ */
+export function resolveTargetPeriodRange({
+  mode = 'month',
+  date = '',
+  month = null, // 1..12
+  year = null,
+  from = '',
+  to = '',
+  refDate = new Date(),
+} = {}) {
+  const today = todayIST(refDate);
+  const currentYear = Number(today.slice(0, 4));
+  const currentMonth = Number(today.slice(5, 7));
+  const mMode = String(mode || 'month').trim().toLowerCase();
+
+  if (mMode === 'day') {
+    const dayISO = isValidISO(text(date)) ? text(date) : today;
+    return {
+      mode: 'day',
+      dateFrom: dayISO,
+      dateTo: dayISO,
+      valid: true,
+      error: '',
+      label: dayISO,
+    };
+  }
+
+  if (mMode === 'year') {
+    const yr = Number.isInteger(Number(year)) && Number(year) >= 2000 && Number(year) <= 2100
+      ? Number(year)
+      : currentYear;
+    return {
+      mode: 'year',
+      dateFrom: `${yr}-01-01`,
+      dateTo: `${yr}-12-31`,
+      valid: true,
+      error: '',
+      label: String(yr),
+    };
+  }
+
+  if (mMode === 'custom') {
+    const f = text(from);
+    const t = text(to);
+    if (!f && !t) {
+      return {
+        mode: 'custom',
+        dateFrom: '',
+        dateTo: '',
+        valid: false,
+        error: 'Please select From Date and To Date.',
+        label: 'Custom Date',
+      };
+    }
+    if ((f && !isValidISO(f)) || (t && !isValidISO(t))) {
+      return {
+        mode: 'custom',
+        dateFrom: '',
+        dateTo: '',
+        valid: false,
+        error: 'Please select valid dates.',
+        label: 'Custom Date',
+      };
+    }
+    const effectiveFrom = f || t;
+    const effectiveTo = t || f;
+    if (effectiveFrom > effectiveTo) {
+      return {
+        mode: 'custom',
+        dateFrom: effectiveFrom,
+        dateTo: effectiveTo,
+        valid: false,
+        error: 'From Date cannot be after To Date.',
+        label: 'Invalid Range',
+      };
+    }
+    return {
+      mode: 'custom',
+      dateFrom: effectiveFrom,
+      dateTo: effectiveTo,
+      valid: true,
+      error: '',
+      label: effectiveFrom === effectiveTo ? effectiveFrom : `${effectiveFrom} to ${effectiveTo}`,
+    };
+  }
+
+  // Default: 'month'
+  const yr = Number.isInteger(Number(year)) && Number(year) >= 2000 && Number(year) <= 2100
+    ? Number(year)
+    : currentYear;
+  const mo = Number.isInteger(Number(month)) && Number(month) >= 1 && Number(month) <= 12
+    ? Number(month)
+    : currentMonth;
+  const lastDay = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+  return {
+    mode: 'month',
+    dateFrom: `${yr}-${pad2(mo)}-01`,
+    dateTo: `${yr}-${pad2(mo)}-${pad2(lastDay)}`,
+    valid: true,
+    error: '',
+    label: `${MONTH_LABELS[mo - 1]} ${yr}`,
+  };
+}
+
+/**
+ * Target vs Achievement calculation (read-only).
+ * - Deduplicates by unique Order ID so items, invoices, or partial batches never double-count.
+ * - Excludes Cancelled orders.
+ * - Includes all non-cancelled orders regardless of stock availability or fulfillment stage.
+ * - Uses original Order Date with inclusive date boundaries.
+ * - Never caps Achievement % at 100% and handles empty/zero/negative/invalid targets safely.
+ */
+export function computeTargetVsAchievement({
+  orders = [],
+  division = 'All Divisions',
+  dateFrom = null,
+  dateTo = null,
+  targetAmount = '',
+} = {}) {
+  const divFilter = text(division);
+  const isAllDivisions = !divFilter || /^all(\s+divisions)?$/i.test(divFilter);
+
+  const rawTargetStr = targetAmount === null || targetAmount === undefined ? '' : String(targetAmount).replace(/[,₹\s]/g, '').trim();
+  let parsedTarget = 0;
+  let targetError = '';
+  if (rawTargetStr !== '') {
+    const n = Number(rawTargetStr);
+    if (!Number.isFinite(n)) {
+      targetError = 'Please enter a valid positive number.';
+    } else if (n < 0) {
+      targetError = 'Target amount must be greater than zero.';
+    } else if (n === 0) {
+      targetError = 'Target amount must be greater than zero.';
+    } else {
+      parsedTarget = round2(n);
+    }
+  }
+  const hasValidTarget = parsedTarget > 0;
+
+  const seenOrderIds = new Set();
+  const eligibleOrders = [];
+  let achievedAmount = 0;
+
+  for (const ord of orders || []) {
+    const oid = text(ord.orderId || ord['Order ID']);
+    if (!oid || seenOrderIds.has(oid)) continue;
+
+    const status = text(ord.orderStatus || ord['Order Status']);
+    if (status.toLowerCase() === 'cancelled') continue;
+
+    const ordDiv = text(ord.division || ord.Division);
+    if (!isAllDivisions && ordDiv.toLowerCase() !== divFilter.toLowerCase()) continue;
+
+    const ordDate = text(ord.orderDate || ord['Order Date']);
+    if ((dateFrom || dateTo) && !isInDateRange(ordDate, dateFrom, dateTo)) continue;
+
+    seenOrderIds.add(oid);
+
+    const gstInclusiveVal = round2(
+      num(ord.totalOrderAmount ?? ord['Total Order Amount']) ||
+      num(ord.orderValue ?? ord['Order Value'])
+    );
+    achievedAmount = round2(achievedAmount + gstInclusiveVal);
+
+    eligibleOrders.push({
+      orderId: oid,
+      orderNumber: text(ord.orderNumber || ord['Order Number']) || oid,
+      customerName: text(ord.customerName || ord['Customer Name']),
+      division: ordDiv,
+      orderDate: ordDate,
+      orderStatus: status,
+      totalOrderAmount: gstInclusiveVal,
+    });
+  }
+
+  eligibleOrders.sort((a, b) => String(b.orderDate || '').localeCompare(String(a.orderDate || '')));
+
+  const remainingTarget = hasValidTarget ? round2(Math.max(parsedTarget - achievedAmount, 0)) : 0;
+  const achievementPct = hasValidTarget ? round2((achievedAmount / parsedTarget) * 100) : 0;
+  const remainingPct = hasValidTarget ? round2(Math.max(100 - achievementPct, 0)) : 0;
+  const excessAchievement = hasValidTarget ? round2(Math.max(achievedAmount - parsedTarget, 0)) : 0;
+
+  const status = !hasValidTarget
+    ? 'Target Not Set'
+    : achievedAmount >= parsedTarget
+      ? 'Target Achieved'
+      : 'Target Pending';
+
+  return {
+    division: isAllDivisions ? 'All Divisions' : divFilter,
+    dateFrom: dateFrom || null,
+    dateTo: dateTo || null,
+    targetAmount: parsedTarget,
+    hasValidTarget,
+    targetError,
+    achievedAmount,
+    remainingTarget,
+    achievementPct,
+    remainingPct,
+    excessAchievement,
+    status,
+    uniqueOrderCount: eligibleOrders.length,
+    orders: eligibleOrders,
+  };
+}
+
 /**
  * Top 10 Customers by GST-inclusive Order Value, grouped dynamically per Division.
  * Deduplicates by unique Order ID so multiple items, invoices, or partial batches

@@ -6,6 +6,8 @@ import {
   computePendingDemandByPart,
   computeTopProductsByOrderQty,
   computeTopCustomersByDivision,
+  resolveTargetPeriodRange,
+  computeTargetVsAchievement,
   computeDeliveryTimeliness,
   computeOnTimeDeliverySummary,
   extractExpectedDeliveryDateRaw,
@@ -413,4 +415,126 @@ test('computeTopProductsByOrderQty aggregates parts, deduplicates items, exclude
   assert.equal(empty.totalProducts, 0);
   assert.equal(empty.topProducts.length, 0);
   assert.equal(empty.totalOrderedQty, 0);
+});
+
+test('resolveTargetPeriodRange handles Day, Month (leap year), Year and Custom inclusive ranges', () => {
+  const day = resolveTargetPeriodRange({ mode: 'day', date: '2026-12-30' });
+  assert.equal(day.valid, true);
+  assert.equal(day.dateFrom, '2026-12-30');
+  assert.equal(day.dateTo, '2026-12-30');
+
+  const dec = resolveTargetPeriodRange({ mode: 'month', month: 12, year: 2026 });
+  assert.equal(dec.valid, true);
+  assert.equal(dec.dateFrom, '2026-12-01');
+  assert.equal(dec.dateTo, '2026-12-31');
+
+  const febLeap = resolveTargetPeriodRange({ mode: 'month', month: 2, year: 2024 });
+  assert.equal(febLeap.dateFrom, '2024-02-01');
+  assert.equal(febLeap.dateTo, '2024-02-29');
+
+  const yr = resolveTargetPeriodRange({ mode: 'year', year: 2026 });
+  assert.equal(yr.dateFrom, '2026-01-01');
+  assert.equal(yr.dateTo, '2026-12-31');
+
+  const sameDayCustom = resolveTargetPeriodRange({ mode: 'custom', from: '2026-12-15', to: '2026-12-15' });
+  assert.equal(sameDayCustom.valid, true);
+  assert.equal(sameDayCustom.dateFrom, '2026-12-15');
+  assert.equal(sameDayCustom.dateTo, '2026-12-15');
+
+  const invalidCustom = resolveTargetPeriodRange({ mode: 'custom', from: '2026-12-20', to: '2026-12-10' });
+  assert.equal(invalidCustom.valid, false);
+  assert.match(invalidCustom.error, /after/i);
+});
+
+test('computeTargetVsAchievement verifies <100%, =100%, >100%, divisions, cancelled exclusion, deduplication & invalid targets', () => {
+  const sampleOrders = [
+    // PTS Dec 2026: 7,50,000 total (across multiple stages & duplicate row)
+    { orderId: 'O1', division: 'PTS', orderDate: '2026-12-01', orderStatus: 'Delivered', totalOrderAmount: 300000 },
+    { orderId: 'O1', division: 'PTS', orderDate: '2026-12-01', orderStatus: 'Delivered', totalOrderAmount: 300000 }, // duplicate!
+    { orderId: 'O2', division: 'PTS', orderDate: '2026-12-15', orderStatus: 'Material Required', totalOrderAmount: 250000 },
+    { orderId: 'O3', division: 'PTS', orderDate: '2026-12-31', orderStatus: 'Partially Delivered', totalOrderAmount: 200000 },
+    // Cancelled PTS order (excluded!)
+    { orderId: 'O4', division: 'PTS', orderDate: '2026-12-10', orderStatus: 'Cancelled', totalOrderAmount: 999999 },
+    // Other divisions in Dec 2026
+    { orderId: 'O5', division: 'MRS', orderDate: '2026-12-05', orderStatus: 'Invoice', totalOrderAmount: 400000 },
+    { orderId: 'O6', division: 'CHS', orderDate: '2026-12-12', orderStatus: 'Available', totalOrderAmount: 100000 },
+    { orderId: 'O7', division: 'RDT', orderDate: '2026-12-20', orderStatus: 'Order to Company', totalOrderAmount: 50000 },
+    // Outside Dec 2026 (Nov 30)
+    { orderId: 'O8', division: 'PTS', orderDate: '2026-11-30', orderStatus: 'Delivered', totalOrderAmount: 500000 },
+  ];
+
+  // Prompt example 1: PTS Dec 2026, Target 10L, Achieved 7.5L -> 75%, Remaining 2.5L (25%), Target Pending
+  const pending = computeTargetVsAchievement({
+    orders: sampleOrders,
+    division: 'PTS',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-31',
+    targetAmount: '1000000',
+  });
+  assert.equal(pending.achievedAmount, 750000);
+  assert.equal(pending.uniqueOrderCount, 3);
+  assert.equal(pending.remainingTarget, 250000);
+  assert.equal(pending.achievementPct, 75);
+  assert.equal(pending.remainingPct, 25);
+  assert.equal(pending.excessAchievement, 0);
+  assert.equal(pending.status, 'Target Pending');
+
+  // Exact 100%
+  const exact = computeTargetVsAchievement({
+    orders: sampleOrders,
+    division: 'PTS',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-31',
+    targetAmount: 750000,
+  });
+  assert.equal(exact.achievementPct, 100);
+  assert.equal(exact.remainingTarget, 0);
+  assert.equal(exact.remainingPct, 0);
+  assert.equal(exact.excessAchievement, 0);
+  assert.equal(exact.status, 'Target Achieved');
+
+  // Prompt example 2: Exceeds target (>100% NOT capped!)
+  const exceededOrders = [
+    ...sampleOrders,
+    { orderId: 'O9', division: 'PTS', orderDate: '2026-12-28', orderStatus: 'Dispatch', totalOrderAmount: 450000 },
+  ];
+  const exceeded = computeTargetVsAchievement({
+    orders: exceededOrders,
+    division: 'PTS',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-31',
+    targetAmount: 1000000,
+  });
+  assert.equal(exceeded.achievedAmount, 1200000);
+  assert.equal(exceeded.achievementPct, 120);
+  assert.equal(exceeded.remainingTarget, 0);
+  assert.equal(exceeded.remainingPct, 0);
+  assert.equal(exceeded.excessAchievement, 200000);
+  assert.equal(exceeded.status, 'Target Achieved');
+
+  // All Divisions combined (7.5L + 4L + 1L + 0.5L = 13L)
+  const allDiv = computeTargetVsAchievement({
+    orders: sampleOrders,
+    division: 'All Divisions',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-31',
+    targetAmount: 1000000,
+  });
+  assert.equal(allDiv.achievedAmount, 1300000);
+  assert.equal(allDiv.uniqueOrderCount, 6);
+  assert.equal(allDiv.achievementPct, 130);
+
+  // Each individual division check
+  assert.equal(computeTargetVsAchievement({ orders: sampleOrders, division: 'MRS', dateFrom: '2026-12-01', dateTo: '2026-12-31', targetAmount: 500000 }).achievedAmount, 400000);
+  assert.equal(computeTargetVsAchievement({ orders: sampleOrders, division: 'CHS', dateFrom: '2026-12-01', dateTo: '2026-12-31', targetAmount: 500000 }).achievedAmount, 100000);
+  assert.equal(computeTargetVsAchievement({ orders: sampleOrders, division: 'RDT', dateFrom: '2026-12-01', dateTo: '2026-12-31', targetAmount: 500000 }).achievedAmount, 50000);
+
+  // Empty, zero, negative, and invalid target inputs (never divide by zero / NaN)
+  for (const bad of ['', '0', 0, -5000, 'abc']) {
+    const res = computeTargetVsAchievement({ orders: sampleOrders, division: 'PTS', dateFrom: '2026-12-01', dateTo: '2026-12-31', targetAmount: bad });
+    assert.equal(res.hasValidTarget, false);
+    assert.equal(res.achievementPct, 0);
+    assert.equal(Number.isFinite(res.achievementPct), true);
+    assert.equal(res.status, 'Target Not Set');
+  }
 });

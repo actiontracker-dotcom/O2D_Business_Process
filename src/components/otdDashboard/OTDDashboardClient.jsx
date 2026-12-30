@@ -41,6 +41,7 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import Pagination from '@/components/tables/Pagination';
 import { useChartTheme } from '@/hooks/useChartTheme';
 import DashboardAnalyticsSection from './DashboardAnalyticsSection';
+import TargetVsAchievementCard from './TargetVsAchievementCard';
 
 const STATUS_TABS = ['All', ...LIFECYCLE_TABS];
 const DEFAULT_LIMIT = 20;
@@ -738,6 +739,14 @@ function OverviewView({ data, handleCardClick, chartTheme, dateRangeLabel }) {
           analytics={data.analytics}
           chartTheme={chartTheme}
           dateRangeLabel={dateRangeLabel}
+        />
+      )}
+
+      {/* Interactive Target vs Achievement Graph (read-only, independent division & date filters) */}
+      {data.analytics && (
+        <TargetVsAchievementCard
+          orders={data.analytics.targetAchievementOrders || []}
+          chartTheme={chartTheme}
         />
       )}
     </div>

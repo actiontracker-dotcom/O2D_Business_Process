@@ -569,6 +569,27 @@ export async function getOTDDashboard(filters = {}) {
     items: cohortItems,
   });
 
+  // 3c. Minimal read-only Orders snapshot for interactive Target vs Achievement card.
+  // Built directly from already-fetched Orders rows (zero extra Google Sheets reads),
+  // unfiltered by top-level dashboard date/division so the card's own Day/Month/Year/Custom
+  // & Division filters always aggregate the complete authoritative Orders dataset.
+  const seenTargetOrderIds = new Set();
+  const targetAchievementOrders = [];
+  for (const ord of orders) {
+    if (!ord.orderId || seenTargetOrderIds.has(ord.orderId)) continue;
+    if (String(ord.orderStatus || '').trim().toLowerCase() === 'cancelled') continue;
+    seenTargetOrderIds.add(ord.orderId);
+    targetAchievementOrders.push({
+      orderId: ord.orderId,
+      orderNumber: ord.orderNumber || ord.orderId,
+      customerName: ord.customerName || '',
+      division: ord.division || '',
+      orderDate: ord.orderDate || '',
+      orderStatus: ord.orderStatus || '',
+      totalOrderAmount: roundMoney(ord.totalOrderAmount || ord.orderValue || 0),
+    });
+  }
+
   // 4. On-Time Delivery % KPI (uses Customers sheet Expected Delivery Date, falling back to Orders / MR)
   const timelinessList = orderCohort.map((ord) => {
     const customerExp = getCustomerExpectedDate(ord);
@@ -701,6 +722,7 @@ export async function getOTDDashboard(filters = {}) {
       topProductsByOrderQty,
       topCustomersByDivision,
       onTimeDelivery,
+      targetAchievementOrders,
     },
     filterOptions: { customers, divisions, priorities, salesPersons, statuses },
     dateBasis: DATE_BASIS,

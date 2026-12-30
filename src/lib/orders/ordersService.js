@@ -2,7 +2,7 @@ import { readSheet, getRows, appendRows, updateRow, updateRows, ensureColumns, i
 import { SHEET_NAMES } from '../googleSheets/sheetConfig.js';
 import { generateId } from '../ids.js';
 import {
-  parseNumber, parseNumberOrZero, parseText, normalizeExcelDate, resolveEffectivePrice,
+  parseNumber, parseNumberOrZero, parseText, normalizeExcelDate, formatDisplayDate, resolveEffectivePrice,
 } from '../googleSheets/sheetHelpers.js';
 import { logActivity } from '../activityLog.js';
 import { loadInventory, findByPartNo } from '../inventory/inventoryService.js';
@@ -355,7 +355,7 @@ const isPreInvoiceStatus = (st) => ['available', 'processing', 'material require
 const hasManagedRemainder = (row, items = []) => !!row['Fulfillment Mode'] && !['Delivered', 'Cancelled', 'Closed'].includes(row['Order Status']) && items.some(i => parseNumberOrZero(i['Ordered Qty']) > parseNumberOrZero(i['Invoiced Qty']));
 const isDownstreamStatus = (st) => ['accounts', 'invoice', 'payment', 'dispatch', 'delivery', 'partially delivered', 'delivered', 'closed'].includes(st);
 
-export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, statusCard, timeliness, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
+export async function getOrdersPage({ status, search, customer, salesPerson, division, orderStatus, statusCard, timeliness, paymentStatus, priority, dateRange, dateFrom: fDateFrom, dateTo: fDateTo, page, limit } = {}) {
   const [queryResult, allOrdersRows, customerRows, invoiceRows, invoiceItemRows, paymentRows, dispatchRows, dispatchItemRows, deliveryRows, deliveryItemRows, itemSums, mrRows] = await Promise.all([
     queryOrders({ status: 'any' }),
     getRows(SHEET_NAMES.ORDERS).catch(() => []),
@@ -487,37 +487,125 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     }
   }
 
+  const engine = await getFinancialSummaryEngine({
+    ordersRows: allOrdersRows,
+    invoiceRows,
+    paymentRows,
+  });
+
   const getCustomerOutstanding = await buildCustomerOutstandingCalculator({
     ordersRows: allOrdersRows,
     invoiceRows,
     paymentRows,
   });
 
-  // Base filtering for non-status filters (search, customer, salesPerson, division, orderStatus, priority, dateRange)
-  const baseFiltered = allOrdersList.filter((row) => {
-    if (search) {
-      const term = String(search).trim().toLowerCase();
-      if (term) {
-        const searchable = [
-          parseText(row['Order ID']),
-          parseText(row['Order Number']),
-          parseText(row['Customer PO No']),
-          parseText(row['Customer Name']),
-          parseText(row['Customer ID']),
-          parseText(row['Sales Person']),
-          parseText(row['Quotation No']),
-          parseText(row['Division']),
-          parseText(row['Order Remark']),
-          parseText(row['Order Status']),
-          parseNumber(row['Order Value']),
-          parseNumber(row['Total Order Amount']),
-          normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']),
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!searchable.includes(term)) return false;
-      }
+  const getAccountsStatus = (row) => {
+    try {
+      const rec = row['Accounts Record'] ? JSON.parse(row['Accounts Record']) : null;
+      return parseText(rec?.status).toLowerCase();
+    } catch {
+      return '';
     }
+  };
+
+  const matchesOrderStatusFilter = (row, wantedStatus) => {
+    const wanted = parseText(wantedStatus).trim().toLowerCase();
+    if (!wanted || wanted === 'all' || wanted === 'all status') return true;
+    const st = parseText(row['Order Status']).trim().toLowerCase();
+    const accSt = getAccountsStatus(row);
+    if (wanted === 'available' || wanted === 'material available') {
+      return ['available', 'material available', 'processing', 'won', 'new'].includes(st);
+    }
+    if (wanted === 'approved') {
+      return ['approved', 'available', 'material available', 'processing', 'won'].includes(st) || (st !== 'cancelled' && accSt === 'approved');
+    }
+    if (wanted === 'on hold') {
+      return st === 'on hold' || (st !== 'cancelled' && accSt === 'on hold');
+    }
+    return st === wanted;
+  };
+
+  const matchesPaymentStatusFilter = (row, fin, wantedPayment) => {
+    const wanted = parseText(wantedPayment).trim().toLowerCase();
+    if (!wanted || wanted === 'all' || wanted === 'all payment status') return true;
+    const st = parseText(row['Order Status']).trim().toLowerCase();
+    if (st === 'cancelled') return false;
+    const totalAmt = Number(fin?.totalAmount ?? fin?.totalInvoicedAmount ?? 0);
+    const outstanding = Number(fin?.outstandingAmount ?? 0);
+    const finStatus = parseText(fin?.status).toUpperCase();
+    if (wanted === 'fully paid' || wanted === 'paid') {
+      return finStatus === 'PAID' || (totalAmt > 0 && outstanding <= 0);
+    }
+    if (wanted === 'partially paid' || wanted === 'partial') {
+      return finStatus === 'PARTIAL';
+    }
+    if (wanted === 'unpaid') {
+      return finStatus === 'UNPAID' && outstanding > 0;
+    }
+    if (wanted === 'pending' || wanted === 'pending / unpaid' || wanted === 'pending/unpaid') {
+      return (finStatus === 'UNPAID' || finStatus === 'PARTIAL') && outstanding > 0;
+    }
+    return true;
+  };
+
+  const matchesSearch = (row, rawSearch) => {
+    const term = String(rawSearch || '').trim().toLowerCase();
+    if (!term) return true;
+    const tokens = term.split(/\s+/).filter(Boolean);
+    const oid = parseText(row['Order ID']);
+    const st = parseText(row['Order Status']).trim().toLowerCase();
+    const fin = engine.getOrderFinancialSummary(oid);
+    const fd = getFulfillmentDetail(row);
+    const orderIso = normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']);
+    const orderDisplay = orderIso ? formatDisplayDate(orderIso) : '';
+    const orderDisplaySlash = /^\d{4}-\d{2}-\d{2}$/.test(orderIso)
+      ? `${orderIso.slice(8, 10)}/${orderIso.slice(5, 7)}/${orderIso.slice(0, 4)}`
+      : '';
+    const valNum = parseNumber(row['Total Order Amount']) || parseNumber(row['Order Value']) || 0;
+    const valFormatted = valNum.toLocaleString('en-IN');
+    const paymentKeywords = st === 'cancelled'
+      ? 'cancelled'
+      : fin.status === 'PAID' || (fin.totalAmount > 0 && (fin.outstandingAmount || 0) <= 0)
+        ? 'fully paid paid clear verified'
+        : fin.status === 'PARTIAL'
+          ? `partially paid partial pending unpaid outstanding ${fin.outstandingAmount || 0}`
+          : (fin.outstandingAmount || 0) > 0
+            ? `unpaid pending outstanding ${fin.outstandingAmount || 0}`
+            : 'unbilled';
+    const transportText = (fd.dispatchBatches || [])
+      .flatMap((b) => [b.deliveryMode, b.transportPayBy, b.lrNumber, b.vehicleNumber, b.dispatchAddress])
+      .filter(Boolean)
+      .join(' ');
+    const displayStatus = ['processing', 'won', 'material available'].includes(st) ? `${st} available` : st;
+
+    const searchable = [
+      oid,
+      parseText(row['Order Number']),
+      parseText(row['Customer PO No']),
+      parseText(row['Customer Name']),
+      parseText(row['Customer ID']),
+      parseText(row['Sales Person']),
+      parseText(row['Quotation No']),
+      parseText(row['Division']),
+      parseText(row['Order Remark']),
+      displayStatus,
+      valNum,
+      valFormatted,
+      orderIso,
+      orderDisplay,
+      orderDisplaySlash,
+      transportText,
+      paymentKeywords,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    return tokens.every((tk) => searchable.includes(tk));
+  };
+
+  // Base filtering for non-status filters (search, customer, salesPerson, division, priority, dateRange)
+  const baseNoStatus = allOrdersList.filter((row) => {
+    if (search && !matchesSearch(row, search)) return false;
 
     if (customer) {
       const term = String(customer).trim().toLowerCase();
@@ -534,11 +622,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
       return false;
     }
 
-    if (division && parseText(row['Division']) !== division) {
-      return false;
-    }
-
-    if (orderStatus && parseText(row['Order Status']).trim().toLowerCase() !== orderStatus.trim().toLowerCase()) {
+    if (division && parseText(row['Division']).trim().toLowerCase() !== String(division).trim().toLowerCase()) {
       return false;
     }
 
@@ -552,6 +636,10 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
 
     return true;
   });
+
+  const baseFiltered = orderStatus
+    ? baseNoStatus.filter((row) => matchesOrderStatusFilter(row, orderStatus))
+    : baseNoStatus;
 
   // Compute live counts across all stages
   const stageCounts = {
@@ -609,44 +697,16 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     if (st === 'closed') stageCounts['Closed']++;
   }
 
-  // Compute card counts across ALL orders matching base filters (before status/statusCard filter)
-  // Using the exact same predicates as the filtered list guarantees exact count parity.
-  const baseNoStatus = allOrdersList.filter((row) => {
-    if (search) {
-      const term = String(search).trim().toLowerCase();
-      if (term) {
-        const searchable = [
-          parseText(row['Order ID']),
-          parseText(row['Order Number']),
-          parseText(row['Customer PO No']),
-          parseText(row['Customer Name']),
-          parseText(row['Customer ID']),
-          parseText(row['Sales Person']),
-          parseText(row['Quotation No']),
-          parseText(row['Division']),
-          parseText(row['Order Remark']),
-          parseText(row['Order Status']),
-          parseNumber(row['Order Value']),
-          parseNumber(row['Total Order Amount']),
-          normalizeExcelDate(row['Order Date']) || parseText(row['Order Date']),
-        ].join(' ').toLowerCase();
-        if (!searchable.includes(term)) return false;
-      }
-    }
-    if (customer) {
-      const term = String(customer).trim().toLowerCase();
-      if (term && !String(parseText(row['Customer Name']) || '').toLowerCase().includes(term) && !String(parseText(row['Customer ID']) || '').toLowerCase().includes(term)) return false;
-    }
-    if (salesPerson && parseText(row['Sales Person']) !== salesPerson) return false;
-    if (division && parseText(row['Division']) !== division) return false;
-    if (priority && parseText(row['Priority']) !== priority) return false;
-    if (!isDateInRange(row['Order Date'] || row['Created Date'], dateFrom, dateTo)) return false;
-    return true;
-  });
-
   const statusCardCounts = {
     currentInvoiceOrders: 0,
     pendingDispatch: 0,
+  };
+  const registerSummary = {
+    total: baseNoStatus.length,
+    approved: 0,
+    onHold: 0,
+    pending: 0,
+    outstanding: 0,
   };
   const timelinessCounts = {
     early: 0,
@@ -657,6 +717,14 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
   };
   const timelinessList = [];
   for (const row of baseNoStatus) {
+    const oid = parseText(row['Order ID']);
+    const fin = engine.getOrderFinancialSummary(oid);
+    const st = parseText(row['Order Status']).trim().toLowerCase();
+    if (matchesOrderStatusFilter(row, 'Approved')) registerSummary.approved += 1;
+    if (matchesOrderStatusFilter(row, 'On Hold')) registerSummary.onHold += 1;
+    if (matchesPaymentStatusFilter(row, fin, 'Pending / Unpaid')) registerSummary.pending += 1;
+    if (st !== 'cancelled') registerSummary.outstanding += Number(fin?.outstandingAmount || 0);
+
     const fd = getFulfillmentDetail(row);
     if (fd.isCurrentInvoiceOrder) statusCardCounts.currentInvoiceOrders += 1;
     if (fd.isPendingDispatchOrder) statusCardCounts.pendingDispatch += 1;
@@ -664,11 +732,17 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     if (cat && timelinessCounts[cat] !== undefined) timelinessCounts[cat] += 1;
     if (fd.deliveryTimeliness) timelinessList.push(fd.deliveryTimeliness);
   }
+  registerSummary.outstanding = Math.round((registerSummary.outstanding + Number.EPSILON) * 100) / 100;
   const onTimeDeliverySummary = computeOnTimeDeliverySummary(timelinessList);
 
   // Filter by requested status (Tab or explicit Order Status dropdown filter or statusCard or timeliness)
   let filtered = baseFiltered;
-  if (timeliness) {
+  if (timeliness === 'onTimeOrEarly') {
+    filtered = baseNoStatus.filter((row) => {
+      const cat = getFulfillmentDetail(row).deliveryTimeliness?.category;
+      return cat === 'onTime' || cat === 'early';
+    });
+  } else if (timeliness) {
     filtered = baseNoStatus.filter((row) => getFulfillmentDetail(row).deliveryTimeliness?.category === timeliness);
   } else if (statusCard === 'currentInvoice') {
     filtered = baseNoStatus.filter((row) => getFulfillmentDetail(row).isCurrentInvoiceOrder);
@@ -730,16 +804,19 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     });
   }
 
+  // Apply paymentStatus filter BEFORE pagination so counts & pages are 100% accurate
+  if (paymentStatus && parseText(paymentStatus).trim().toLowerCase() !== 'all payment status') {
+    filtered = filtered.filter((row) => {
+      const fin = engine.getOrderFinancialSummary(parseText(row['Order ID']));
+      return matchesPaymentStatusFilter(row, fin, paymentStatus);
+    });
+  }
+
   const total = filtered.length;
   const safeLimit = Math.min(Math.max(Number.parseInt(limit ?? 20, 10) || 20, 1), 100);
   const totalPages = Math.max(1, Math.ceil(total / safeLimit));
   const safePage = Math.min(Math.max(Number.parseInt(page ?? 1, 10) || 1, 1), totalPages);
   const start = (safePage - 1) * safeLimit;
-  const engine = await getFinancialSummaryEngine({
-    ordersRows: allOrdersRows,
-    invoiceRows,
-    paymentRows,
-  });
 
   const data = filtered.slice(start, start + safeLimit).map((row) => {
     const order = serializeOrder(row);
@@ -953,6 +1030,7 @@ export async function getOrdersPage({ status, search, customer, salesPerson, div
     data,
     total,
     stageCounts,
+    registerSummary,
     statusCardCounts,
     timelinessCounts,
     onTimeDeliverySummary,

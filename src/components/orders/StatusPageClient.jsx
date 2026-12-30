@@ -19,9 +19,12 @@ import { LIFECYCLE_BADGE_CLASS } from '@/lib/orders/orderLifecycle';
 
 const STATUS_OPTIONS = [
   'All Status',
+  'Approved',
   'Available',
   'Material Required',
+  'Order to Company',
   'Accounts',
+  'On Hold',
   'Invoice',
   'Payment',
   'Dispatch',
@@ -37,6 +40,7 @@ const PAYMENT_STATUS_OPTIONS = [
   'Fully Paid',
   'Partially Paid',
   'Unpaid',
+  'Pending / Unpaid',
 ];
 
 function statusBadgeClass(status) {
@@ -52,6 +56,7 @@ export default function StatusPageClient() {
   const [selectedStatusCard, setSelectedStatusCard] = useState('');
   const [selectedTimeliness, setSelectedTimeliness] = useState('');
   const [statusCardCounts, setStatusCardCounts] = useState({ currentInvoiceOrders: 0, pendingDispatch: 0 });
+  const [registerSummary, setRegisterSummary] = useState({ total: 0, approved: 0, onHold: 0, pending: 0, outstanding: 0 });
   const [timelinessCounts, setTimelinessCounts] = useState({ early: 0, onTime: 0, late: 0, onTrack: 0, missing: 0 });
   const [onTimeDeliverySummary, setOnTimeDeliverySummary] = useState({
     onTimeDeliveryPct: null,
@@ -77,7 +82,8 @@ export default function StatusPageClient() {
   const [dateTo, setDateTo] = useState('');
   const [filterOptions, setFilterOptions] = useState({ customers: [], divisions: [] });
 
-  // Restore filter state from sessionStorage on mount
+  // Restore filter state from sessionStorage on mount before first fetch
+  const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem('O2D_STATE_statusPage');
@@ -96,6 +102,7 @@ export default function StatusPageClient() {
         if (parsed.page !== undefined) setPage(parsed.page);
       }
     } catch (_) {}
+    setHydrated(true);
   }, []);
 
   const navigateToOrderDetail = (orderId) => {
@@ -127,7 +134,7 @@ export default function StatusPageClient() {
     setLoading(true);
     setError(null);
     try {
-      const { search: fSearch, customer: fCustomer, division: fDivision, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
+      const { search: fSearch, customer: fCustomer, division: fDivision, selectedPaymentStatus: fPay, dateRange: fDateRange, dateFrom: fDateFrom, dateTo: fDateTo } = filtersRef.current;
       const params = new URLSearchParams({ page: String(pageNum), limit: '30' });
 
       // Always pass status=all so permanent register loads all orders
@@ -139,6 +146,10 @@ export default function StatusPageClient() {
         params.set('statusCard', statusCard);
       } else if (statusFilter && statusFilter !== 'All Status') {
         params.set('orderStatus', statusFilter);
+      }
+
+      if (fPay && fPay !== 'All Payment Status') {
+        params.set('paymentStatus', fPay);
       }
 
       if (fSearch) params.set('search', fSearch);
@@ -155,6 +166,9 @@ export default function StatusPageClient() {
 
       setRawOrders(json.data || []);
       setPagination(json.pagination || null);
+      if (json.registerSummary) {
+        setRegisterSummary(json.registerSummary);
+      }
       if (json.statusCardCounts) {
         setStatusCardCounts(json.statusCardCounts);
       }
@@ -179,71 +193,13 @@ export default function StatusPageClient() {
   }, [selectedStatus, selectedStatusCard, selectedTimeliness]);
 
   useEffect(() => {
+    if (!hydrated) return;
     loadMasterStatusOrders(page, selectedStatus, selectedStatusCard, selectedTimeliness);
-  }, [loadMasterStatusOrders, page, selectedStatus, selectedStatusCard, selectedTimeliness, debouncedSearch, customer, division, dateRange, dateFrom, dateTo]);
+  }, [hydrated, loadMasterStatusOrders, page, selectedStatus, selectedStatusCard, selectedTimeliness, selectedPaymentStatus, debouncedSearch, customer, division, dateRange, dateFrom, dateTo]);
 
-  // Client-side Advanced Search over current page across all 7 fields + Payment Status Filter
-  const filteredOrders = useMemo(() => {
-    if (!rawOrders) return [];
-
-    let list = rawOrders;
-
-    // Filter by Payment Status Dropdown
-    if (selectedPaymentStatus === 'Fully Paid') {
-      list = list.filter((o) => {
-        if (o.orderStatus === 'Cancelled') return false;
-        const fin = o.financialSummary || {};
-        return fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
-      });
-    } else if(selectedPaymentStatus==='Partially Paid'){
-      list=list.filter(o=>o.orderStatus!=='Cancelled' && o.financialSummary?.status==='PARTIAL');
-    } else if (selectedPaymentStatus === 'Unpaid') {
-      list = list.filter((o) => {
-        if (o.orderStatus === 'Cancelled') return false;
-        const fin = o.financialSummary || {};
-        return fin.status === 'UNPAID' && (fin.outstandingAmount || 0) > 0;
-      });
-    }
-
-    if (!debouncedSearch.trim()) return list;
-
-    const term = debouncedSearch.trim().toLowerCase();
-    return list.filter((order) => {
-      const customerName = String(order.customerName || '').toLowerCase();
-      const orderIdPo = [order.orderNumber, order.customerPoNo, order.orderId].filter(Boolean).join(' ').toLowerCase();
-      const quotationNo = String(order.quotationNo || '').toLowerCase();
-      const divisionStr = String(order.division || '').toLowerCase();
-      const orderValue = String(order.totalOrderAmount || order.orderValue || '').toLowerCase();
-      const formattedVal = formatCurrency(order.totalOrderAmount || order.orderValue).toLowerCase();
-      const currentStatus = String(order.orderStatus || '').toLowerCase();
-
-      const isCancelled = order.orderStatus === 'Cancelled';
-      const fin = order.financialSummary || {};
-      const isPaid = fin.status === 'PAID' || (fin.totalInvoicedAmount > 0 && (fin.outstandingAmount || 0) <= 0);
-      const isPendingAmt = (fin.outstandingAmount || 0) > 0;
-
-      const paymentStatusStr = isCancelled
-        ? 'cancelled'
-        : isPaid
-          ? 'fully paid paid clear verified'
-          : isPendingAmt
-            ? `${formatCurrency(fin.outstandingAmount)} pending unpaid outstanding`.toLowerCase()
-            : 'unbilled';
-
-      const combinedSearchText = [
-        customerName,
-        orderIdPo,
-        quotationNo,
-        divisionStr,
-        orderValue,
-        formattedVal,
-        currentStatus,
-        paymentStatusStr,
-      ].join(' ');
-
-      return combinedSearchText.includes(term);
-    });
-  }, [rawOrders, debouncedSearch, selectedPaymentStatus]);
+  // All filtering (search, customer, division, status, payment, date, timeliness, cards)
+  // happens server-side across ALL pages so counts & pagination always match displayed rows.
+  const filteredOrders = useMemo(() => rawOrders || [], [rawOrders]);
 
   const handleDateRangeChange = (preset) => {
     if (preset === 'All' || preset === 'All Time') {
@@ -287,15 +243,7 @@ export default function StatusPageClient() {
     Boolean(dateFrom) ||
     Boolean(dateTo);
 
-  const counts = useMemo(() => {
-    if (!rawOrders) return { total: 0, approved: 0, onHold: 0, pending: 0, outstanding: 0 };
-    const total = rawOrders.length;
-    const approved = rawOrders.filter(o => o.orderStatus === 'Approved' || o.orderStatus === 'Available' || o.orderStatus === 'Processing' || o.orderStatus === 'Won').length;
-    const onHold = rawOrders.filter(o => o.orderStatus === 'On Hold').length;
-    const pending = rawOrders.filter(o => o.orderStatus?.toLowerCase().includes('pending') || o.financialSummary?.status === 'UNPAID').length;
-    const outstanding = rawOrders.reduce((s, o) => s + (o.financialSummary?.outstandingAmount || 0), 0);
-    return { total, approved, onHold, pending, outstanding };
-  }, [rawOrders]);
+  const counts = registerSummary;
 
   return (
     <div className="space-y-4 pb-12">
@@ -312,29 +260,29 @@ export default function StatusPageClient() {
       {/* KPI Summary & Quick Filter Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8 gap-3">
         <div
-          onClick={() => { setSelectedStatus('All Status'); setSelectedStatusCard(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
-          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'All Status' && 'ring-2 ring-blue-500/40')}
+          onClick={() => { setSelectedStatus('All Status'); setSelectedStatusCard(''); setSelectedTimeliness(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && !selectedTimeliness && selectedStatus === 'All Status' && selectedPaymentStatus === 'All Payment Status' && 'ring-2 ring-blue-500/40')}
           title="View all orders"
         >
           <KpiCard label="Total Orders" value={counts.total} icon={ShoppingBag} color="blue" />
         </div>
         <div
-          onClick={() => { setSelectedStatus('Approved'); setSelectedStatusCard(''); setPage(1); }}
-          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'Approved' && 'ring-2 ring-emerald-500/40')}
+          onClick={() => { setSelectedStatus('Approved'); setSelectedStatusCard(''); setSelectedTimeliness(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && !selectedTimeliness && selectedStatus === 'Approved' && 'ring-2 ring-emerald-500/60 shadow-sm')}
           title="Click to filter Approved orders"
         >
           <KpiCard label="Approved" value={counts.approved} icon={CheckCircle2} color="emerald" />
         </div>
         <div
-          onClick={() => { setSelectedStatus('On Hold'); setSelectedStatusCard(''); setPage(1); }}
-          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && selectedStatus === 'On Hold' && 'ring-2 ring-amber-500/40')}
+          onClick={() => { setSelectedStatus('On Hold'); setSelectedStatusCard(''); setSelectedTimeliness(''); setSelectedPaymentStatus('All Payment Status'); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && !selectedTimeliness && selectedStatus === 'On Hold' && 'ring-2 ring-amber-500/60 shadow-sm')}
           title="Click to filter On Hold orders"
         >
           <KpiCard label="On Hold" value={counts.onHold} icon={Clock} color="amber" />
         </div>
         <div
-          onClick={() => { setSelectedStatusCard(''); setSelectedPaymentStatus('Unpaid'); setPage(1); }}
-          className="cursor-pointer rounded-xl transition-all"
+          onClick={() => { setSelectedStatus('All Status'); setSelectedStatusCard(''); setSelectedTimeliness(''); setSelectedPaymentStatus(selectedPaymentStatus === 'Pending / Unpaid' ? 'All Payment Status' : 'Pending / Unpaid'); setPage(1); }}
+          className={cn('cursor-pointer rounded-xl transition-all', !selectedStatusCard && !selectedTimeliness && selectedPaymentStatus === 'Pending / Unpaid' && 'ring-2 ring-rose-500/60 shadow-sm')}
           title="Click to filter Pending / Unpaid orders"
         >
           <KpiCard label="Pending / Unpaid" value={counts.pending} icon={AlertCircle} color="rose" />
@@ -342,6 +290,7 @@ export default function StatusPageClient() {
         <div
           onClick={() => {
             setSelectedStatus('All Status');
+            setSelectedTimeliness('');
             setSelectedPaymentStatus('All Payment Status');
             setSelectedStatusCard(selectedStatusCard === 'currentInvoice' ? '' : 'currentInvoice');
             setPage(1);
@@ -354,6 +303,7 @@ export default function StatusPageClient() {
         <div
           onClick={() => {
             setSelectedStatus('All Status');
+            setSelectedTimeliness('');
             setSelectedPaymentStatus('All Payment Status');
             setSelectedStatusCard(selectedStatusCard === 'pendingDispatch' ? '' : 'pendingDispatch');
             setPage(1);
@@ -367,10 +317,11 @@ export default function StatusPageClient() {
           onClick={() => {
             setSelectedStatusCard('');
             setSelectedStatus('All Status');
-            setSelectedTimeliness(selectedTimeliness === 'onTime' ? '' : 'onTime');
+            setSelectedPaymentStatus('All Payment Status');
+            setSelectedTimeliness(selectedTimeliness === 'onTimeOrEarly' ? '' : 'onTimeOrEarly');
             setPage(1);
           }}
-          className={cn('cursor-pointer rounded-xl transition-all', selectedTimeliness === 'onTime' && 'ring-2 ring-emerald-600 shadow-sm')}
+          className={cn('cursor-pointer rounded-xl transition-all', selectedTimeliness === 'onTimeOrEarly' && 'ring-2 ring-emerald-600 shadow-sm')}
           title={`On-Time + Early: ${onTimeDeliverySummary.onTimeOrEarlyCount} / ${onTimeDeliverySummary.eligibleDeliveredCount} delivered (Late: ${onTimeDeliverySummary.lateCount})`}
         >
           <KpiCard
@@ -406,6 +357,7 @@ export default function StatusPageClient() {
               onClick={() => {
                 setSelectedStatusCard('');
                 setSelectedStatus('All Status');
+                setSelectedPaymentStatus('All Payment Status');
                 setSelectedTimeliness(isSelected ? '' : pill.key);
                 setPage(1);
               }}
@@ -449,16 +401,45 @@ export default function StatusPageClient() {
         </div>
       )}
 
-      {/* Control Bar: Advanced Search + Date Filter + Status Dropdown + Payment Status Dropdown + Clear Button */}
-      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs text-xs">
+      {selectedTimeliness && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <span>
+            Showing Delivery Timeliness:{' '}
+            <strong>
+              {selectedTimeliness === 'onTimeOrEarly'
+                ? 'On Time + Early'
+                : selectedTimeliness === 'onTime'
+                  ? 'On Time'
+                  : selectedTimeliness === 'early'
+                    ? 'Early'
+                    : selectedTimeliness === 'late'
+                      ? 'Late / Overdue'
+                      : selectedTimeliness === 'onTrack'
+                        ? 'On Track / Due Today'
+                        : 'No Expected Date'}
+            </strong>{' '}
+            ({pagination?.total ?? filteredOrders.length} order{(pagination?.total ?? filteredOrders.length) === 1 ? '' : 's'})
+          </span>
+          <button
+            type="button"
+            onClick={() => { setSelectedTimeliness(''); setPage(1); }}
+            className="font-semibold underline hover:text-emerald-700"
+          >
+            Show All
+          </button>
+        </div>
+      )}
+
+      {/* Control Bar: Advanced Search + Date Filter + Division + Customer + Status Dropdown + Payment Status Dropdown + Clear Button */}
+      <div className="flex flex-col gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs text-xs">
         {/* Advanced Search Input */}
-        <div className="relative flex-1 min-w-[260px]">
+        <div className="relative flex-1 min-w-[240px]">
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            placeholder="Advanced Search: Customer Name, Order ID/PO, Quotation No, Division, Value, Status, Payment..."
+            placeholder="Advanced Search: Customer, Order ID/PO, Quotation No, Division, Transporter, LR, Vehicle, Value, Status, Payment..."
             className="w-full rounded-lg border border-slate-200 bg-slate-50/60 pl-10 pr-10 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800/60 dark:border-slate-700 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-800"
           />
           {search && (
@@ -472,10 +453,10 @@ export default function StatusPageClient() {
           )}
         </div>
 
-        {/* Right Controls Group: Date Range + Status Dropdown + Payment Status Dropdown + Clear Button */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Date Filter right next to Search */}
-          <div className="flex items-center gap-1.5">
+        {/* Controls Group: Date Range + Division + Customer + Status + Payment + Clear */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Date Filter */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Date:</label>
             <select
               value={dateRange}
@@ -506,6 +487,36 @@ export default function StatusPageClient() {
             )}
           </div>
 
+          {/* Division Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Division:</label>
+            <select
+              value={division}
+              onChange={(e) => { setDivision(e.target.value); setPage(1); }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 cursor-pointer shadow-2xs"
+            >
+              <option value="">All Divisions</option>
+              {filterOptions.divisions.map((divOpt) => (
+                <option key={divOpt} value={divOpt}>{divOpt}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Customer Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Customer:</label>
+            <select
+              value={customer}
+              onChange={(e) => { setCustomer(e.target.value); setPage(1); }}
+              className="max-w-[200px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100 cursor-pointer shadow-2xs"
+            >
+              <option value="">All Customers</option>
+              {filterOptions.customers.map((custOpt) => (
+                <option key={custOpt} value={custOpt}>{custOpt}</option>
+              ))}
+            </select>
+          </div>
+
           {/* Status Dropdown */}
           <div className="flex items-center gap-1.5">
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">Status:</label>
@@ -513,6 +524,7 @@ export default function StatusPageClient() {
               value={selectedStatus}
               onChange={(e) => {
                 setSelectedStatusCard('');
+                setSelectedTimeliness('');
                 setSelectedStatus(e.target.value);
                 setPage(1);
               }}
@@ -541,7 +553,7 @@ export default function StatusPageClient() {
             </select>
           </div>
 
-          {/* Clear Filters Button right next to Dropdowns */}
+          {/* Clear Filters Button */}
           {hasActiveFilters && (
             <button
               type="button"
@@ -558,7 +570,7 @@ export default function StatusPageClient() {
 
       {/* Error / Loading / Content */}
       {error ? (
-        <ErrorState message={error} onRetry={() => loadMasterStatusOrders(page, selectedStatus)} />
+        <ErrorState message={error} onRetry={() => loadMasterStatusOrders(page, selectedStatus, selectedStatusCard, selectedTimeliness)} />
       ) : loading ? (
         <TableSkeleton rows={10} cols={8} />
       ) : !filteredOrders || filteredOrders.length === 0 ? (
@@ -947,13 +959,15 @@ export default function StatusPageClient() {
           </div>
 
           {/* Pagination */}
-          {pagination && (
-            <div className="bg-white rounded-xl shadow-xs p-3">
+          {pagination && pagination.totalPages > 0 && (
+            <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xs">
               <Pagination
-                currentPage={pagination.page}
-                totalPages={pagination.totalPages}
-                totalRecords={pagination.total}
-                limit={pagination.limit}
+                pagination={{
+                  page: pagination.page,
+                  totalPages: pagination.totalPages,
+                  total: pagination.total,
+                  pageSize: pagination.limit || pagination.pageSize || 30,
+                }}
                 onPageChange={(p) => setPage(p)}
               />
             </div>
