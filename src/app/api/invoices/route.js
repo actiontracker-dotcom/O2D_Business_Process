@@ -55,7 +55,34 @@ export async function POST(request) {
     const { readTransaction, mutateFulfillment } = await import('@/lib/fulfillment/service');
     const order = (await readTransaction(['Orders'])).db.Orders.find(row => row['Order ID'] === orderId);
     if (order?.['Fulfillment Mode']) return NextResponse.json(await mutateFulfillment({ action: 'invoice', orderId, operationId: operationId || crypto.randomUUID() }, session));
-    return NextResponse.json(await createInvoice(orderId, session));
+    const created = await createInvoice(orderId, session);
+    if (created?.invoiceId) {
+      try {
+        const { triggerEmailNotification, EMAIL_EVENTS } = await import('@/lib/email/emailService');
+        const actor = session?.fullName || session?.username || session?.sub || 'System';
+        await triggerEmailNotification({
+          event: EMAIL_EVENTS.DISPATCH_READY,
+          orderId,
+          previousStage: 'Invoice',
+          newStage: 'Dispatch',
+          batchId: created.invoiceId,
+          invoiceId: created.invoiceId,
+          recordData: {
+            invoiceId: created.invoiceId,
+            invoiceNumber: created.invoiceNumber || created.invoiceId,
+            totalInvoiceAmount: Number(created.totalInvoiceAmount || 0),
+          },
+          extraDetails: {
+            user: actor,
+            batchId: created.invoiceId,
+            invoiceNumber: created.invoiceNumber || created.invoiceId,
+          },
+        });
+      } catch (emailErr) {
+        console.error('[api/invoices] Non-fatal email trigger error:', emailErr.message);
+      }
+    }
+    return NextResponse.json(created);
   } catch (e) {
     return e instanceof RuleError
       ? jsonError(e.message, 400)

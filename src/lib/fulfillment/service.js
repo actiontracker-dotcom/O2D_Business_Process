@@ -70,6 +70,135 @@ export async function mutateFulfillment(body, user) {
       // Dispatch already committed. The next stock check will retry safely.
     }
   }
+
+  // Trigger department-entry phase email ONLY after atomic sheet commit succeeds.
+  // SMTP / queue errors are swallowed inside triggerEmailNotification so business state is never rolled back.
+  if (ops.length && ['request', 'approve', 'invoice'].includes(body.action)) {
+    try {
+      const { triggerEmailNotification, EMAIL_EVENTS } = await import('../email/emailService.js');
+      const after = applyOperations(tx.db, ops);
+      const afterView = fulfillmentView(after, body.orderId);
+      const order = afterView.order || {};
+      const scope = (() => {
+        try { return JSON.parse(order['Accounts Approval Scope'] || 'null'); } catch { return null; }
+      })();
+      const actor = user.fullName || user.username || user.sub || 'System';
+      const baseRecord = {
+        orderId: body.orderId,
+        orderNumber: order['Order Number'] || order['Customer PO No'] || body.orderId,
+        customerName: order['Customer Name'] || '',
+        division: order['Division'] || '',
+        orderDate: order['Order Date'] || '',
+        fulfillmentMode: order['Fulfillment Mode'] || '',
+        totalOrderAmount: Number(order['Total Order Amount'] || order['Order Value'] || 0),
+        updatedBy: actor,
+      };
+
+      if (body.action === 'request' && scope?.id) {
+        const batchItems = (scope.items || []).map((sel) => {
+          const line = afterView.items.find((i) => i.orderItemId === sel.id);
+          if (!line) return null;
+          const ratio = Number(line.orderedQty) > 0 ? Number(sel.qty) / Number(line.orderedQty) : 1;
+          return {
+            partNo: line.partNo,
+            description: line.description,
+            uom: line.uom,
+            qty: Number(sel.qty),
+            unitPrice: Number(line['Unit Price'] || 0),
+            totalAmount: Math.round(Number(line['Total Amount'] || 0) * ratio * 100) / 100,
+          };
+        }).filter(Boolean);
+        const totalShort = afterView.items.reduce((s, i) => s + Number(i.shortQty || 0), 0);
+        const remainingNote = totalShort > 0
+          ? `${totalShort} qty remains Short / pending procurement. This Accounts batch covers only the selected ${batchItems.reduce((s, i) => s + i.qty, 0)} qty.`
+          : '';
+        await triggerEmailNotification({
+          event: EMAIL_EVENTS.ACCOUNTS_READY,
+          orderId: body.orderId,
+          previousStage: 'Orders',
+          newStage: 'Accounts',
+          batchId: scope.id,
+          scopeId: scope.id,
+          recordData: { ...baseRecord, mode: scope.mode, scopeId: scope.id, scopeTotal: scope.total },
+          itemsOverride: batchItems,
+          extraDetails: {
+            user: actor,
+            isPartial: scope.mode === 'Partial',
+            batchId: scope.id,
+            batchAmount: scope.total,
+            remainingNote,
+          },
+        });
+      } else if (body.action === 'approve' && scope?.id) {
+        const batchItems = (scope.items || []).map((sel) => {
+          const line = afterView.items.find((i) => i.orderItemId === sel.id);
+          if (!line) return null;
+          const ratio = Number(line.orderedQty) > 0 ? Number(sel.qty) / Number(line.orderedQty) : 1;
+          return {
+            partNo: line.partNo,
+            description: line.description,
+            uom: line.uom,
+            qty: Number(sel.qty),
+            unitPrice: Number(line['Unit Price'] || 0),
+            totalAmount: Math.round(Number(line['Total Amount'] || 0) * ratio * 100) / 100,
+          };
+        }).filter(Boolean);
+        await triggerEmailNotification({
+          event: EMAIL_EVENTS.INVOICE_READY,
+          orderId: body.orderId,
+          previousStage: 'Accounts',
+          newStage: 'Invoice',
+          batchId: scope.id,
+          scopeId: scope.id,
+          recordData: { ...baseRecord, mode: scope.mode, scopeId: scope.id, scopeTotal: scope.total, paymentType: scope.type },
+          itemsOverride: batchItems,
+          extraDetails: {
+            user: actor,
+            isPartial: scope.mode === 'Partial',
+            batchId: scope.id,
+            batchAmount: scope.total,
+            paymentType: scope.type,
+          },
+        });
+      } else if (body.action === 'invoice' && result.invoiceId) {
+        const inv = afterView.invoices.find((i) => i['Invoice ID'] === result.invoiceId);
+        const invItems = afterView.invoiceItems
+          .filter((ii) => ii['Invoice ID'] === result.invoiceId)
+          .map((ii) => ({
+            partNo: ii['Part No'],
+            description: ii.Description,
+            uom: ii.UOM,
+            qty: Number(ii.Quantity || 0),
+            unitPrice: Number(ii['Unit Price'] || 0),
+            totalAmount: Number(ii['Total Amount'] || 0),
+          }));
+        await triggerEmailNotification({
+          event: EMAIL_EVENTS.DISPATCH_READY,
+          orderId: body.orderId,
+          previousStage: 'Invoice',
+          newStage: 'Dispatch',
+          batchId: result.invoiceId,
+          invoiceId: result.invoiceId,
+          recordData: {
+            ...baseRecord,
+            invoiceId: result.invoiceId,
+            invoiceNumber: inv?.['Invoice Number'] || result.invoiceId,
+            totalInvoiceAmount: Number(inv?.['Total Invoice Amount'] || 0),
+          },
+          itemsOverride: invItems,
+          extraDetails: {
+            user: actor,
+            isPartial: inv?.['Fulfillment Mode'] === 'Partial',
+            batchId: result.invoiceId,
+            batchAmount: Number(inv?.['Total Invoice Amount'] || 0),
+            invoiceNumber: inv?.['Invoice Number'] || result.invoiceId,
+          },
+        });
+      }
+    } catch (emailErr) {
+      console.error('[fulfillment] Non-fatal email trigger error:', emailErr.message);
+    }
+  }
   return result;
 }
 

@@ -1,64 +1,56 @@
 /**
- * Centralized Email Notification Service (SMTP-Only)
- * Main entry point for triggering stage-based notifications across all O2D business modules.
- * Zero dependency on external paid API services (Resend / SendGrid).
+ * Centralized Role-Based Phase-Entry Email Notification Service
+ *
+ * Implements the 5 primary department-entry phases:
+ *   1. ORDER_WON      -> Order module
+ *   2. ACCOUNTS_READY -> Accounts module
+ *   3. INVOICE_READY  -> Invoice module
+ *   4. DISPATCH_READY -> Dispatch module
+ *   5. DELIVERY_READY -> Delivery module
+ *
+ * Guarantees:
+ *   - Strict role-based recipients (Active + Valid Email + Email Notification TRUE + Module Access).
+ *   - Zero unauthorized fallback emails (logs Skipped reason when 0 eligible users exist).
+ *   - Persistent Google Sheets queue (`Notification_Log`) for idempotency, retries & Vercel safety.
+ *   - Per-user signed action links (`/action/[token]`) bound to user, order, batch & phase.
+ *   - Never blocks or rolls back successful business transactions on SMTP failure.
  */
 
 import { getMailConfig, validateEmailConfig } from './emailConfig.js';
-import { EMAIL_EVENTS } from './emailEvents.js';
-import { resolveStageRecipients } from './emailRecipients.js';
+import { EMAIL_EVENTS, PRIMARY_EMAIL_EVENTS, EVENT_METADATA } from './emailEvents.js';
+import { resolveStageRecipientsDetailed } from './emailRecipients.js';
 import { generateEmailTemplate } from './emailTemplates.js';
+import { createActionToken, buildActionUrl } from './actionTokens.js';
 import { sendSmtpEmail } from './smtpClient.js';
-import { enqueueEmailJob, isJobAlreadyProcessed, recordCompletedJob } from './emailQueue.js';
+import {
+  isJobAlreadyProcessed,
+  recordNotificationOutcome,
+  enqueueEmailJob,
+} from './emailQueue.js';
 import { getOrderById, getOrderItems } from '../orders/ordersService.js';
 import { listUsers } from '../users/usersService.js';
 
-// In-memory LRU cache to prevent duplicate triggers in the same runtime process
-const SENT_EVENTS_CACHE = new Set();
-const MAX_CACHE_SIZE = 1000;
-
-function rememberEvent(idempotencyKey) {
-  SENT_EVENTS_CACHE.add(idempotencyKey);
-  if (SENT_EVENTS_CACHE.size > MAX_CACHE_SIZE) {
-    const first = SENT_EVENTS_CACHE.values().next().value;
-    if (first) SENT_EVENTS_CACHE.delete(first);
-  }
+function normalizeKeyPart(val) {
+  return String(val || '').trim().replace(/\s+/g, '_').toUpperCase() || 'DEFAULT';
 }
 
-function normalizeStageName(stage) {
-  return String(stage || '').trim().replace(/\s+/g, '_').toUpperCase() || 'UNKNOWN';
+/** Builds a batch-aware canonical idempotency key per department-entry event. */
+export function buildNotificationIdempotencyKey({ orderId, event, batchId = '', newStage = '' }) {
+  const oid = normalizeKeyPart(orderId);
+  const ev = normalizeKeyPart(event || newStage);
+  const batch = batchId ? `:${normalizeKeyPart(batchId)}` : '';
+  return `${oid}:${ev}${batch}`;
 }
 
-const KNOWN_USERS_MAP = new Map([
-  ['usr-20261017-0007', 'Alok'],
-  ['usr-20261005-0001', 'Amol'],
-  ['usr-20261017-0002', 'Demo Order'],
-  ['usr-20261017-0003', 'Nutan'],
-  ['usr-20261017-0004', 'Chetan'],
-  ['usr-20261017-0005', 'Sumeet'],
-  ['usr-20261017-0006', 'Alam'],
-]);
-
-/**
- * Resolves a raw user string (User ID like USR-20261017-0007, username, or email)
- * to the user's Full Name (e.g. "Alok").
- */
+/** Resolves a raw User ID / username / email to Full Name via Users sheet (zero hardcoded list). */
 export async function resolveUserName(rawUser) {
   if (!rawUser) return 'System';
   const trimmed = String(rawUser).trim();
   if (!trimmed) return 'System';
-
   const lower = trimmed.toLowerCase();
-
-  if (KNOWN_USERS_MAP.has(lower)) {
-    return KNOWN_USERS_MAP.get(lower);
-  }
-
-  // If already a human name (does not start with USR- and has no @), return as-is
   if (!lower.startsWith('usr-') && !lower.includes('@')) {
     return trimmed;
   }
-
   try {
     const users = await listUsers().catch(() => []);
     const match = users.find((u) => {
@@ -67,30 +59,20 @@ export async function resolveUserName(rawUser) {
       const email = String(u.email || '').trim().toLowerCase();
       return (uid && uid === lower) || (uname && uname === lower) || (email && email === lower);
     });
-
-    if (match) {
-      const resolved = match.fullName || match.username || match.userId;
-      if (resolved) return resolved;
-    }
+    if (match) return match.fullName || match.username || match.userId;
   } catch (_) {}
-
   return trimmed;
 }
 
-/**
- * Directly dispatches email over SMTP socket connection.
- */
+/** Directly dispatches email over SMTP socket connection. */
 export async function sendDirectEmail({ recipients, subject, html, text }) {
   const config = getMailConfig();
   if (!config.enabled) {
     return { success: false, error: 'Email system disabled via EMAIL_ENABLED=false' };
   }
-
   if (!config.smtp.host) {
-    console.warn('[emailService] Warning: SMTP host is missing in environment variables.');
     return { success: false, error: 'No SMTP provider configured (SMTP_HOST missing).' };
   }
-
   return await sendSmtpEmail({
     smtp: config.smtp,
     from: config.from,
@@ -102,159 +84,311 @@ export async function sendDirectEmail({ recipients, subject, html, text }) {
 }
 
 /**
- * Main entry point for business modules to trigger stage-based email notifications.
- * Non-blocking: executes asynchronously so main business API routes return immediately.
- * Idempotent: Every stage transition event generates a single canonical idempotency key.
+ * Awaited core processor for department-entry email notifications.
+ * Can be called with dependency overrides (`storage`, `sender`, `users`, `orderLoader`, `itemsLoader`)
+ * for safe offline automated tests (zero production emails sent in tests).
  */
-export function triggerEmailNotification({ event, orderId, previousStage, newStage, recordData = {}, extraDetails = {} }) {
-  const normalizedOrderId = String(orderId || recordData.orderId || recordData.id || '').trim();
-  if (!normalizedOrderId) return;
+export async function dispatchPhaseNotification({
+  event,
+  orderId,
+  previousStage = '',
+  newStage = '',
+  batchId = '',
+  scopeId = '',
+  invoiceId = '',
+  dispatchId = '',
+  deliveryId = '',
+  recordData = {},
+  extraDetails = {},
+  itemsOverride = null,
+  // Optional dependency injection for tests
+  storage,
+  sender,
+  users,
+  orderLoader,
+  itemsLoader,
+  configOverride,
+  enforcePrimaryOnly = true,
+}) {
+  const normalizedOrderId = String(orderId || recordData.orderId || '').trim();
+  if (!normalizedOrderId) return { status: 'ignored', reason: 'Missing orderId' };
 
-  const currentStage = String(newStage || recordData.orderStatus || recordData.status || recordData.currentStage || '').trim();
-  const prevStage = String(previousStage || extraDetails.previousStatus || recordData.previousStatus || 'INIT').trim();
-  const eventName = event || EMAIL_EVENTS.ORDER_WON;
-
-  // Single authoritative idempotency key per order transition event / record
-  const recordId = extraDetails.recordId || recordData.id || '';
-  const ref = recordId && recordId !== normalizedOrderId ? `_${recordId}` : '';
-  const idempotencyKey = `${normalizedOrderId}_${normalizeStageName(prevStage)}_${normalizeStageName(currentStage)}${ref}`;
-
-  // In-memory idempotency check: skip duplicate triggers in current runtime process immediately
-  if (SENT_EVENTS_CACHE.has(idempotencyKey)) {
-    console.log(`[emailService] In-memory duplicate trigger skipped for idempotency key "${idempotencyKey}".`);
-    return;
+  const eventName = String(event || '').trim();
+  if (enforcePrimaryOnly && !PRIMARY_EMAIL_EVENTS.has(eventName)) {
+    return { status: 'ignored', reason: `Event "${eventName}" is outside the 5 primary department-entry phases.` };
   }
-  rememberEvent(idempotencyKey);
 
-  // Execute asynchronously (non-blocking)
-  setImmediate(async () => {
+  const meta = EVENT_METADATA[eventName] || {};
+  const destinationStage = String(newStage || meta.phase || '').trim();
+  const effectiveBatchId = String(batchId || scopeId || invoiceId || dispatchId || deliveryId || '').trim();
+  const baseIdempotencyKey = buildNotificationIdempotencyKey({
+    orderId: normalizedOrderId,
+    event: eventName,
+    batchId: effectiveBatchId,
+    newStage: destinationStage,
+  });
+
+  // Skip cleanly if this batch event was already queued/sent/skipped
+  const alreadyHandled = await isJobAlreadyProcessed(baseIdempotencyKey, { storage });
+  if (alreadyHandled) {
+    return { status: 'duplicate', idempotencyKey: baseIdempotencyKey };
+  }
+
+  // Strict role-based recipient resolution (Active + Valid Email + Email Notification TRUE + Module Access)
+  const resolution = await resolveStageRecipientsDetailed({
+    newStage: destinationStage,
+    event: eventName,
+    users,
+  });
+
+  if (resolution.eligibleUsers.length === 0) {
+    await recordNotificationOutcome({
+      id: baseIdempotencyKey,
+      event: eventName,
+      orderId: normalizedOrderId,
+      previousStage,
+      newStage: destinationStage,
+      department: meta.department || resolution.targetModule,
+      recipients: [],
+      subject: `[Skipped] ${meta.title || destinationStage} | ${normalizedOrderId}`,
+      body: resolution.reason || 'No eligible recipients',
+      status: 'Skipped',
+      attempts: 0,
+      error: resolution.reason || 'No eligible recipients',
+      storage,
+    });
+    return {
+      status: 'skipped',
+      idempotencyKey: baseIdempotencyKey,
+      reason: resolution.reason,
+      targetModule: resolution.targetModule,
+    };
+  }
+
+  const config = configOverride || getMailConfig();
+  const validation = configOverride
+    ? { valid: configOverride.enabled !== false && Boolean(configOverride.smtp?.host || sender), reason: 'Disabled or missing SMTP host' }
+    : validateEmailConfig();
+
+  // Load order details & items if not already provided
+  let fetchedOrder = null;
+  if (orderLoader) {
+    fetchedOrder = await orderLoader(normalizedOrderId);
+  } else if (!recordData.customerName) {
+    fetchedOrder = await getOrderById(normalizedOrderId, { fresh: false }).catch(() => null);
+  }
+
+  let itemsList = Array.isArray(itemsOverride) ? itemsOverride : [];
+  if (!itemsList.length && itemsLoader) {
+    itemsList = await itemsLoader(normalizedOrderId);
+  } else if (!itemsList.length && !itemsOverride) {
+    itemsList = await getOrderItems(normalizedOrderId, { fresh: false }).catch(() => []);
+  }
+
+  const rawUser = extraDetails.user || recordData.updatedBy || recordData.createdBy || 'System';
+  const resolvedActor = users ? rawUser : await resolveUserName(rawUser);
+
+  const mergedRecordData = {
+    ...(fetchedOrder || {}),
+    ...recordData,
+    updatedBy: resolvedActor,
+  };
+  const mergedExtra = {
+    ...extraDetails,
+    user: resolvedActor,
+    batchId: effectiveBatchId,
+  };
+
+  const sendFn = sender || sendDirectEmail;
+  const results = [];
+  let anyFailed = false;
+  let lastError = '';
+
+  // In TEST MODE, send EXACTLY ONE consolidated preview email to EMAIL_TEST_RECIPIENT
+  // (listing all original authorized recipients) so the test inbox is not flooded with N copies.
+  // In PRODUCTION (`testMode = false`), each authorized user receives their own email with their
+  // own user-bound signed `/action/[token]` link.
+  const deliveryTargets = config.testMode
+    ? [
+        resolution.eligibleUsers.find(
+          (u) => u.email === String(config.testRecipient || '').trim().toLowerCase()
+        ) || resolution.eligibleUsers[0],
+      ]
+    : resolution.eligibleUsers;
+
+  // Generate per-user signed action token so every forwarded email is bound to the authorized user
+  for (const recipientUser of deliveryTargets) {
+    let actionUrl = '';
     try {
-      // Disk-backed idempotency check: skip duplicate triggers across process restarts / queue
-      const alreadyProcessed = await isJobAlreadyProcessed(idempotencyKey);
-      if (alreadyProcessed) {
-        console.log(`[emailService] Disk-backed duplicate notification skipped for idempotency key "${idempotencyKey}".`);
-        return;
-      }
-
-      const { valid, reason } = validateEmailConfig();
-      if (!valid) {
-        console.log(`[emailService] Email dispatch skipped: ${reason}`);
-        return;
-      }
-
-      const config = getMailConfig();
-
-      // Fetch complete order details and order items
-      let fetchedOrder = null;
-      try {
-        fetchedOrder = await getOrderById(normalizedOrderId, { fresh: false });
-      } catch (err) {
-        console.warn(`[emailService] Could not fetch order record for ${normalizedOrderId}:`, err.message);
-      }
-
-      let fetchedItems = [];
-      try {
-        fetchedItems = await getOrderItems(normalizedOrderId, { fresh: false });
-      } catch (err) {
-        console.warn(`[emailService] Could not fetch order items for ${normalizedOrderId}:`, err.message);
-      }
-
-      // Resolve User ID to Full Name for Updated By field in email template
-      const rawUser = extraDetails.user || recordData.updatedBy || recordData.createdBy || recordData.user || fetchedOrder?.updatedBy || fetchedOrder?.createdBy || 'System';
-      const resolvedUserName = await resolveUserName(rawUser);
-
-      const updatedExtraDetails = {
-        ...extraDetails,
-        user: resolvedUserName,
-      };
-
-      const mergedRecordData = {
-        ...(fetchedOrder || {}),
-        ...recordData,
-        updatedBy: resolvedUserName,
-        createdBy: recordData.createdBy ? await resolveUserName(recordData.createdBy) : resolvedUserName,
-        customerName: recordData.customerName || recordData.CustomerName || fetchedOrder?.customerName || fetchedOrder?.['Customer Name'] || '',
-        totalOrderAmount: recordData.totalOrderAmount || recordData.totalInvoiceAmount || recordData.orderValue || fetchedOrder?.totalOrderAmount || fetchedOrder?.orderValue || 0,
-      };
-
-      // 1. Resolve recipients matching target stage module access
-      const resolvedRecipients = await resolveStageRecipients({
-        newStage: currentStage,
-        event: eventName,
-        recordData: mergedRecordData,
+      const { token } = createActionToken({
+        userId: recipientUser.userId || recipientUser.username || recipientUser.email,
+        email: recipientUser.email,
+        phase: eventName,
+        module: resolution.targetModule,
+        orderId: normalizedOrderId,
+        batchId: effectiveBatchId,
+        scopeId,
+        invoiceId,
+        dispatchId,
+        deliveryId,
+        expectedStatus: destinationStage,
       });
+      actionUrl = buildActionUrl(token, config.appUrl);
+    } catch (tokErr) {
+      lastError = tokErr.message;
+      actionUrl = `${String(config.appUrl || '').replace(/\/$/, '')}/orders/${encodeURIComponent(normalizedOrderId)}`;
+    }
 
-      if (resolvedRecipients.length === 0) {
-        console.warn(`[emailService] No active user recipients found with module access for stage "${currentStage}" on order ${normalizedOrderId}.`);
-        return;
-      }
+    const template = generateEmailTemplate({
+      event: eventName,
+      orderId: normalizedOrderId,
+      previousStage,
+      newStage: destinationStage,
+      recordData: mergedRecordData,
+      extraDetails: mergedExtra,
+      orderItems: itemsList,
+      appUrl: config.appUrl,
+      actionUrl,
+      isTestMode: Boolean(config.testMode),
+      originalRecipients: config.testMode ? resolution.recipients : [recipientUser.email],
+    });
 
-      // 2. Handle Test Mode Redirection
-      const finalRecipients = config.testMode ? [config.testRecipient] : resolvedRecipients;
+    const finalRecipients = config.testMode ? [config.testRecipient] : [recipientUser.email];
+    const perUserKey = config.testMode
+      ? `${baseIdempotencyKey}:TESTMODE`
+      : `${baseIdempotencyKey}:${normalizeKeyPart(recipientUser.userId || recipientUser.email)}`;
 
-      // 3. Render Stage-Specific HTML & Text Templates
-      const { subject, html, text } = generateEmailTemplate({
+    if (await isJobAlreadyProcessed(perUserKey, { storage })) {
+      results.push({ email: recipientUser.email, status: 'duplicate' });
+      continue;
+    }
+
+    if (!validation.valid) {
+      await enqueueEmailJob({
+        id: perUserKey,
         event: eventName,
         orderId: normalizedOrderId,
-        previousStage: prevStage,
-        newStage: currentStage,
-        recordData: mergedRecordData,
-        extraDetails: updatedExtraDetails,
-        orderItems: fetchedItems,
-        appUrl: config.appUrl,
-        isTestMode: config.testMode,
-        originalRecipients: resolvedRecipients,
-      });
-
-      // 4. Send Email via SMTP
-      const result = await sendDirectEmail({
+        previousStage,
+        newStage: destinationStage,
+        department: meta.department || resolution.targetModule,
         recipients: finalRecipients,
-        subject,
-        html,
-        text,
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
+        error: validation.reason,
+        storage,
+        initialAttempts: 0,
+      });
+      anyFailed = true;
+      lastError = validation.reason;
+      results.push({ email: recipientUser.email, status: 'queued', reason: validation.reason });
+      continue;
+    }
+
+    try {
+      const sendRes = await sendFn({
+        recipients: finalRecipients,
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
       });
 
-      if (result.success) {
-        console.log(`[emailService] Successfully sent stage email for Order ${normalizedOrderId} (${prevStage} -> ${currentStage}) to ${finalRecipients.join(', ')} via ${result.provider}.`);
-        await recordCompletedJob({
-          id: idempotencyKey,
+      if (sendRes?.success) {
+        await recordNotificationOutcome({
+          id: perUserKey,
           event: eventName,
           orderId: normalizedOrderId,
+          previousStage,
+          newStage: destinationStage,
+          department: meta.department || resolution.targetModule,
           recipients: finalRecipients,
-          subject,
-          html,
-          text,
-          provider: result.provider,
+          subject: template.subject,
+          body: template.html,
+          status: 'Sent',
+          attempts: 1,
+          storage,
         });
+        results.push({ email: recipientUser.email, status: 'sent' });
       } else {
-        // Enqueue job for cron retry
+        const errMsg = sendRes?.error || 'SMTP send failed';
         await enqueueEmailJob({
-          id: idempotencyKey,
+          id: perUserKey,
           event: eventName,
           orderId: normalizedOrderId,
+          previousStage,
+          newStage: destinationStage,
+          department: meta.department || resolution.targetModule,
           recipients: finalRecipients,
-          subject,
-          html,
-          text,
-          error: result.error,
+          subject: template.subject,
+          html: template.html,
+          text: template.text,
+          error: errMsg,
+          storage,
+          initialAttempts: 1,
         });
+        anyFailed = true;
+        lastError = errMsg;
+        results.push({ email: recipientUser.email, status: 'queued', error: errMsg });
       }
     } catch (err) {
-      console.error(`[emailService] Error processing email notification for Order ${normalizedOrderId}:`, err.message);
-      const fallbackConfig = getMailConfig();
-      // Enqueue job for background retry
+      const errMsg = err?.message || 'Unexpected SMTP error';
       await enqueueEmailJob({
-        id: idempotencyKey,
+        id: perUserKey,
         event: eventName,
         orderId: normalizedOrderId,
-        recipients: [fallbackConfig.testRecipient || 'dme@deepsikha.in'],
-        subject: `[O2D Error] ${currentStage} - Order ${normalizedOrderId}`,
-        html: `<p>Failed email notification for stage ${currentStage}. Error: ${err.message}</p>`,
-        text: `Failed email notification for stage ${currentStage}. Error: ${err.message}`,
-        error: err.message,
+        previousStage,
+        newStage: destinationStage,
+        department: meta.department || resolution.targetModule,
+        recipients: finalRecipients,
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
+        error: errMsg,
+        storage,
+        initialAttempts: 1,
       });
+      anyFailed = true;
+      lastError = errMsg;
+      results.push({ email: recipientUser.email, status: 'queued', error: errMsg });
     }
+  }
+
+  // Record a batch-level marker row (never 'Pending' so cron never re-sends it as a duplicate email;
+  // each failed recipient already has its own individual 'Pending' retry row).
+  await recordNotificationOutcome({
+    id: baseIdempotencyKey,
+    event: eventName,
+    orderId: normalizedOrderId,
+    previousStage,
+    newStage: destinationStage,
+    department: meta.department || resolution.targetModule,
+    recipients: resolution.recipients,
+    subject: `[Batch Marker] ${meta.title || destinationStage} | ${normalizedOrderId}`,
+    body: anyFailed ? `Queued/partial failure: ${lastError}` : `Dispatched to ${resolution.recipients.length} authorized user(s).`,
+    status: anyFailed ? 'Skipped' : 'Sent',
+    attempts: 1,
+    error: anyFailed ? `Per-recipient retries queued: ${lastError}` : '',
+    storage,
+  });
+
+  return {
+    status: anyFailed ? 'queued' : 'sent',
+    idempotencyKey: baseIdempotencyKey,
+    targetModule: resolution.targetModule,
+    recipientCount: resolution.recipients.length,
+    results,
+  };
+}
+
+/**
+ * Safe awaited helper for business services.
+ * Catches all errors so SMTP / queue failures NEVER roll back a committed business transaction.
+ */
+export function triggerEmailNotification(params) {
+  return dispatchPhaseNotification(params).catch((err) => {
+    console.error('[emailService] Non-fatal notification error:', err.message);
+    return { status: 'error', error: err.message };
   });
 }
 
-export { EMAIL_EVENTS };
+export { EMAIL_EVENTS, PRIMARY_EMAIL_EVENTS };

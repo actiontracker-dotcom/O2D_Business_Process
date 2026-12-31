@@ -54,6 +54,8 @@ export function getMailConfig() {
     from: formatFromAddress(process.env.EMAIL_FROM || 'actiontracker@deepsikha.in'),
     testRecipient: process.env.EMAIL_TEST_RECIPIENT || 'test-dev@yourcompany.com',
     appUrl: process.env.APP_URL || 'https://o2-d-business-process.vercel.app',
+    queueLeaseMs: Number.parseInt(process.env.EMAIL_QUEUE_LEASE_MS || '120000', 10),
+    actionTokenTtl: process.env.ACTION_TOKEN_TTL || '72h',
 
     // Pure SMTP Configuration
     smtp: {

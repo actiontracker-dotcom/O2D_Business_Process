@@ -1862,17 +1862,8 @@ export async function setOrderLifecycle(orderId, nextStatus, user = 'System', { 
       }
     }
 
-    const isModuleManaged = ['ACCOUNTS', 'INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(target).trim().toUpperCase());
-    if (!isModuleManaged) {
-      triggerEmailNotification({
-        event: target === 'Processing' && currentStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
-        orderId,
-        previousStage: currentStatus,
-        newStage: target,
-        recordData: { orderStatus: target },
-        extraDetails: { user, previousStatus: currentStatus },
-      });
-    }
+    // ORDER_WON fires only on new order creation; department-entry phases (Accounts/Invoice/Dispatch/Delivery)
+    // trigger their own dedicated notifications when the actionable record is committed.
   }
 
   return { success: true, orderId, status: target, previousStatus: currentStatus, changed: true };
@@ -1966,19 +1957,7 @@ export async function updateOrder(orderId, updates, user = 'System') {
       },
     });
 
-    if (newStatus && newStatus!=='Cancelled' && oldStatus !== newStatus) {
-      const isModuleManaged = ['ACCOUNTS', 'INVOICE', 'PAYMENT', 'DISPATCH', 'DELIVERY', 'DELIVERED', 'MATERIAL_REQUIRED'].includes(String(newStatus).trim().toUpperCase());
-      if (!isModuleManaged) {
-        triggerEmailNotification({
-          event: newStatus === 'Processing' && oldStatus === 'Material Required' ? EMAIL_EVENTS.MATERIAL_AVAILABLE : EMAIL_EVENTS.ORDER_WON,
-          orderId,
-          previousStage: oldStatus,
-          newStage: newStatus,
-          recordData: { orderStatus: newStatus },
-          extraDetails: { user, previousStatus: oldStatus },
-        });
-      }
-    }
+    // ORDER_WON fires only on new order creation; do not re-trigger on status updates.
   }
 
   const autoRecheck=lifecycleChanged ? await recalculateAllStockReservations({forceFresh:true,user}) : null;

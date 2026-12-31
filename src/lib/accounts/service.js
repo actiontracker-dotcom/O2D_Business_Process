@@ -183,8 +183,61 @@ async function transactAccounts(body, user) {
     const { rows, commit } = await read(true);
     const ops = plan(rows, body, user);
     if (ops.length) await commit(ops);
-    const previous = rows.find((r) => r.id === body.orderId).account;
+    const targetRow = rows.find((r) => r.id === body.orderId);
+    const previous = targetRow?.account;
     const bill = ops.find((o) => o.sheet === 'Invoices')?.values;
+
+    // Trigger department-entry notifications for legacy non-scoped Orders after successful commit
+    if (ops.length && targetRow && ['send', 'approve'].includes(body.action)) {
+      try {
+        const { triggerEmailNotification, EMAIL_EVENTS } = await import('../email/emailService.js');
+        const actor = user?.fullName || user?.username || user?.sub || 'System';
+        const order = targetRow.order || {};
+        const itemsOverride = (targetRow.lines || []).map((i) => ({
+          partNo: i['Part No'],
+          description: i.Description,
+          uom: i.UOM,
+          qty: Number(i['Ordered Qty'] || i['Required Qty'] || 0),
+          unitPrice: Number(i['Unit Price'] || 0),
+          totalAmount: Number(i['Total Amount'] || 0),
+        }));
+        const baseRecord = {
+          orderId: body.orderId,
+          orderNumber: order['Order Number'] || order['Customer PO No'] || body.orderId,
+          customerName: order['Customer Name'] || '',
+          division: order['Division'] || '',
+          orderDate: order['Order Date'] || '',
+          totalOrderAmount: Number(targetRow.total || order['Total Order Amount'] || 0),
+          updatedBy: actor,
+        };
+        if (body.action === 'send') {
+          await triggerEmailNotification({
+            event: EMAIL_EVENTS.ACCOUNTS_READY,
+            orderId: body.orderId,
+            previousStage: 'Orders',
+            newStage: 'Accounts',
+            batchId: 'FULL',
+            recordData: baseRecord,
+            itemsOverride,
+            extraDetails: { user: actor, batchAmount: baseRecord.totalOrderAmount },
+          });
+        } else if (body.action === 'approve') {
+          await triggerEmailNotification({
+            event: EMAIL_EVENTS.INVOICE_READY,
+            orderId: body.orderId,
+            previousStage: 'Accounts',
+            newStage: 'Invoice',
+            batchId: 'FULL',
+            recordData: { ...baseRecord, paymentType: body.type || '' },
+            itemsOverride,
+            extraDetails: { user: actor, batchAmount: baseRecord.totalOrderAmount, paymentType: body.type || '' },
+          });
+        }
+      } catch (emailErr) {
+        console.error('[accounts] Non-fatal email trigger error:', emailErr.message);
+      }
+    }
+
     return {
       success: true,
       invoiceId: bill?.['Invoice ID'] || previous?.invoiceId,

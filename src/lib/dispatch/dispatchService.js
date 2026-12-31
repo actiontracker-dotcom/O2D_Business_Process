@@ -823,7 +823,58 @@ export async function saveFulfillmentDispatchDetails(dispatchId, details = {}, u
     },
   ];
   await tx.commit(ops);
-  return { success: true, dispatchId: id, orderId: parseText(row['Order ID']) };
+  const orderId = parseText(row['Order ID']);
+  if (orderId) {
+    try {
+      const { triggerEmailNotification, EMAIL_EVENTS } = await import('@/lib/email/emailService');
+      let dispatchItems = [];
+      try {
+        const diTx = await readTransaction(['Dispatch_Items']);
+        dispatchItems = (diTx.db.Dispatch_Items || [])
+          .filter((di) => parseText(di['Dispatch ID']) === id && !/^(cancelled|canceled|reversed)$/i.test(parseText(di.Status)))
+          .map((di) => ({
+            partNo: parseText(di['Part No']),
+            description: parseText(di.Description),
+            uom: parseText(di.UOM),
+            qty: parseNumberOrZero(di['Dispatched Qty']),
+          }));
+      } catch (_) {}
+      await triggerEmailNotification({
+        event: EMAIL_EVENTS.DELIVERY_READY,
+        orderId,
+        previousStage: 'Dispatch',
+        newStage: 'Delivery',
+        batchId: id,
+        dispatchId: id,
+        recordData: {
+          orderId,
+          dispatchId: id,
+          transporter: transporterName,
+          transportPayBy,
+          transportAmount: transportAmountRaw,
+          lrNumber,
+          vehicleNumber,
+          dispatchAddress,
+          updatedBy: user,
+        },
+        itemsOverride: dispatchItems.length > 0 ? dispatchItems : null,
+        extraDetails: {
+          user,
+          isPartial: true,
+          batchId: id,
+          transporter: transporterName,
+          transportPayBy,
+          transportAmount: transportAmountRaw,
+          lrNumber,
+          vehicleNumber,
+          dispatchAddress,
+        },
+      });
+    } catch (emailErr) {
+      console.error('[dispatch] Non-fatal DELIVERY_READY email trigger error:', emailErr.message);
+    }
+  }
+  return { success: true, dispatchId: id, orderId };
 }
 
 export async function updateDispatch(dispatchId, updates, user = 'System') {
@@ -1026,6 +1077,45 @@ export async function moveToDelivery(dispatchId, user = 'Admin') {
   }
 
   invalidateAllSheetsCache();
+
+  if (orderId) {
+    try {
+      const { triggerEmailNotification, EMAIL_EVENTS } = await import('@/lib/email/emailService');
+      await triggerEmailNotification({
+        event: EMAIL_EVENTS.DELIVERY_READY,
+        orderId,
+        previousStage: 'Dispatch',
+        newStage: 'Delivery',
+        batchId: dispatchObj.dispatchId,
+        dispatchId: dispatchObj.dispatchId,
+        deliveryId,
+        recordData: {
+          orderId,
+          customerName: dispatchObj.customerName || '',
+          dispatchId: dispatchObj.dispatchId,
+          transporter: dispatchObj.transporter || '',
+          transportPayBy: dispatchObj.transportPayBy || '',
+          transportAmount: dispatchObj.transportAmount,
+          lrNumber: dispatchObj.lrNumber || '',
+          vehicleNumber: dispatchObj.vehicleNumber || '',
+          dispatchAddress: dispatchObj.dispatchAddress || '',
+          updatedBy: user,
+        },
+        extraDetails: {
+          user,
+          batchId: dispatchObj.dispatchId,
+          transporter: dispatchObj.transporter || '',
+          transportPayBy: dispatchObj.transportPayBy || '',
+          transportAmount: dispatchObj.transportAmount,
+          lrNumber: dispatchObj.lrNumber || '',
+          vehicleNumber: dispatchObj.vehicleNumber || '',
+          dispatchAddress: dispatchObj.dispatchAddress || '',
+        },
+      });
+    } catch (emailErr) {
+      console.error('[dispatch] Non-fatal DELIVERY_READY email trigger error:', emailErr.message);
+    }
+  }
 
   return {
     success: true,
