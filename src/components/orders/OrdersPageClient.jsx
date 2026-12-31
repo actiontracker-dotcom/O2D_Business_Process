@@ -1064,7 +1064,8 @@ export default function OrdersPageClient() {
                       {(() => {
                         const isEvaluating = !!checkingStockMap[order.orderId];
                         const isOtc = order.orderStatus === 'Order to Company' || order.materialAvailabilityStatus === 'Order to Company';
-                        const isPending = !isOtc && (isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage));
+                        const isUnreserved = !isOtc && !order.hasShortage && order.totalRequiredQty > 0 && (order.totalReservedQty || 0) < order.totalRequiredQty;
+                        const isPending = !isOtc && (isEvaluating || order.materialAvailabilityStatus === 'Pending Check' || order.materialAvailabilityStatus === 'Stock Check Pending' || (order.pendingItemsCount > 0 && !order.hasShortage) || isUnreserved);
                         return (
                           <td
                             style={
@@ -1094,13 +1095,23 @@ export default function OrdersPageClient() {
                                 ) : order.hasShortage ? (
                                   <AlertCircle size={14} className="text-red-700 shrink-0" />
                                 ) : isPending ? (
-                                  <RefreshCw size={14} className="text-amber-700 shrink-0 animate-spin" />
+                                  <RefreshCw size={14} className={cn("text-amber-700 shrink-0", isEvaluating && "animate-spin")} />
                                 ) : (
                                   <CheckCircle size={14} className="text-emerald-700 shrink-0" />
                                 )}
-                                <span>{isEvaluating ? 'Evaluating Stock...' : (isOtc ? 'Order to Company' : (order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available')))}</span>
+                                <span>{isEvaluating ? 'Evaluating Stock...' : (isOtc ? 'Order to Company' : (isUnreserved ? 'Stock Check Pending' : (order.materialAvailabilityStatus || (order.hasShortage ? 'Material Required' : isPending ? 'Pending Check' : 'Available'))))}</span>
                               </div>
                               {!isOtc && !isPending && !order.hasShortage && order.totalRequiredQty>0 && order.totalReservedQty>=order.totalRequiredQty && <button className="rounded-lg bg-blue-600 px-3 py-2 text-xs text-white" disabled={creatingInvoice} onClick={e=>{e.stopPropagation();sendToAccounts(order.orderId)}}>Send to Accounts</button>}
+                              {!isOtc && isUnreserved && (
+                                <button
+                                  type="button"
+                                  className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                                  disabled={isEvaluating}
+                                  onClick={(e) => { e.stopPropagation(); handleCheckStock(order.orderId); }}
+                                >
+                                  {isEvaluating ? 'Checking...' : 'Check Stock'}
+                                </button>
+                              )}
                               {order.totalRequiredQty > 0 && (
                                 <div className="text-[10px] opacity-90 font-mono tracking-tight">
                                   Req: {order.totalRequiredQty} | Res: {order.totalReservedQty || 0} {order.hasShortage ? `| Short: ${order.totalShortQty || order.totalShort}` : ''}

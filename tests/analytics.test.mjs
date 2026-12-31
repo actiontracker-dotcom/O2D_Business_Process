@@ -11,6 +11,7 @@ import {
   computeDeliveryTimeliness,
   computeOnTimeDeliverySummary,
   extractExpectedDeliveryDateRaw,
+  partitionDashboardOrderBuckets,
   inclusiveDayCount,
 } from '../src/lib/otdDashboard/analytics.mjs';
 
@@ -537,4 +538,106 @@ test('computeTargetVsAchievement verifies <100%, =100%, >100%, divisions, cancel
     assert.equal(Number.isFinite(res.achievementPct), true);
     assert.equal(res.status, 'Target Not Set');
   }
+});
+
+test('partitionDashboardOrderBuckets enforces mutually exclusive equations and excludes Accounts-pending from Total Invoice', () => {
+  const orders = [
+    // Delivered (legacy approved)
+    { orderId: 'O-DEL1', orderStatus: 'Delivered', accounts: { status: 'Approved' } },
+    // Delivered via partial fulfillment (empty legacy accounts record, active invoices)
+    { orderId: 'O-DEL2', orderStatus: 'Delivered', accounts: {} },
+    // Accounts pending with shortage -> MUST stay in Material Required, NOT Total Invoice
+    { orderId: 'O-ACCT-MR', orderStatus: 'Accounts', accounts: { status: 'Pending Verification' } },
+    // Accounts pending with ready stock -> MUST stay in Available, NOT Total Invoice
+    { orderId: 'O-ACCT-AV', orderStatus: 'Accounts', accounts: { status: 'Pending Verification' } },
+    // Accounts On Hold with ready stock -> MUST stay in Available, NOT Total Invoice
+    { orderId: 'O-HOLD-AV', orderStatus: 'Accounts', accounts: { status: 'On Hold' } },
+    // Accounts approved in Invoice queue (no PDF invoice yet) -> Total Invoice + Invoiced (Pending Dispatch)
+    { orderId: 'O-INV1', orderStatus: 'Invoice', accounts: { status: 'Approved' } },
+    // Accounts approved with invoice generated but NOT sent to dispatch -> Total Invoice + Invoiced (Pending Dispatch)
+    { orderId: 'O-INV2', orderStatus: 'Invoice', accounts: { status: 'Approved' } },
+    // Sent to Dispatch (Dispatch status Pending) -> Total Invoice + Dispatch & Delivery (Dispatch), NOT double-counted
+    { orderId: 'O-DSP1', orderStatus: 'Dispatch', accounts: { status: 'Approved' } },
+    // Delivery pending -> Total Invoice + Dispatch & Delivery (Delivery)
+    { orderId: 'O-DLV1', orderStatus: 'Delivery', accounts: { status: 'Approved' } },
+    // Material Required pre-invoice
+    { orderId: 'O-MR1', orderStatus: 'Material Required', accounts: {} },
+    // Available pre-invoice
+    { orderId: 'O-AV1', orderStatus: 'Processing', accounts: {} },
+    // Closed & Cancelled
+    { orderId: 'O-CLS', orderStatus: 'Closed', accounts: {} },
+    { orderId: 'O-CAN', orderStatus: 'Cancelled', accounts: {} },
+  ];
+
+  const itemsByOrder = new Map([
+    ['O-ACCT-MR', [{ shortQty: 2 }]],
+    ['O-ACCT-AV', [{ shortQty: 0 }]],
+    ['O-HOLD-AV', [{ shortQty: 0 }]],
+    ['O-MR1', [{ shortQty: 1 }]],
+    ['O-AV1', [{ shortQty: 0 }]],
+  ]);
+  const activeInvoicesByOrder = new Map([
+    ['O-DEL1', [{}]],
+    ['O-DEL2', [{}, {}]],
+    ['O-INV2', [{}]],
+    ['O-DSP1', [{}]],
+    ['O-DLV1', [{}]],
+  ]);
+  const activeDispatchesByOrder = new Map([
+    ['O-DEL1', [{}]],
+    ['O-DEL2', [{}, {}]],
+    ['O-DSP1', [{}]],
+    ['O-DLV1', [{}]],
+  ]);
+  const activeDeliveriesByOrder = new Map([
+    ['O-DEL1', [{}]],
+    ['O-DEL2', [{}, {}]],
+    ['O-DLV1', [{}]],
+  ]);
+
+  const b = partitionDashboardOrderBuckets({
+    orders,
+    itemsByOrder,
+    activeInvoicesByOrder,
+    activeDispatchesByOrder,
+    activeDeliveriesByOrder,
+  });
+
+  // Exact bucket counts
+  assert.equal(b.totalInvoicedOrders.length, 6);
+  assert.equal(b.materialAvailableNotInvoicedOrders.length, 3); // O-AV1 + O-ACCT-AV + O-HOLD-AV
+  assert.equal(b.materialRequiredNotInvoicedOrders.length, 2);  // O-MR1 + O-ACCT-MR
+  assert.equal(b.accountsInAvailableCount, 2);
+  assert.equal(b.accountsInMRCount, 1);
+  assert.equal(b.invoicedPendingDispatchOrders.length, 2);      // O-INV1 + O-INV2
+  assert.equal(b.dispatchDeliveryOrders.length, 2);             // O-DSP1 + O-DLV1
+  assert.equal(b.dispatchDeliveryDispatchCount, 1);
+  assert.equal(b.dispatchDeliveryDeliveryCount, 1);
+  assert.equal(b.deliveredOrders.length, 2);                      // O-DEL1 + O-DEL2
+  assert.equal(b.closedOrders.length, 1);
+  assert.equal(b.cancelledOrders.length, 1);
+
+  // Equation 1: Total Orders = Total Invoice + Available + Material Required + Closed + Cancelled
+  assert.equal(
+    b.totalInvoicedOrders.length +
+      b.materialAvailableNotInvoicedOrders.length +
+      b.materialRequiredNotInvoicedOrders.length +
+      b.closedOrders.length +
+      b.cancelledOrders.length,
+    orders.length
+  );
+
+  // Equation 2: Total Invoice = Invoiced (Pending Dispatch) + Dispatch & Delivery + Delivered
+  assert.equal(
+    b.invoicedPendingDispatchOrders.length +
+      b.dispatchDeliveryOrders.length +
+      b.deliveredOrders.length,
+    b.totalInvoicedOrders.length
+  );
+
+  // No Accounts-pending order inside Total Invoice
+  const invIds = new Set(b.totalInvoicedOrders.map((o) => o.orderId));
+  assert.equal(invIds.has('O-ACCT-MR'), false);
+  assert.equal(invIds.has('O-ACCT-AV'), false);
+  assert.equal(invIds.has('O-HOLD-AV'), false);
 });

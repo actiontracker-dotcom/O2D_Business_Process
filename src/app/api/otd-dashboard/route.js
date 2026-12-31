@@ -11,7 +11,9 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const filters = {};
 
+    if (searchParams.get('search')) filters.search = searchParams.get('search');
     if (searchParams.get('customer')) filters.customer = searchParams.get('customer');
+    if (searchParams.get('salesPerson')) filters.salesPerson = searchParams.get('salesPerson');
     if (searchParams.get('division')) filters.division = searchParams.get('division');
     if (searchParams.get('orderStatus')) filters.orderStatus = searchParams.get('orderStatus');
     if (searchParams.get('priority')) filters.priority = searchParams.get('priority');

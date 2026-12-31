@@ -37,6 +37,7 @@ import { formatDisplayDate, normalizeExcelDate } from '@/lib/googleSheets/sheetH
 import { cn } from '@/lib/utils/cn';
 import { LIFECYCLE_TABS } from '@/lib/orders/orderLifecycle';
 import CommonFilterBar from '@/components/ui/CommonFilterBar';
+import { computePresetDates as computeSharedPresetDates } from '@/lib/utils/datePresets';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import Pagination from '@/components/tables/Pagination';
 import { useChartTheme } from '@/hooks/useChartTheme';
@@ -55,52 +56,21 @@ export function toDMY(iso) {
   return `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`;
 }
 
-/** Computes preset dates (local time) in ISO YYYY-MM-DD for date inputs. */
+/** Computes preset dates (local time) in ISO YYYY-MM-DD using shared datePresets utility. */
 function computePresetDates(range) {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  const d = now.getDate();
-  const w = now.getDay();
-
-  const pad = (n) => String(n).padStart(2, '0');
-  const iso = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-
-  switch (range) {
-    case 'Today':
-      return { from: iso(now), to: iso(now) };
-    case 'This Week': {
-      const daysSinceMonday = (w + 6) % 7;
-      const monday = new Date(y, m, d - daysSinceMonday);
-      const sunday = new Date(y, m, d + (6 - daysSinceMonday));
-      return { from: iso(monday), to: iso(sunday) };
-    }
-    case 'This Month':
-      return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
-    case 'This Year':
-      return { from: iso(new Date(y, 0, 1)), to: iso(new Date(y, 11, 31)) };
-    case 'Last Month': {
-      const prevMonth = m === 0 ? 11 : m - 1;
-      const prevYear = m === 0 ? y - 1 : y;
-      return { from: iso(new Date(prevYear, prevMonth, 1)), to: iso(new Date(prevYear, prevMonth + 1, 0)) };
-    }
-    case 'Last Year': {
-      const ly = y - 1;
-      return { from: iso(new Date(ly, 0, 1)), to: iso(new Date(ly, 11, 31)) };
-    }
-    case 'Custom Date':
-    default:
-      return { from: '', to: '' };
-  }
+  return computeSharedPresetDates(range);
 }
 
 const DATE_RANGE_OPTIONS = [
   'All Time',
-  'This Month',
   'Today',
+  'Yesterday',
   'This Week',
-  'This Year',
+  'Last Week',
+  'This Month',
   'Last Month',
+  'This Quarter',
+  'This Year',
   'Last Year',
   'Custom Date',
 ];
@@ -108,14 +78,12 @@ const DATE_RANGE_OPTIONS = [
 // Card definitions
 const CARDS = [
   { key: 'totalOrders', label: 'Total Orders', icon: Package, color: 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:border-blue-800/60', recordType: 'orders' },
+  { key: 'totalInvoiced', label: 'Total Invoice', icon: FileText, color: 'bg-indigo-50 text-indigo-600 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-400 dark:border-indigo-800/60', recordType: 'orders' },
+  { key: 'materialAvailableNotInvoiced', label: 'Available', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'orders' },
+  { key: 'materialRequiredNotInvoiced', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800/60', recordType: 'orders' },
+  { key: 'invoicedPendingDispatch', label: 'Invoiced (Pending Dispatch)', icon: Truck, color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/60', recordType: 'orders' },
   { key: 'pendingOrders', label: 'Order not deliver', icon: Clock, color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/60 dark:text-amber-400 dark:border-amber-800/60', recordType: 'orders' },
-  { key: 'processing', label: 'Processing Stage', icon: FileText, color: 'bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/60 dark:text-blue-400 dark:border-blue-800/60', recordType: 'orders' },
-  { key: 'materialRequired', label: 'Material Required', icon: AlertCircle, color: 'bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800/60', recordType: 'mrs' },
-  { key:'accounts',label:'Accounts',icon:DollarSign,color:'bg-cyan-50 text-cyan-700 border-cyan-200',recordType:'orders' },
-  { key: 'invoice', label: 'Invoice Stage', icon: FileText, color: 'bg-purple-50 text-purple-600 border-purple-200 dark:bg-purple-950/60 dark:text-purple-400 dark:border-purple-800/60', recordType: 'invoices' },
-  { key: 'payment', label: 'Payment Stage', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'payments' },
-  { key: 'dispatch', label: 'Dispatch Stage', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-400 dark:border-cyan-800/60', recordType: 'dispatches' },
-  { key: 'delivery', label: 'Delivery Stage', icon: Package, color: 'bg-teal-50 text-teal-600 border-teal-200 dark:bg-teal-950/60 dark:text-teal-400 dark:border-teal-800/60', recordType: 'deliveries' },
+  { key: 'dispatchDelivery', label: 'Dispatch & Delivery', icon: Truck, color: 'bg-cyan-50 text-cyan-600 border-cyan-200 dark:bg-cyan-950/60 dark:text-cyan-400 dark:border-cyan-800/60', recordType: 'orders' },
   { key: 'delivered', label: 'Delivered', icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'deliveries' },
   { key: 'closed', label: 'Closed / Cancelled', icon: CheckCircle, color: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', recordType: 'orders' },
   { key: 'totalOrderValue', label: 'Total Order Value', icon: DollarSign, color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-800/60', recordType: 'orders' },
@@ -123,6 +91,11 @@ const CARDS = [
 
 const CARD_DATE_BASIS = {
   totalOrders: 'Order Date',
+  totalInvoiced: 'Order Date',
+  materialAvailableNotInvoiced: 'Order Date',
+  materialRequiredNotInvoiced: 'Order Date',
+  invoicedPendingDispatch: 'Order Date',
+  dispatchDelivery: 'Order Date',
   pendingOrders: 'Order Date',
   processing: 'Order Date',
   materialRequired: 'MR Request Date',
@@ -523,7 +496,7 @@ function OverviewView({ data, handleCardClick, chartTheme, dateRangeLabel }) {
   return (
     <div className="space-y-6">
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {CARDS.map((card) => {
           let value;
           let subtext;
@@ -535,6 +508,32 @@ function OverviewView({ data, handleCardClick, chartTheme, dateRangeLabel }) {
             case 'pendingOrders':
               value = kpis.pendingOrders;
               subtext = 'Sum of Active Stage Orders';
+              break;
+            case 'materialAvailableNotInvoiced':
+              value = kpis.materialAvailableNotInvoiced ?? kpis.processing ?? 0;
+              subtext = kpis.accountsInAvailableCount > 0
+                ? `Ready Stock · ${kpis.accountsInAvailableCount} in Accounts`
+                : 'Ready Stock · Not Invoiced';
+              break;
+            case 'materialRequiredNotInvoiced':
+              value = kpis.materialRequiredNotInvoiced ?? kpis.materialRequired ?? 0;
+              subtext = kpis.accountsInMRCount > 0
+                ? `Shortage / MR · ${kpis.accountsInMRCount} in Accounts`
+                : 'Shortage / MR · Not Invoiced';
+              break;
+            case 'invoicedPendingDispatch':
+              value = kpis.invoicedPendingDispatch ?? 0;
+              subtext = 'Approved · Not Sent to Dispatch';
+              break;
+            case 'dispatchDelivery':
+              value = kpis.dispatchDelivery ?? ((kpis.dispatch || 0) + (kpis.delivery || 0));
+              subtext = `Dispatch: ${kpis.dispatchDeliveryDispatchCount ?? kpis.dispatch ?? 0} · Delivery: ${kpis.dispatchDeliveryDeliveryCount ?? kpis.delivery ?? 0}`;
+              break;
+            case 'totalInvoiced':
+              value = kpis.totalInvoiced ?? 0;
+              subtext = kpis.awaitingBillingCount > 0
+                ? `${kpis.billedOrdersCount ?? 0} billed (${formatCurrency(kpis.totalInvoicedAmount ?? 0)}) · ${kpis.awaitingBillingCount} awaiting bill`
+                : `Billed: ${formatCurrency(kpis.totalInvoicedAmount ?? ws.totalInvoiceValue ?? 0)}`;
               break;
             case 'processing':
               value = kpis.processing;
@@ -760,7 +759,8 @@ function DetailView({
   selectedCard,
   closeDetail,
   filters,
-  handleFilterChange,
+  detailSearch,
+  onDetailSearchChange,
   columnFilters,
   handleColumnFilterChange,
   clearColumnFilters,
@@ -867,8 +867,8 @@ function DetailView({
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           {/* Global Detail Search Input (Form Isolated) */}
           <DashboardSearchBar
-            value={filters.search}
-            onChange={(val) => handleFilterChange('search', val)}
+            value={detailSearch}
+            onChange={onDetailSearchChange}
             title={title}
           />
 
@@ -1365,11 +1365,12 @@ export default function OTDDashboardClient() {
 
   // Universal Column Filters state (for Detail View)
   const [columnFilters, setColumnFilters] = useState(INITIAL_COLUMN_FILTERS);
+  const [detailSearch, setDetailSearch] = useState('');
   const [showColumnFilterPanel, setShowColumnFilterPanel] = useState(false);
 
   // Debounced search & text filter values (350ms delay)
   const debouncedSearch = useDebouncedValue(filters.search, 350);
-  const debouncedCustomer = useDebouncedValue(filters.customer, 350);
+  const debouncedDetailSearch = useDebouncedValue(detailSearch, 250);
   const debouncedCustomerName = useDebouncedValue(columnFilters.customerName, 350);
   const debouncedReceivedBy = useDebouncedValue(columnFilters.receivedBy, 350);
   const debouncedPodNumber = useDebouncedValue(columnFilters.podNumber, 350);
@@ -1416,17 +1417,32 @@ export default function OTDDashboardClient() {
     setPage(1);
   }, []);
 
-  // Data loader for main dataset
+  // Data loader for main dataset — sends ALL overview filters to server
   const loadDashboard = useCallback(async () => {
+    if (
+      filters.dateRange === 'Custom Date Range' &&
+      filters.dateFrom &&
+      filters.dateTo &&
+      filters.dateFrom > filters.dateTo
+    ) {
+      return;
+    }
+
     const seq = ++seqRef.current;
     setError(null);
     setLoading(true);
 
     try {
       const params = new URLSearchParams();
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+      if (filters.customer) params.set('customer', filters.customer);
+      if (filters.salesPerson) params.set('salesPerson', filters.salesPerson);
+      if (filters.division) params.set('division', filters.division);
+      if (filters.orderStatus) params.set('orderStatus', filters.orderStatus);
+      if (filters.priority) params.set('priority', filters.priority);
       if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
       if (filters.dateTo) params.set('dateTo', filters.dateTo);
-      params.set('dateRange', filters.dateRange);
+      if (filters.dateRange) params.set('dateRange', filters.dateRange);
 
       const res = await fetch(`/api/otd-dashboard?${params.toString()}`);
       const json = await res.json();
@@ -1440,6 +1456,12 @@ export default function OTDDashboardClient() {
       if (seq === seqRef.current) setLoading(false);
     }
   }, [
+    debouncedSearch,
+    filters.customer,
+    filters.salesPerson,
+    filters.division,
+    filters.orderStatus,
+    filters.priority,
     filters.dateFrom,
     filters.dateTo,
     filters.dateRange,
@@ -1452,11 +1474,13 @@ export default function OTDDashboardClient() {
   // Card click & detail navigation
   const handleCardClick = useCallback((type, label) => {
     setSelectedCard({ type, label });
+    setDetailSearch('');
     setPage(1);
   }, []);
 
   const closeDetail = useCallback(() => {
     setSelectedCard(null);
+    setDetailSearch('');
     setPage(1);
   }, []);
 
@@ -1510,7 +1534,13 @@ export default function OTDDashboardClient() {
 
   // Handler for column filter edits (resets pagination to page 1)
   const handleColumnFilterChange = useCallback((key, value) => {
-    setColumnFilters((prev) => ({ ...prev, [key]: value }));
+    setColumnFilters((prev) => {
+      const next = { ...prev, [key]: value };
+      if ((key === 'dateFrom' || key === 'dateTo') && prev.dateRangePreset !== 'Custom Date') {
+        next.dateRangePreset = 'Custom Date';
+      }
+      return next;
+    });
     setPage(1);
   }, []);
 
@@ -1528,6 +1558,7 @@ export default function OTDDashboardClient() {
 
   const clearColumnFilters = useCallback(() => {
     setColumnFilters(INITIAL_COLUMN_FILTERS);
+    setDetailSearch('');
     setPage(1);
   }, []);
 
@@ -1536,8 +1567,8 @@ export default function OTDDashboardClient() {
     if (!rawCardRecords || rawCardRecords.length === 0) return [];
     return rawCardRecords.filter((record) => {
       // 1. Detail Search (tokenized multi-field matching with date support)
-      if (debouncedSearch) {
-        if (!matchesSearchTerm(record, debouncedSearch)) return false;
+      if (debouncedDetailSearch) {
+        if (!matchesSearchTerm(record, debouncedDetailSearch)) return false;
       }
 
       // 2. Customer Name filter (partial, case-insensitive, trim)
@@ -1657,7 +1688,7 @@ export default function OTDDashboardClient() {
     });
   }, [
     rawCardRecords,
-    debouncedSearch,
+    debouncedDetailSearch,
     debouncedCustomerName,
     debouncedReceivedBy,
     debouncedPodNumber,
@@ -1740,9 +1771,10 @@ export default function OTDDashboardClient() {
           dateTo={filters.dateTo}
           onDateToChange={(val) => handleFilterChange('dateTo', val)}
           dropdowns={[
-            { key: 'customer', label: 'Company / Customer', value: filters.customer, onChange: (val) => handleFilterChange('customer', val), options: data?.filterOptions?.customers || [] },
+            { key: 'customer', label: 'Customer', value: filters.customer, onChange: (val) => handleFilterChange('customer', val), options: data?.filterOptions?.customers || [] },
+            { key: 'salesPerson', label: 'Sales Executive', value: filters.salesPerson, onChange: (val) => handleFilterChange('salesPerson', val), options: data?.filterOptions?.salesPersons || [] },
             { key: 'division', label: 'Division', value: filters.division, onChange: (val) => handleFilterChange('division', val), options: data?.filterOptions?.divisions || [] },
-            { key: 'orderStatus', label: 'Order Status', value: filters.orderStatus, onChange: (val) => handleFilterChange('orderStatus', val), options: STATUS_TABS.filter((s) => s !== 'All') },
+            { key: 'orderStatus', label: 'Order Status', value: filters.orderStatus, onChange: (val) => handleFilterChange('orderStatus', val), options: [...new Set([...(data?.filterOptions?.statuses || STATUS_TABS.filter((s) => s !== 'All')), ...(filters.orderStatus ? [filters.orderStatus] : [])])] },
             { key: 'priority', label: 'Priority', value: filters.priority, onChange: (val) => handleFilterChange('priority', val), options: data?.filterOptions?.priorities || [] },
           ]}
           onClearFilters={clearOverviewFilters}
@@ -1773,7 +1805,8 @@ export default function OTDDashboardClient() {
             selectedCard={selectedCard}
             closeDetail={closeDetail}
             filters={filters}
-            handleFilterChange={handleFilterChange}
+            detailSearch={detailSearch}
+            onDetailSearchChange={(val) => { setDetailSearch(val); setPage(1); }}
             columnFilters={columnFilters}
             handleColumnFilterChange={handleColumnFilterChange}
             clearColumnFilters={clearColumnFilters}

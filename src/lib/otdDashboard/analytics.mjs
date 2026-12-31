@@ -1242,3 +1242,140 @@ export function computeOnTimeDeliverySummary(timelinessList = []) {
     missingExpectedDateCount,
   };
 }
+
+/**
+ * Strictly non-overlapping dashboard KPI buckets guaranteeing BOTH equations:
+ *   1. Total Orders = Total Invoice + Available + Material Required + Closed + Cancelled
+ *   2. Total Invoice = Invoiced (Pending Dispatch) + Dispatch & Delivery + Delivered
+ *
+ * Rules:
+ * - Orders still pending in Accounts (not yet approved, no active invoice/dispatch/delivery)
+ *   are NOT counted in Total Invoice; they remain in Available or Material Required.
+ * - Orders approved by Accounts (or with an active invoice/dispatch/delivery) enter Total Invoice
+ *   and land in EXACTLY ONE of:
+ *     - Delivered (fully delivered)
+ *     - Dispatch & Delivery (active dispatch or delivery, not yet delivered)
+ *     - Invoiced (Pending Dispatch) (approved / invoiced, not yet sent to Dispatch)
+ */
+export function partitionDashboardOrderBuckets({
+  orders = [],
+  itemsByOrder = new Map(),
+  activeInvoicesByOrder = new Map(),
+  activeDispatchesByOrder = new Map(),
+  activeDeliveriesByOrder = new Map(),
+  pipelineAssignments = new Map(),
+} = {}) {
+  const INVOICE_LIFECYCLE_STATUSES = new Set([
+    'invoice',
+    'payment',
+    'dispatch',
+    'delivery',
+    'partially delivered',
+    'delivered',
+  ]);
+  const MR_PRE_INVOICE_STATUSES = new Set(['material required', 'order to company']);
+
+  const totalInvoicedOrders = [];
+  const materialAvailableNotInvoicedOrders = [];
+  const materialRequiredNotInvoicedOrders = [];
+  const invoicedPendingDispatchOrders = [];
+  const dispatchDeliveryOrders = [];
+  const deliveredOrders = [];
+  const closedOrders = [];
+  const cancelledOrders = [];
+
+  let accountsInAvailableCount = 0;
+  let accountsInMRCount = 0;
+  let dispatchDeliveryDispatchCount = 0;
+  let dispatchDeliveryDeliveryCount = 0;
+
+  for (const o of orders) {
+    const oid = o.orderId;
+    const st = String(o.orderStatus || '').trim().toLowerCase();
+
+    if (st === 'cancelled') {
+      cancelledOrders.push(o);
+      continue;
+    }
+    if (st === 'closed') {
+      closedOrders.push(o);
+      continue;
+    }
+
+    const acctStatus = String(o.accounts?.status || '').trim().toLowerCase();
+    const hasInvoice = activeInvoicesByOrder.has(oid);
+    const hasDispatch = activeDispatchesByOrder.has(oid);
+    const hasDelivery = activeDeliveriesByOrder.has(oid);
+    const stage = pipelineAssignments.get(oid);
+
+    const hasEnteredInvoice =
+      INVOICE_LIFECYCLE_STATUSES.has(st) ||
+      hasInvoice ||
+      hasDispatch ||
+      hasDelivery ||
+      acctStatus === 'approved';
+
+    if (!hasEnteredInvoice) {
+      const oItems = itemsByOrder.get(oid) || [];
+      const isMR =
+        MR_PRE_INVOICE_STATUSES.has(st) ||
+        oItems.some((it) => Number(it.shortQty || 0) > 0) ||
+        stage === 'Material Required';
+      const isInAccounts = st === 'accounts';
+
+      if (isMR) {
+        materialRequiredNotInvoicedOrders.push(o);
+        if (isInAccounts) accountsInMRCount += 1;
+      } else {
+        materialAvailableNotInvoicedOrders.push(o);
+        if (isInAccounts) accountsInAvailableCount += 1;
+      }
+      continue;
+    }
+
+    totalInvoicedOrders.push(o);
+
+    if (stage === 'Delivered' || st === 'delivered') {
+      deliveredOrders.push(o);
+      continue;
+    }
+
+    const isInDispatchOrDelivery =
+      stage === 'Dispatch' ||
+      stage === 'Delivery' ||
+      st === 'dispatch' ||
+      st === 'delivery' ||
+      st === 'partially delivered' ||
+      hasDispatch ||
+      hasDelivery;
+
+    if (isInDispatchOrDelivery) {
+      dispatchDeliveryOrders.push(o);
+      const isDelivery =
+        stage === 'Delivery' ||
+        st === 'delivery' ||
+        st === 'partially delivered' ||
+        hasDelivery;
+      if (isDelivery) dispatchDeliveryDeliveryCount += 1;
+      else dispatchDeliveryDispatchCount += 1;
+      continue;
+    }
+
+    invoicedPendingDispatchOrders.push(o);
+  }
+
+  return {
+    totalInvoicedOrders,
+    materialAvailableNotInvoicedOrders,
+    materialRequiredNotInvoicedOrders,
+    invoicedPendingDispatchOrders,
+    dispatchDeliveryOrders,
+    deliveredOrders,
+    closedOrders,
+    cancelledOrders,
+    accountsInAvailableCount,
+    accountsInMRCount,
+    dispatchDeliveryDispatchCount,
+    dispatchDeliveryDeliveryCount,
+  };
+}

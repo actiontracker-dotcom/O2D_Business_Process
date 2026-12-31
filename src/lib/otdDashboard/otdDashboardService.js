@@ -16,6 +16,7 @@ import {
   computeDeliveryTimeliness,
   computeOnTimeDeliverySummary,
   extractExpectedDeliveryDateRaw,
+  partitionDashboardOrderBuckets,
 } from './analytics.mjs';
 import { parseTransporter } from '@/lib/dispatch/transportMeta.mjs';
 
@@ -173,47 +174,64 @@ function matchesDimensionFilters(order, filters) {
   if (!filters) return true;
 
   if (filters.search) {
-    const term = String(filters.search).trim().toLowerCase();
-    if (term) {
+    const tokens = String(filters.search).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length > 0) {
       const searchable = [
         order.orderId,
         order.orderNumber,
+        order.quotationNo,
         order.customerName,
         order.customerId,
         order.salesPerson,
         order.division,
+        order.orderStatus,
+        order.priority,
+        order.orderDate,
       ]
+        .filter(Boolean)
         .join(' ')
         .toLowerCase();
-      if (!searchable.includes(term)) return false;
+      if (!tokens.every((token) => searchable.includes(token))) return false;
     }
   }
 
   if (filters.customer) {
     const term = String(filters.customer).trim().toLowerCase();
     if (term) {
-      const name = String(order.customerName || '').toLowerCase();
-      const id = String(order.customerId || '').toLowerCase();
-      if (!name.includes(term) && !id.includes(term)) {
+      const name = String(order.customerName || '').trim().toLowerCase();
+      const id = String(order.customerId || '').trim().toLowerCase();
+      if (name !== term && id !== term) {
         return false;
       }
     }
   }
 
-  if (filters.salesPerson && order.salesPerson !== filters.salesPerson) {
-    return false;
+  if (filters.salesPerson) {
+    const sp = String(filters.salesPerson).trim().toLowerCase();
+    if (String(order.salesPerson || '').trim().toLowerCase() !== sp) {
+      return false;
+    }
   }
 
-  if (filters.division && order.division !== filters.division) {
-    return false;
+  if (filters.division) {
+    const div = String(filters.division).trim().toLowerCase();
+    if (String(order.division || '').trim().toLowerCase() !== div) {
+      return false;
+    }
   }
 
-  if (filters.orderStatus && order.orderStatus.toLowerCase() !== filters.orderStatus.toLowerCase()) {
-    return false;
+  if (filters.orderStatus) {
+    const st = String(filters.orderStatus).trim().toLowerCase();
+    if (String(order.orderStatus || '').trim().toLowerCase() !== st) {
+      return false;
+    }
   }
 
-  if (filters.priority && order.priority !== filters.priority) {
-    return false;
+  if (filters.priority) {
+    const pr = String(filters.priority).trim().toLowerCase();
+    if (String(order.priority || '').trim().toLowerCase() !== pr) {
+      return false;
+    }
   }
 
   return true;
@@ -533,6 +551,80 @@ export async function getOTDDashboard(filters = {}) {
     cancelled,
   };
 
+  // Custom KPI: Material Available (Not Invoiced)
+  // Non-cancelled/non-closed/non-delivered orders with NO active invoice yet and NO stock shortage.
+  const activeInvoicesByOrder = new Map();
+  for (const inv of cohortInvoices) {
+    const invSt = String(inv.invoiceStatus || '').trim().toLowerCase();
+    if (invSt === 'cancelled' || invSt === 'canceled') continue;
+    if (!activeInvoicesByOrder.has(inv.orderId)) activeInvoicesByOrder.set(inv.orderId, []);
+    activeInvoicesByOrder.get(inv.orderId).push(inv);
+  }
+
+  const activeDispatchesByOrder = new Map();
+  for (const disp of cohortDispatches) {
+    const ds = String(disp.dispatchStatus || '').trim().toLowerCase();
+    if (ds === 'cancelled' || ds === 'canceled' || ds === 'reversed') continue;
+    if (!activeDispatchesByOrder.has(disp.orderId)) activeDispatchesByOrder.set(disp.orderId, []);
+    activeDispatchesByOrder.get(disp.orderId).push(disp);
+  }
+
+  const activeDeliveriesByOrder = new Map();
+  for (const del of cohortDeliveries) {
+    const ds = String(del.deliveryStatus || '').trim().toLowerCase();
+    if (ds === 'cancelled' || ds === 'canceled') continue;
+    if (!activeDeliveriesByOrder.has(del.orderId)) activeDeliveriesByOrder.set(del.orderId, []);
+    activeDeliveriesByOrder.get(del.orderId).push(del);
+  }
+
+  // Strictly non-overlapping KPI buckets:
+  //   1. Total Orders = Total Invoice + Available + Material Required + Closed + Cancelled
+  //   2. Total Invoice = Invoiced (Pending Dispatch) + Dispatch & Delivery + Delivered
+  // Accounts-pending / On Hold / Rejected orders remain inside Available or Material Required
+  // until Accounts approves them and moves them to Invoice.
+  const {
+    totalInvoicedOrders,
+    materialAvailableNotInvoicedOrders,
+    materialRequiredNotInvoicedOrders,
+    invoicedPendingDispatchOrders,
+    dispatchDeliveryOrders,
+    deliveredOrders,
+    accountsInAvailableCount,
+    accountsInMRCount,
+    dispatchDeliveryDispatchCount,
+    dispatchDeliveryDeliveryCount,
+  } = partitionDashboardOrderBuckets({
+    orders: orderCohort,
+    itemsByOrder,
+    activeInvoicesByOrder,
+    activeDispatchesByOrder,
+    activeDeliveriesByOrder,
+    pipelineAssignments: pipeline.assignments,
+  });
+
+  const billedOrdersCount = totalInvoicedOrders.filter((o) => activeInvoicesByOrder.has(o.orderId)).length;
+  const awaitingBillingCount = totalInvoicedOrders.length - billedOrdersCount;
+  const totalInvoicedAmount = roundMoney(
+    totalInvoicedOrders.reduce((sum, o) => {
+      const invList = activeInvoicesByOrder.get(o.orderId) || [];
+      return sum + invList.reduce((s, inv) => s + (Number(inv.totalInvoiceAmount) || 0), 0);
+    }, 0)
+  );
+
+  kpis.materialAvailableNotInvoiced = materialAvailableNotInvoicedOrders.length;
+  kpis.materialRequiredNotInvoiced = materialRequiredNotInvoicedOrders.length;
+  kpis.accountsInAvailableCount = accountsInAvailableCount;
+  kpis.accountsInMRCount = accountsInMRCount;
+  kpis.totalInvoiced = totalInvoicedOrders.length;
+  kpis.billedOrdersCount = billedOrdersCount;
+  kpis.awaitingBillingCount = awaitingBillingCount;
+  kpis.totalInvoicedAmount = totalInvoicedAmount;
+  kpis.invoicedPendingDispatch = invoicedPendingDispatchOrders.length;
+  kpis.dispatchDelivery = dispatchDeliveryOrders.length;
+  kpis.dispatchDeliveryDispatchCount = dispatchDeliveryDispatchCount;
+  kpis.dispatchDeliveryDeliveryCount = dispatchDeliveryDeliveryCount;
+  kpis.delivered = deliveredOrders.length;
+
   const pipelineStages = PIPELINE_STAGE_LABELS.map((label) => ({
     label,
     value: pipeline.stages[label] || 0,
@@ -645,11 +737,13 @@ export async function getOTDDashboard(filters = {}) {
     }
   }
 
-  const customers = [...new Set(orderCohort.map((order) => order.customerName).filter(Boolean))].sort();
-  const divisions = [...new Set(orderCohort.map((order) => order.division).filter(Boolean))].sort();
-  const priorities = [...new Set(orderCohort.map((order) => order.priority).filter(Boolean))].sort();
-  const salesPersons = [...new Set(orderCohort.map((order) => order.salesPerson).filter(Boolean))].sort();
-  const statuses = [...new Set(orderCohort.map((order) => order.orderStatus).filter(Boolean))].sort();
+  // Derive filter dropdown options from the FULL orders dataset so selecting one filter
+  // (e.g. Division=PTS) never hides other options from the dropdowns.
+  const customers = [...new Set(orders.map((order) => order.customerName).filter(Boolean))].sort();
+  const divisions = [...new Set(orders.map((order) => order.division).filter(Boolean))].sort();
+  const priorities = [...new Set(orders.map((order) => order.priority).filter(Boolean))].sort();
+  const salesPersons = [...new Set(orders.map((order) => order.salesPerson).filter(Boolean))].sort();
+  const statuses = [...new Set(orders.map((order) => order.orderStatus).filter(Boolean))].sort();
 
   const cardOpts = {
     orderCohort,
@@ -665,13 +759,18 @@ export async function getOTDDashboard(filters = {}) {
     totalOrders: getCardRecords('totalOrders', cardOpts),
     pendingOrders: getCardRecords('pendingOrders', cardOpts),
     processing: getCardRecords('processing', cardOpts),
+    materialAvailableNotInvoiced: materialAvailableNotInvoicedOrders,
+    materialRequiredNotInvoiced: materialRequiredNotInvoicedOrders,
+    totalInvoiced: totalInvoicedOrders,
+    invoicedPendingDispatch: invoicedPendingDispatchOrders,
+    dispatchDelivery: dispatchDeliveryOrders,
     materialRequired: getCardRecords('materialRequired', cardOpts),
     accounts: getCardRecords('accounts',cardOpts),
     invoice: getCardRecords('invoice', cardOpts),
     payment: getCardRecords('payment', cardOpts),
     dispatch: getCardRecords('dispatch', cardOpts),
     delivery: getCardRecords('delivery', cardOpts),
-    delivered: getCardRecords('delivered', cardOpts),
+    delivered: deliveredOrders,
     closed: getCardRecords('closed', cardOpts),
     totalOrderValue: getCardRecords('totalOrderValue', cardOpts),
   };

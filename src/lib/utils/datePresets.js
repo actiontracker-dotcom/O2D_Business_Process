@@ -91,6 +91,12 @@ export function computePresetDates(preset, refDate = new Date()) {
       const lastDay = new Date(y, 11, 31);
       return { from: toISODateString(firstDay), to: toISODateString(lastDay) };
     }
+    case 'Last Year': {
+      const ly = y - 1;
+      const firstDay = new Date(ly, 0, 1);
+      const lastDay = new Date(ly, 11, 31);
+      return { from: toISODateString(firstDay), to: toISODateString(lastDay) };
+    }
     case 'Custom Date Range':
     default:
       return { from: '', to: '' };

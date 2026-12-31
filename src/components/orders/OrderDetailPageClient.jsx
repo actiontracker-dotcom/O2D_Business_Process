@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Search, ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2,
+  Search, ArrowLeft, RefreshCw, AlertCircle, Eye, Package, FileText, CheckCircle2, Clock,
   XCircle, Truck, PackageCheck, CreditCard, ClipboardList, ShieldAlert, Plus, Pencil, Trash2, FileDown, Printer, X, ExternalLink, AlertTriangle, ArrowRightLeft, Building2, Send
 } from 'lucide-react';
 import { generateInvoicePdf } from '@/lib/pdf/generateInvoicePdf';
@@ -179,6 +179,26 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
       loadAllData();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRecheckOrderStock = async () => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    setActionError('');
+    setActionMessage('');
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/recheck-stock`, {
+        method: 'POST',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to check stock');
+      setActionMessage('Stock checked against live Inventory. Available / Short quantities updated.');
+      await loadAllData({ fresh: true });
+    } catch (err) {
+      setActionError(err.message || 'Failed to check stock');
     } finally {
       setActionLoading(false);
     }
@@ -1222,6 +1242,10 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-inset ring-rose-200 dark:bg-rose-950 dark:text-rose-300">
                                   <AlertCircle size={10} /> Material Required
                                 </span>
+                              ) : (item.reservedQty || item.availableQty || 0) <= 0 && (item.invoicedQty || 0) <= 0 && (item.dispatchedQty || 0) <= 0 && reqQty > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-950 dark:text-amber-300">
+                                  <Clock size={10} /> Stock Check Pending
+                                </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300">
                                   <CheckCircle2 size={10} /> Material Available
@@ -1457,6 +1481,22 @@ export default function OrderDetailPageClient({ orderId, titlePrefix = 'Order De
                               <Building2 size={14} /> Order to Company ({materialRequest.mrId})
                             </a>
                           )
+                        )}
+                        {!hasMaterialShortage && !invoice && summary?.totalRequired>0 && summary.totalReserved<summary.totalRequired && (
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={handleRecheckOrderStock}
+                              disabled={actionLoading}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-4 py-2 text-xs font-semibold shadow-sm hover:bg-amber-600 disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              <RefreshCw size={14} className={actionLoading ? 'animate-spin' : ''} />
+                              {actionLoading ? 'Checking Stock...' : 'Check Stock Now'}
+                            </button>
+                            <span className="text-xs text-amber-700 dark:text-amber-300">
+                              Stock reservation pending (Req: {summary.totalRequired}, Reserved: {summary.totalReserved || 0}). Check stock to enable Send to Accounts or Material Request.
+                            </span>
+                          </div>
                         )}
                         {!hasMaterialShortage && !invoice && summary?.totalRequired>0 && summary.totalReserved>=summary.totalRequired && (
                           <button
