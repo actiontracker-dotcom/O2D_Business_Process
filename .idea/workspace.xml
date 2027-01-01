@@ -6,8 +6,8 @@
   <component name="ChangeListManager">
     <list default="true" id="7eb39be2-50f6-4cd5-b9a1-cc4656a58bf1" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/orders/OrderDetailPageClient.jsx" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/src/lib/orders/ordersService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/orders/ordersService.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/app/api/sync/quotations/route.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/app/api/sync/quotations/route.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/lib/sync/quotationSyncService.js" beforeDir="false" afterPath="$PROJECT_DIR$/src/lib/sync/quotationSyncService.js" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

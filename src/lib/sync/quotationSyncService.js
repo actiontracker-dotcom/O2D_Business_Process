@@ -65,6 +65,16 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
   const orderId = payload.orderId || '';
   const orderDate = payload.orderDate || new Date().toISOString().slice(0, 10);
   const orderReceivedDate = payload.orderReceivedDate || '';
+  const expectedDeliveryDate =
+    parseText(payload.expectedDeliveryDate) ||
+    parseText(payload.expected_delivery_date) ||
+    parseText(payload.deliveryDate) ||
+    parseText(payload.expectedDelivery) ||
+    parseText(customerInfo.expectedDeliveryDate) ||
+    parseText(customerInfo.expected_delivery_date) ||
+    parseText(customerInfo.deliveryDate) ||
+    parseText(customerInfo.expectedDelivery) ||
+    '';
 
   // ── 1. Customer create-or-match ──
   let existingCustomerIds = [];
@@ -177,6 +187,7 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
       orderValue,
       gstAmount: gstAmountTotal,
       totalOrderAmount,
+      ...(expectedDeliveryDate ? { expectedDeliveryDate } : {}),
     });
   } else {
     orderIdFinal = await generateId(SHEET_NAMES.ORDERS, existingOrderIds);
@@ -186,6 +197,7 @@ async function doSyncQuotation(payload, performedBy, options = {}) {
       customerName: customerInfo.customerName || '',
       orderDate,
       orderReceivedDate: orderReceivedDate || '',
+      expectedDeliveryDate,
       paymentTerms: payload.paymentTerms || '',
       termsOfDelivery: payload.termsOfDelivery || '',
       sourceOfEnquiry: customerInfo.sourceOfEnquiry || '',
@@ -322,6 +334,7 @@ async function createOrder(orderId, data) {
     'Payment Terms': data.paymentTerms,
     'Terms Of Delivery': data.termsOfDelivery,
     'Order Number': data.orderNumber || '',
+    'Expected Delivery Date': data.expectedDeliveryDate || '',
     'Order Value': data.orderValue || 0,
     'GST Amount': data.gstAmount || 0,
     'Total Order Amount': data.totalOrderAmount || 0,
@@ -369,7 +382,7 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
     return;
   }
 
-  await updateRow(SHEET_NAMES.ORDERS, rowIndex, {
+  const orderFields = {
     'Customer ID': data.customerId,
     'Customer Name': data.customerName,
     'Order Date': data.orderDate || parseText(existingRow['Order Date']),
@@ -385,7 +398,14 @@ async function updateOrderExternalFields(orderId, existingRow, data) {
     'Total Order Amount': data.totalOrderAmount ?? parseNumber(existingRow['Total Order Amount']) ?? 0,
     'External Ref': data.externalRef,
     'Updated Date': now,
-  }, { expectedIdColumn: 'Order ID', expectedId: orderId });
+  };
+  if (data.expectedDeliveryDate !== undefined) {
+    orderFields['Expected Delivery Date'] = data.expectedDeliveryDate || '';
+  }
+  await updateRow(SHEET_NAMES.ORDERS, rowIndex, orderFields, {
+    expectedIdColumn: 'Order ID',
+    expectedId: orderId,
+  });
 }
 
 function buildItemRow(itemId, orderId, customerId, item, itemIndex, quotationNo) {

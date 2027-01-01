@@ -81,6 +81,7 @@ import { syncQuotation } from '@/lib/sync/quotationSyncService';
  *   orderId: string,             // optional — O2D-generated if empty
  *   orderDate: string,           // optional — defaults to today
  *   orderReceivedDate: string,   // optional
+ *   expectedDeliveryDate: string,// optional — YYYY-MM-DD
  * }
  */
 export async function POST(request) {
